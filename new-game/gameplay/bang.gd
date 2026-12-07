@@ -5,6 +5,8 @@ const DURATION := 0.42
 
 var radius := 65.0
 var color := Color("#ffd45d")
+var caption := "BANG!"
+var facing := Vector2.ZERO
 var age := 0.0
 var _sparks: PackedVector2Array
 
@@ -39,12 +41,17 @@ func _draw() -> void:
 	var progress := clampf(age / DURATION, 0.0, 1.0)
 	var fade := 1.0 - progress
 	var wave := lerpf(6.0, radius, 1.0 - fade * fade)
-	draw_circle(Vector2.ZERO, wave, Color(color, fade * 0.16))
-	draw_arc(Vector2.ZERO, wave, 0, TAU, 70, Color(color, fade), 4 * fade + 1, true)
+	var start := 0.0 if facing == Vector2.ZERO else facing.angle() - PI / 3
+	var sweep := TAU if facing == Vector2.ZERO else TAU / 3
+	if facing == Vector2.ZERO:
+		draw_circle(Vector2.ZERO, wave, Color(color, fade * 0.16))
+	draw_arc(Vector2.ZERO, wave, start, start + sweep, 70, Color(color, fade), 4 * fade + 1, true)
 	for spark in _sparks:
+		if facing != Vector2.ZERO and spark.normalized().dot(facing) < 0.5:
+			continue
 		var point := spark * wave
 		draw_rect(Rect2(point - Vector2(3, 3), Vector2(6, 6) * fade), Color(color, fade))
 	var origin := Vector2(-47, -24 - 30 * progress)
 	var font := ThemeDB.fallback_font
-	draw_string_outline(font, origin, "BANG!", HORIZONTAL_ALIGNMENT_CENTER, 94, 26, 8, Color("#111827", fade))
-	draw_string(font, origin, "BANG!", HORIZONTAL_ALIGNMENT_CENTER, 94, 26, Color(color, fade))
+	draw_string_outline(font, origin, caption, HORIZONTAL_ALIGNMENT_CENTER, 94, 26, 8, Color("#111827", fade))
+	draw_string(font, origin, caption, HORIZONTAL_ALIGNMENT_CENTER, 94, 26, Color(color, fade))

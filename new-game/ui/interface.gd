@@ -6,6 +6,7 @@ signal start_requested
 var players: Array[LobangPlayer]
 var scores: Array[int]
 var target_score: int
+var notice := ""
 
 @onready var overlay: ColorRect = $Overlay
 @onready var title: Label = $Overlay/Panel/Content/Title
@@ -20,7 +21,7 @@ func _ready() -> void:
 func show_start() -> void:
 	title.text = "Lobang!"
 	title.modulate = Color("#ffcf59")
-	instructions.text = "Grab gold from the middle. Bank it at your base.\nFirst to %d wins. Your own base protects you.\n\nP1   WASD + E         P2   Arrows + Enter\nTap BANG for a quick blast. Hold and release for a bigger blast.\nHold too long and you'll stun yourself and drop your gold." % target_score
+	instructions.text = "Grab gold from the middle. Bank it at your base.\nFirst to %d wins. Your own base protects you.\n\nP1  WASD · E · Q · R     P2  Arrows · Enter · Slash · Backspace\nTap BANG for a quick blast. Hold and release for a bigger blast.\nHold too long and you'll stun yourself and drop your gold." % target_score
 	button.text = "Start match"
 	overlay.show()
 	button.grab_focus()
@@ -50,9 +51,10 @@ func _draw() -> void:
 	var font := ThemeDB.fallback_font
 	draw_string(font, Vector2(460, 52), "L O B A N G !", HORIZONTAL_ALIGNMENT_CENTER, 200, 26, Color("#ffcf59"))
 	draw_string(font, Vector2(460, 77), "FIRST TO %d" % target_score, HORIZONTAL_ALIGNMENT_CENTER, 200, 13, Color("#b0bfd0"))
-	_draw_control_card(Rect2(32, 592, 520, 92), players[0].team_color, "PLAYER 1", ["W", "A", "S", "D"], "E")
-	_draw_control_card(Rect2(568, 592, 520, 92), players[1].team_color, "PLAYER 2", ["↑", "←", "↓", "→"], "Enter")
-	draw_string(font, Vector2(32, 707), "Walk over gold to pick it up. Bank it at your base. Hold BANG for a bigger blast, then release before it misfires.", HORIZONTAL_ALIGNMENT_CENTER, 1056, 14, Color("#b0bfd0"))
+	_draw_control_card(Rect2(32, 592, 520, 92), players[0].team_color, "PLAYER 1", ["W", "A", "S", "D"], "E", "Q", "R")
+	_draw_control_card(Rect2(568, 592, 520, 92), players[1].team_color, "PLAYER 2", ["↑", "←", "↓", "→"], "Enter", "/", "Backspace")
+	var tip := notice if not notice.is_empty() else "Carry up to 3 gold. Hold BANG for more reach and release just before full charge for a Perfect BANG."
+	draw_string(font, Vector2(32, 707), tip, HORIZONTAL_ALIGNMENT_CENTER, 1056, 15, Color("#ffcf59") if not notice.is_empty() else Color("#b0bfd0"))
 	_draw_player_hud(0, Rect2(32, 19, 380, 72), "P1  BLUE")
 	_draw_player_hud(1, Rect2(708, 19, 380, 72), "P2  ORANGE")
 
@@ -78,11 +80,14 @@ func _draw_player_hud(index: int, panel: Rect2, name_text: String) -> void:
 		var danger := player.charge_time >= player.overcharge_time * 0.8
 		status = "RELEASE!" if danger else "CHARGE %d%%" % roundi(fraction * 100)
 		meter_color = Color("#ff635e") if danger else Color("#ffd45d")
+		if player.charge_time >= player.full_charge_time - player.perfect_window and fraction < 1.0:
+			status = "PERFECT!"
+			meter_color = Color("#80edff")
 	draw_string(font, origin + Vector2(235, 26), status, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, meter_color)
 	draw_rect(Rect2(origin + Vector2(235, 46), Vector2(127, 10)), Color("#344457"))
 	draw_rect(Rect2(origin + Vector2(235, 46), Vector2(127 * clampf(fraction, 0, 1), 10)), meter_color)
 
-func _draw_control_card(card: Rect2, accent: Color, player_label: String, move_keys: Array[String], bang_key: String) -> void:
+func _draw_control_card(card: Rect2, accent: Color, player_label: String, move_keys: Array[String], bang_key: String, dash_key: String, cancel_key: String) -> void:
 	var font := ThemeDB.fallback_font
 	var origin := card.position
 	draw_rect(card, Color("#1c2635"))
@@ -92,8 +97,11 @@ func _draw_control_card(card: Rect2, accent: Color, player_label: String, move_k
 	_draw_keycap(origin + Vector2(52, 28), move_keys[0])
 	for index in range(3):
 		_draw_keycap(origin + Vector2(16 + 36 * index, 58), move_keys[index + 1])
-	_draw_keycap(origin + Vector2(362, 36), bang_key, 62)
-	draw_string(font, origin + Vector2(439, 55), "BANG!", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, accent)
+	var index := 0 if player_label == "PLAYER 1" else 1
+	var dash_status := "Dash %.1fs" % players[index].dash_ready_in if players[index].dash_ready_in > 0.0 else "Dash"
+	for binding in [[214, bang_key, "BANG!", 62], [304, dash_key, dash_status, 62], [394, cancel_key, "Cancel BANG", 105]]:
+		_draw_keycap(origin + Vector2(binding[0], 29), binding[1], binding[3])
+		draw_string(font, origin + Vector2(binding[0], 75), binding[2], HORIZONTAL_ALIGNMENT_CENTER, binding[3], 13, accent)
 
 
 func _draw_keycap(origin: Vector2, key_label: String, width: float = 32.0) -> void:

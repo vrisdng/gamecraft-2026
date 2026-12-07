@@ -83,3 +83,23 @@ p2_bang={
 "deadzone": 0.2,
 "events": [Object(InputEventKey,"physical_keycode":4194309)]
 }
+
+p1_dash={
+"deadzone": 0.2,
+"events": [Object(InputEventKey,"physical_keycode":81)]
+}
+
+p1_cancel={
+"deadzone": 0.2,
+"events": [Object(InputEventKey,"physical_keycode":82)]
+}
+
+p2_dash={
+"deadzone": 0.2,
+"events": [Object(InputEventKey,"physical_keycode":47)]
+}
+
+p2_cancel={
+"deadzone": 0.2,
+"events": [Object(InputEventKey,"physical_keycode":4194308)]
+}
