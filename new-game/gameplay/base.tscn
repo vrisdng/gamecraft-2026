@@ -1,0 +1,15 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://gameplay/base.gd" id="1"]
+
+[sub_resource type="RectangleShape2D" id="Bank"]
+size = Vector2(144, 468)
+
+[node name="Base" type="Area2D"]
+collision_layer = 0
+collision_mask = 2
+monitorable = false
+script = ExtResource("1")
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+shape = SubResource("Bank")

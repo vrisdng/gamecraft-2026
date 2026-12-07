@@ -1,0 +1,152 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://gameplay/match.gd" id="1"]
+[ext_resource type="Script" path="res://gameplay/arena.gd" id="2"]
+[ext_resource type="PackedScene" path="res://gameplay/base.tscn" id="3"]
+[ext_resource type="PackedScene" path="res://gameplay/player.tscn" id="4"]
+[ext_resource type="Script" path="res://ui/interface.gd" id="5"]
+[ext_resource type="AudioStream" path="res://gameplay/bang.wav" id="6"]
+
+[sub_resource type="RectangleShape2D" id="HorizontalWall"]
+size = Vector2(1096, 20)
+
+[sub_resource type="RectangleShape2D" id="VerticalWall"]
+size = Vector2(20, 468)
+
+[sub_resource type="StyleBoxFlat" id="Panel"]
+bg_color = Color(0.078, 0.11, 0.16, 1)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.25, 0.33, 0.43, 1)
+corner_radius_top_left = 16
+corner_radius_top_right = 16
+corner_radius_bottom_left = 16
+corner_radius_bottom_right = 16
+shadow_color = Color(0, 0, 0, 0.45)
+shadow_size = 12
+
+[node name="Main" type="Node2D"]
+script = ExtResource("1")
+
+[node name="Camera2D" type="Camera2D" parent="."]
+position = Vector2(560, 360)
+
+[node name="Background" type="ColorRect" parent="."]
+offset_left = -12.0
+offset_top = -12.0
+offset_right = 1132.0
+offset_bottom = 732.0
+mouse_filter = 2
+color = Color(0.043, 0.063, 0.098, 1)
+
+[node name="World" type="Node2D" parent="."]
+
+[node name="Arena" type="Node2D" parent="World"]
+script = ExtResource("2")
+
+[node name="Boundaries" type="StaticBody2D" parent="World/Arena"]
+collision_mask = 0
+
+[node name="Top" type="CollisionShape2D" parent="World/Arena/Boundaries"]
+position = Vector2(560, 102)
+shape = SubResource("HorizontalWall")
+
+[node name="Bottom" type="CollisionShape2D" parent="World/Arena/Boundaries"]
+position = Vector2(560, 590)
+shape = SubResource("HorizontalWall")
+
+[node name="Left" type="CollisionShape2D" parent="World/Arena/Boundaries"]
+position = Vector2(22, 346)
+shape = SubResource("VerticalWall")
+
+[node name="Right" type="CollisionShape2D" parent="World/Arena/Boundaries"]
+position = Vector2(1098, 346)
+shape = SubResource("VerticalWall")
+
+[node name="BlueBase" parent="World/Arena" instance=ExtResource("3")]
+position = Vector2(104, 346)
+
+[node name="OrangeBase" parent="World/Arena" instance=ExtResource("3")]
+position = Vector2(1016, 346)
+team_color = Color(1, 0.592, 0.349, 1)
+bank_label = "ORANGE BANK"
+
+[node name="Resources" type="Node2D" parent="World"]
+
+[node name="Players" type="Node2D" parent="World"]
+
+[node name="Player1" parent="World/Players" instance=ExtResource("4")]
+position = Vector2(104, 346)
+
+[node name="Player2" parent="World/Players" instance=ExtResource("4")]
+position = Vector2(1016, 346)
+player_number = 2
+team_color = Color(1, 0.592, 0.349, 1)
+
+[node name="Effects" type="Node2D" parent="World"]
+
+[node name="BlastSound" type="AudioStreamPlayer" parent="."]
+stream = ExtResource("6")
+volume_db = -8.0
+max_polyphony = 4
+
+[node name="UI" type="CanvasLayer" parent="."]
+
+[node name="Interface" type="Control" parent="UI"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+script = ExtResource("5")
+
+[node name="Overlay" type="ColorRect" parent="UI/Interface"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+color = Color(0.035, 0.05, 0.075, 0.78)
+
+[node name="Panel" type="Panel" parent="UI/Interface/Overlay"]
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -305.0
+offset_top = -185.0
+offset_right = 305.0
+offset_bottom = 185.0
+theme_override_styles/panel = SubResource("Panel")
+
+[node name="Content" type="VBoxContainer" parent="UI/Interface/Overlay/Panel"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 25.0
+offset_top = 20.0
+offset_right = -25.0
+offset_bottom = -20.0
+theme_override_constants/separation = 20
+alignment = 1
+
+[node name="Title" type="Label" parent="UI/Interface/Overlay/Panel/Content"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 54
+horizontal_alignment = 1
+
+[node name="Instructions" type="Label" parent="UI/Interface/Overlay/Panel/Content"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.80, 0.86, 0.93, 1)
+theme_override_font_sizes/font_size = 18
+horizontal_alignment = 1
+
+[node name="Play" type="Button" parent="UI/Interface/Overlay/Panel/Content"]
+custom_minimum_size = Vector2(190, 47)
+layout_mode = 2
+size_flags_horizontal = 4
+theme_override_font_sizes/font_size = 20
