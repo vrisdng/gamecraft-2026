@@ -12,6 +12,12 @@ func contains_player(player: LobangPlayer) -> bool:
 	return _bounds().has_point(collision.to_local(player.global_position))
 
 
+# The bank in the parent's coordinates (World/Arena shares its origin with World/Resources).
+func area_rect() -> Rect2:
+	var bounds := _bounds()
+	return Rect2(position + collision.position + bounds.position, bounds.size)
+
+
 func _bounds() -> Rect2:
 	var size := (collision.shape as RectangleShape2D).size
 	return Rect2(-size * 0.5, size)

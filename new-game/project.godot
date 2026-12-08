@@ -17,8 +17,9 @@ config/icon="res://icon.svg"
 
 [display]
 
-window/size/viewport_width=1120
+window/size/viewport_width=1280
 window/size/viewport_height=720
+window/size/mode=2
 window/stretch/mode="canvas_items"
 window/stretch/aspect="keep"
 
@@ -84,20 +85,12 @@ p2_bang={
 "events": [Object(InputEventKey,"physical_keycode":4194309)]
 }
 
-p1_dash={
-"deadzone": 0.2,
-"events": [Object(InputEventKey,"physical_keycode":81)]
-}
 
 p1_cancel={
 "deadzone": 0.2,
 "events": [Object(InputEventKey,"physical_keycode":82)]
 }
 
-p2_dash={
-"deadzone": 0.2,
-"events": [Object(InputEventKey,"physical_keycode":47)]
-}
 
 p2_cancel={
 "deadzone": 0.2,

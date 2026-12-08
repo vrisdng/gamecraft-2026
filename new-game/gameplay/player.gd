@@ -1,7 +1,14 @@
 class_name LobangPlayer
 extends CharacterBody2D
 
+## One player. Two action keys: BANG (hold to charge, release to lunge forward and blast a fan in front) and cancel.
+## Charging slows you down more the longer you hold; the lunge gives that distance back (see lunge_distance()).
+
 signal detonated(player: LobangPlayer, power: float, overcharged: bool, perfect: bool, facing: Vector2)
+## The heavy character's lunge ran into a brick wall or crate (match breaks it).
+signal rammed(player: LobangPlayer, wall: LobangWall)
+## The heavy character's lunge ran into the other player (match knocks them away and shakes their gold loose).
+signal rammed_player(player: LobangPlayer, other: LobangPlayer)
 
 @export_range(1, 2) var player_number := 1
 @export var team_color := Color("#61bfff")
@@ -9,62 +16,146 @@ signal detonated(player: LobangPlayer, power: float, overcharged: bool, perfect:
 @export_group("Movement")
 @export var move_speed := 215.0
 @export var carry_speed := 142.0
+@export var carry_factor := 0.8
 @export var knockback_deceleration := 1050.0
+@export var strip_boost := 1.5
 
 @export_group("BANG")
 @export var min_radius := 65.0
 @export var max_radius := 180.0
+@export var fan_angle := TAU / 3.0
 @export var full_charge_time := 1.5
 @export var overcharge_time := 2.0
+@export var medium_power := 0.28
 @export var min_knockback := 250.0
 @export var max_knockback := 650.0
 @export var full_charge_speed_scale := 0.35
 @export var cooldown_duration := 1.2
 @export var hit_stun_duration := 0.35
 @export var self_stun_duration := 0.75
-
-@export var dash_speed := 600.0
-@export var dash_duration := 0.13
-@export var dash_cooldown := 1.0
-@export var perfect_window := 0.12
+## PERFECT is a short zone in the middle of the charge, before full (user 12-08: smaller and earlier).
+@export var perfect_start := 1.0
+@export var perfect_window := 0.1
 @export var cancel_cooldown := 0.45
+
+@export_group("Lunge")
+## Every BANG lunges at least this far.
+@export var lunge_base := 30.0
+@export var lunge_duration := 0.14
+## Heavy only (user 12-08: the big one gets more out of ramming). Starting numbers.
+## Smashing through a brick wall or crate adds this much to the lunge, then a short speed boost.
+@export var ram_push := 56.0
+@export var ram_boost := 0.6
+## Lunging into the other player: they fly this hard along the lunge, are stunned this long and drop their gold.
+@export var ram_knock := 520.0
+@export var ram_stun := 0.4
+
+var kind: int = LobangCharacters.Kind.BALANCED
+var body_radius := 14.0
+var knock_distance := 1.0
+var wall_layers := 1
+var rams := false
+var hit_force := 1.0
+var hit_reward := 1.0
+var light_hit_drop := 0
+var strip_dir := Vector2.ZERO
+## Set by the match (arena.pit_at). A lunge stops at a pit's edge instead of carrying you in.
+var pit_check: Callable
+## Set by the match. Players don't collide through physics (the match keeps them apart), so a ram checks distance.
+var other_player: LobangPlayer
 
 var inventory: Array[Area2D] = []
 var facing := Vector2.RIGHT
-var dash_left := 0.0
-var dash_ready_in := 0.0
 var boost_left := 0.0
 var charging := false
 var charge_time := 0.0
 var cooldown_left := 0.0
 var stun_left := 0.0
 var knockback := Vector2.ZERO
+var lunge_left := 0.0
+var lunge_velocity := Vector2.ZERO
+var _rammed_someone := false
 
+var _queued_shot := {}
 var _bang_action: StringName
 var _move_actions: Array[StringName] = []
 var _actions: Array[StringName] = []
-var _dash_action: StringName
 var _cancel_action: StringName
+var _was_perfect := false
+var _perfect_sound: AudioStreamPlayer
+## How many times the PERFECT cue has played (for tests).
+var perfect_cues := 0
+## Bot control. While is_bot is on, the keyboard is ignored: bot_move is the stick
+## (like Input.get_vector, length up to 1) and bot_press() stands in for the BANG and cancel keys.
+var is_bot := false
+var bot_move := Vector2.ZERO
 
 
 func _ready() -> void:
 	var prefix := "p%d_" % player_number
 	_bang_action = StringName(prefix + "bang")
-	_dash_action = StringName(prefix + "dash")
 	_cancel_action = StringName(prefix + "cancel")
 	for suffix in ["left", "right", "up", "down"]:
 		_move_actions.append(StringName(prefix + suffix))
+	_perfect_sound = AudioStreamPlayer.new()
+	_perfect_sound.stream = _make_ding()
+	_perfect_sound.volume_db = -4.0
+	add_child(_perfect_sound)
+	apply_kind(kind)
+
+
+## Placeholder cue for entering the PERFECT zone, generated in code (no sound files in the graybox).
+static func _make_ding() -> AudioStreamWAV:
+	var rate := 22050
+	var length := int(rate * 0.14)
+	var data := PackedByteArray()
+	data.resize(length * 2)
+	for i in range(length):
+		var t := float(i) / rate
+		var v := (sin(TAU * 1568.0 * t) * 0.55 + sin(TAU * 2349.0 * t) * 0.3) * exp(-t * 26.0)
+		data.encode_s16(i * 2, int(clampf(v, -1.0, 1.0) * 30000.0))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.stereo = false
+	wav.data = data
+	return wav
+
+
+func apply_kind(new_kind: int) -> void:
+	kind = new_kind
+	var data: Dictionary = LobangCharacters.DATA[kind]
+	body_radius = data.radius
+	move_speed = data.move_speed
+	carry_speed = data.carry_speed
+	carry_factor = data.carry_factor
+	knock_distance = data.knock_distance
+	wall_layers = data.wall_layers
+	rams = data.get("rams", false)
+	hit_force = data.get("hit_force", 1.0)
+	hit_reward = data.get("hit_reward", 1.0)
+	light_hit_drop = data.get("light_hit_drop", 0)
+	var circle := CircleShape2D.new()
+	circle.radius = body_radius
+	$CollisionShape2D.shape = circle
+	queue_redraw()
 
 
 func record_input(event: InputEvent) -> void:
+	if is_bot:
+		return
 	if event.is_action_pressed(_bang_action):
 		_actions.append(&"charge")
 	elif event.is_action_released(_bang_action):
 		_actions.append(&"release")
-	elif event.is_action_pressed(_dash_action):
-		_actions.append(&"dash")
 	elif event.is_action_pressed(_cancel_action):
 		_actions.append(&"cancel")
+
+
+## A bot presses a key: &"charge" (BANG down), &"release" (BANG up) or &"cancel". Same rules as the keyboard.
+func bot_press(action: StringName) -> void:
+	if action in [&"charge", &"release", &"cancel"]:
+		_actions.append(action)
 
 
 func reset_at(spawn_position: Vector2) -> void:
@@ -73,14 +164,15 @@ func reset_at(spawn_position: Vector2) -> void:
 	knockback = Vector2.ZERO
 	inventory.clear()
 	facing = Vector2.RIGHT if player_number == 1 else Vector2.LEFT
-	dash_left = 0.0
-	dash_ready_in = 0.0
 	boost_left = 0.0
 	charging = false
 	charge_time = 0.0
 	cooldown_left = 0.0
 	stun_left = 0.0
+	lunge_left = 0.0
+	_queued_shot = {}
 	_actions.clear()
+	_was_perfect = false
 	queue_redraw()
 
 
@@ -88,61 +180,111 @@ func charge_fraction() -> float:
 	return clampf(charge_time / maxf(full_charge_time, 0.01), 0.0, 1.0)
 
 
+func in_perfect(t: float = -1.0) -> bool:
+	if t < 0.0:
+		t = charge_time
+	return t >= perfect_start and t < perfect_start + perfect_window
+
+
 func radius_at(power: float) -> float:
 	return lerpf(min_radius, max_radius, power)
+
+
+## Distance the charge slowdown cost you (compared with walking at full speed), plus lunge_base.
+## Capped at full charge, so holding a full charge longer does not grow the lunge.
+func lunge_distance(held: float) -> float:
+	var t := minf(held, full_charge_time)
+	return lunge_base + move_speed * (1.0 - full_charge_speed_scale) * t * t / (2.0 * full_charge_time)
+
+
+func current_speed() -> float:
+	if inventory.is_empty():
+		return move_speed
+	return carry_speed * pow(carry_factor, inventory.size() - 1)
 
 
 func step(delta: float) -> void:
 	cooldown_left = maxf(0.0, cooldown_left - delta)
 	stun_left = maxf(0.0, stun_left - delta)
-
-	dash_ready_in = maxf(0.0, dash_ready_in - delta)
 	boost_left = maxf(0.0, boost_left - delta)
-	var movement := Input.get_vector(
-		_move_actions[0], _move_actions[1], _move_actions[2], _move_actions[3]
-	)
-	if movement != Vector2.ZERO and stun_left == 0.0 and dash_left == 0.0:
+	var movement := bot_move.limit_length(1.0) if is_bot else Input.get_vector(_move_actions[0], _move_actions[1], _move_actions[2], _move_actions[3])
+	if movement != Vector2.ZERO and stun_left == 0.0 and lunge_left == 0.0:
 		facing = movement.normalized()
 
 	for action in _actions:
 		match action:
 			&"charge":
-				if cooldown_left == 0.0 and stun_left == 0.0:
+				if cooldown_left == 0.0 and stun_left == 0.0 and lunge_left == 0.0:
 					charging = true
 					charge_time = 0.0
 			&"release":
 				if charging:
 					if stun_left == 0.0:
-						_detonate(false)
+						_release()
 					else:
 						interrupt_charge()
 			&"cancel":
 				if charging:
 					interrupt_charge()
 					cooldown_left = cancel_cooldown
-			&"dash":
-				if dash_ready_in == 0.0 and stun_left == 0.0:
-					dash_left = dash_duration
-					dash_ready_in = dash_cooldown
 	_actions.clear()
 
 	if charging:
 		charge_time += delta
 		if charge_time >= overcharge_time:
-			_detonate(true)
+			_misfire()
+	var now_perfect := charging and in_perfect()
+	if now_perfect and not _was_perfect:
+		perfect_cues += 1
+		_perfect_sound.play()
+	_was_perfect = now_perfect
 
-	var speed := move_speed if inventory.is_empty() else carry_speed * pow(0.8, inventory.size() - 1)
+	var speed := current_speed()
 	if charging:
 		speed *= lerpf(1.0, full_charge_speed_scale, charge_fraction())
 	if boost_left > 0.0:
 		speed *= 1.35
+	if strip_dir != Vector2.ZERO and movement != Vector2.ZERO and movement.normalized().dot(strip_dir) > 0.5:
+		speed *= strip_boost
 	velocity = knockback
-	if stun_left == 0.0:
-		velocity += facing * dash_speed if dash_left > 0.0 else movement * speed
-	dash_left = maxf(0.0, dash_left - delta)
+	var lunging := lunge_left > 0.0
+	if lunging:
+		lunge_left = maxf(0.0, lunge_left - delta)
+		# The lunge can't take you over or into a pit: it ends at the edge and the blast goes off there.
+		if pit_check.is_valid() and not pit_check.call(position) and pit_check.call(position + (velocity + lunge_velocity) * delta):
+			lunge_left = 0.0
+		else:
+			velocity += lunge_velocity
+	elif stun_left == 0.0:
+		velocity += movement * speed
 	move_and_slide()
+	if lunging and rams:
+		_ram()
 	knockback = knockback.move_toward(Vector2.ZERO, knockback_deceleration * delta)
+	if lunging and lunge_left == 0.0 and not _queued_shot.is_empty():
+		var shot := _queued_shot
+		_queued_shot = {}
+		detonated.emit(self, shot.power, false, shot.perfect, shot.facing)
 	queue_redraw()
+
+
+## Heavy: a lunge into a brick wall or crate smashes it and keeps going a little further, with a speed boost.
+## A lunge into the other player knocks them away (once per lunge).
+func _ram() -> void:
+	if other_player != null and not _rammed_someone and position.distance_to(other_player.position) <= body_radius + other_player.body_radius + 1.0:
+		_rammed_someone = true
+		rammed_player.emit(self, other_player)
+	for index in range(get_slide_collision_count()):
+		var collider := get_slide_collision(index).get_collider()
+		var wall := collider as LobangWall
+		if wall == null or not wall.alive:
+			continue
+		if wall.kind != LobangWall.Kind.BRICK and wall.kind != LobangWall.Kind.CRATE:
+			continue
+		rammed.emit(self, wall)
+		if not wall.alive:
+			lunge_left += ram_push / maxf(lunge_velocity.length(), 1.0)
+			boost_left = maxf(boost_left, ram_boost)
 
 
 func interrupt_charge() -> void:
@@ -155,55 +297,110 @@ func receive_bang(impulse: Vector2, stun: float, interrupt: bool) -> void:
 		interrupt_charge()
 		_actions.clear()
 	if stun > 0.0:
-		dash_left = 0.0
 		stun_left = maxf(stun_left, stun)
-	knockback += impulse
+		if lunge_left > 0.0:
+			# A stun cuts the lunge short and the blast never comes out.
+			lunge_left = 0.0
+			_queued_shot = {}
+	# knock_distance scales the slide distance; distance grows with the square of the impulse.
+	knockback += impulse * sqrt(knock_distance)
 
 
-func _detonate(overcharged: bool) -> void:
+func tier_name() -> String:
+	if charge_time >= overcharge_time * 0.9:
+		return "!!"
+	if charge_time >= full_charge_time:
+		return "FULL"
+	if in_perfect():
+		return "PERFECT"
+	if charge_fraction() >= medium_power:
+		return "MID"
+	return "TAP"
+
+
+func _release() -> void:
 	var power := charge_fraction()
-	var perfect := not overcharged and charge_time >= full_charge_time - perfect_window and charge_time < full_charge_time
+	var perfect := in_perfect()
+	var distance := lunge_distance(charge_time)
+	_queued_shot = {"power": power, "perfect": perfect, "facing": facing}
 	interrupt_charge()
 	cooldown_left = cooldown_duration * (0.65 if perfect else 1.0)
-	if overcharged:
-		stun_left = self_stun_duration
-	detonated.emit(self, power, overcharged, perfect, facing)
+	lunge_left = lunge_duration
+	lunge_velocity = facing * distance / lunge_duration
+	_rammed_someone = false
+
+
+func _misfire() -> void:
+	interrupt_charge()
+	cooldown_left = cooldown_duration
+	stun_left = self_stun_duration
+	detonated.emit(self, 1.0, true, false, facing)
 
 
 func _draw() -> void:
 	var font := ThemeDB.fallback_font
-	var warning := charging and charge_time >= overcharge_time * 0.8
-	var perfect := charging and charge_time >= full_charge_time - perfect_window and charge_time < full_charge_time
-	var charge_color := Color("#ff635e") if warning else Color("#ffd45d")
-	if perfect:
-		charge_color = Color("#80edff")
-	var offset := Vector2(sin(charge_time * 95.0) * 3.0, 0) if warning else Vector2.ZERO
-
+	var r := body_radius
 	if charging:
 		var radius := radius_at(charge_fraction())
 		var angle := facing.angle()
-		if charge_fraction() >= 1.0:
-			draw_arc(Vector2.ZERO, radius, angle - PI / 3, angle + PI / 3, 40, charge_color, 3, true)
-			for edge in [-PI / 3, PI / 3]:
-				draw_line(Vector2.ZERO, Vector2.from_angle(angle + edge) * radius, charge_color, 2)
-		else:
-			draw_arc(Vector2.ZERO, radius, 0, TAU, 80, charge_color, 2, true)
-		draw_rect(Rect2(-21, -33, 42, 5), Color("#101722"))
-		draw_rect(Rect2(-21, -33, 42 * charge_fraction(), 5), charge_color)
+		var color := Color("#ffd45d", 0.75)
+		draw_arc(Vector2.ZERO, radius, angle - fan_angle * 0.5, angle + fan_angle * 0.5, 40, color, 2, true)
+		for edge in [-fan_angle * 0.5, fan_angle * 0.5]:
+			draw_line(Vector2.ZERO, Vector2.from_angle(angle + edge) * radius, Color(color, 0.4), 1)
+		_draw_charge_bar(font, Vector2(0, -r - 18))
 
-	var box := Rect2(offset - Vector2(17, 17), Vector2(34, 34))
-	draw_rect(Rect2(box.position + Vector2(0, 4), box.size), Color("#0b111a"))
-	draw_rect(box, team_color.lightened(0.45) if stun_left > 0 else team_color)
-	draw_rect(box.grow(-3), team_color.darkened(0.4), false, 2)
-	draw_string(font, offset + Vector2(-10, 6), "P%d" % player_number, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color("#101722"))
-	draw_line(facing * 18.0, facing * 23.0, team_color, 3)
+	draw_circle(Vector2(0, 4), r, Color("#0b111a"))
+	draw_circle(Vector2.ZERO, r, team_color.lightened(0.45) if stun_left > 0 else team_color)
+	draw_circle(Vector2.ZERO, r - 2, team_color.darkened(0.4), false, 2, true)
+	var letter: String = (LobangCharacters.DATA[kind].name as String).left(1)
+	var font_size := 11 if r < 12 else 14
+	draw_string(font, Vector2(-r, font_size * 0.35), letter, HORIZONTAL_ALIGNMENT_CENTER, r * 2, font_size, Color("#101722"))
+	draw_line(facing * r, facing * (r + 6), team_color, 3)
+	var top := -r - (46 if charging else 18)
 	for index in range(inventory.size()):
-		var gold := Rect2(-8 * inventory.size() + index * 16, -53, 13, 13)
-		var item := inventory[index]
-		var fuse: float = item.get("fuse")
-		draw_rect(gold, Color("#ff635e") if fuse >= 0.0 else Color("#ffcf59"))
-		if fuse >= 0.0:
-			draw_string(font, gold.position + Vector2(-5, -4), "%.1f" % fuse, HORIZONTAL_ALIGNMENT_CENTER, 23, 11, Color("#ff958b"))
+		var gold := Rect2(-8 * inventory.size() + index * 16, top - 13, 13, 13)
+		draw_rect(gold, Color("#ffcf59"))
 		draw_rect(gold, Color("#fff0a6"), false, 1)
 	if stun_left > 0:
-		draw_string(font, Vector2(-6, -23), "✦", HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color("#fff0a6"))
+		draw_string(font, Vector2(-6, -r - 4), "✦", HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color("#fff0a6"))
+
+
+# Charge bar split by seconds into the BANG tiers: tap, medium (with the PERFECT zone inside it), full, overcharge warning.
+# The PERFECT zone is always lit (cyan, taller than the bar, white edges), so you can see where to let go.
+func _draw_charge_bar(font: Font, center: Vector2) -> void:
+	var width := 104.0
+	var height := 8.0
+	var origin := center - Vector2(width * 0.5, height * 0.5)
+	var px_per_s := width / overcharge_time
+	var medium_start := medium_power * full_charge_time
+	var warn_start := overcharge_time * 0.9
+	var segments := [
+		[0.0, medium_start, Color("#7d8ea3")],
+		[medium_start, full_charge_time, Color("#c9d3df")],
+		[full_charge_time, warn_start, Color("#ffd45d")],
+		[warn_start, overcharge_time, Color("#ff635e")],
+	]
+	draw_rect(Rect2(origin - Vector2(1, 1), Vector2(width + 2, height + 2)), Color("#0b111a"))
+	for seg in segments:
+		var start: float = seg[0]
+		var end: float = seg[1]
+		var color: Color = seg[2]
+		draw_rect(Rect2(origin + Vector2(start * px_per_s, 0), Vector2((end - start) * px_per_s, height)), Color(color, 0.25))
+		var filled := clampf(charge_time, start, end) - start
+		if filled > 0.0:
+			draw_rect(Rect2(origin + Vector2(start * px_per_s, 0), Vector2(filled * px_per_s, height)), color)
+	# PERFECT zone: always bright, sticks out above and below the bar.
+	var perfect_rect := Rect2(origin + Vector2(perfect_start * px_per_s, -4), Vector2(perfect_window * px_per_s, height + 8))
+	var inside := charging and in_perfect()
+	if inside:
+		draw_rect(perfect_rect.grow(3), Color("#80edff", 0.45))
+	draw_rect(perfect_rect.grow(1), Color("#f5f8ff"))
+	draw_rect(perfect_rect, Color("#80edff"))
+	# Where you are now (dark inside the PERFECT zone so the cyan still shows).
+	var now_x := clampf(charge_time, 0.0, overcharge_time) * px_per_s
+	draw_line(origin + Vector2(now_x, -3), origin + Vector2(now_x, height + 3), Color("#0b111a") if inside else Color("#ffffff"), 2)
+	for mark in [medium_start, full_charge_time]:
+		draw_line(origin + Vector2(mark * px_per_s, 0), origin + Vector2(mark * px_per_s, height), Color("#0b111a"), 1)
+	var tier := tier_name()
+	var tier_color := Color("#80edff") if tier == "PERFECT" else (Color("#ff635e") if tier == "!!" else Color("#f5f8ff"))
+	draw_string(font, origin + Vector2(0, -7), tier, HORIZONTAL_ALIGNMENT_CENTER, width, 12, tier_color)

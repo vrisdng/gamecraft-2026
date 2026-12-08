@@ -2,19 +2,36 @@ extends Node2D
 
 const LOOT := preload("res://gameplay/loot.tscn")
 const BANG := preload("res://gameplay/bang.tscn")
+## Written by the bot work, not part of the game. If it exists, B on the start screen turns players into bots.
+## Contract: extends Node, func setup(match, player), func think(delta) called every physics frame before players move.
+const BOT_BRAIN := "res://bot/bot_brain.gd"
+
+signal match_over(winner_index: int)
+signal gold_picked(player: LobangPlayer, loot: LobangLoot)
+signal gold_banked(player: LobangPlayer, count: int)
+## Gold leaves a carrier for any reason except falling in a pit (blast, ram, misfire, swinging door).
+signal gold_knocked_loose(player: LobangPlayer, count: int)
 
 @export_range(1, 20) var target_score := 5
 @export_range(0, 20) var opening_loot := 3
 @export var total_gold := 9
 @export var carry_limit := 3
+## Two BANGs that meet within this window both land, and the two players are knocked apart (no CLASH defence, user 12-08).
 @export var clash_window := 0.13
-@export var clash_tolerance := 0.15
+@export var clash_knock := 460.0
 @export var drop_lockout := 0.75
+## Top speed of gold knocked off someone (it slides about speed² / 780 px, so 380 is up to ~185 px).
+@export var scatter_speed := 380.0
+## Loose gold keeps this far outside every bank, so it can never be blasted or dropped into a home.
+@export var loot_radius := 11.0
+## Rays used to find which walls a blast reaches (walls block the shockwave).
+@export var wall_rays := 25
+@export var barrel_radius := 136.0
 
 @onready var arena: LobangArena = $World/Arena
 @onready var banks: Array[LobangBase] = [$World/Arena/BlueBase, $World/Arena/OrangeBase]
 @onready var players: Array[LobangPlayer] = [$World/Players/Player1, $World/Players/Player2]
-@onready var spawns: Array[Vector2] = [players[0].position, players[1].position]
+var spawns: Array[Vector2] = []
 @onready var resources: Node2D = $World/Resources
 @onready var effects: Node2D = $World/Effects
 @onready var ui: LobangUI = $UI/Interface
@@ -22,39 +39,132 @@ const BANG := preload("res://gameplay/bang.tscn")
 @onready var blast_sound: AudioStreamPlayer = $BlastSound
 
 var scores: Array[int] = [0, 0]
+var picks: Array[int] = [LobangCharacters.Kind.BALANCED, LobangCharacters.Kind.BALANCED]
 var playing := false
 var issued := 0
 var refill_requests := 0
+## Zone of the opening gold this match, and the zones the pending refills go to (one per request).
+var opening_zone := 0
+var _refill_zones: Array[int] = []
 var pending: Array[Dictionary] = []
-var barrels: Array[Vector2] = []
 var shake := 0.0
+var switch_cooldown := 0.0
+var debris: LobangDebris
+var _breaker: LobangPlayer
+## Which players a bot drives: B on the start screen cycles none, P2, P1, both.
+var bots: Array[bool] = [false, false]
+var _brains: Array[Node] = []
 
 
 func _ready() -> void:
+	debris = LobangDebris.new()
+	$World.add_child(debris)
 	ui.players = players
 	ui.scores = scores
+	ui.picks = picks
+	ui.level_name = arena.level_name
 	ui.target_score = target_score
+	ui.bots = bots
+	ui.bot_ready = ResourceLoader.exists(BOT_BRAIN)
 	ui.start_requested.connect(start_match)
+	# Pieces that appear mid-match (change slots) break like any other wall.
+	arena.wall_added.connect(func(wall: LobangWall) -> void: wall.broken.connect(_on_wall_broken))
+	_on_level_built()
 	ui.show_start()
 	for player in players:
+		player.pit_check = arena.pit_at
+		player.other_player = players[1 - players.find(player)]
 		player.detonated.connect(_on_detonated)
+		player.rammed.connect(_on_rammed)
+		player.rammed_player.connect(_on_rammed_player)
+	_apply_picks()
+
+
+## Spawns at the home centres, and the camera zoomed so the whole floor fits the field area of the screen.
+func _on_level_built() -> void:
+	spawns = [arena.homes[0].get_center(), arena.homes[1].get_center()]
+	ui.has_switch = arena.has_switch
+	for index in range(2):
+		players[index].position = spawns[index]
+	var screen := Vector2(1280, 720)
+	var field := Rect2(24, 70, 1232, 560)
+	var zoom := minf(field.size.x / arena.floor_rect.size.x, field.size.y / arena.floor_rect.size.y)
+	camera.zoom = Vector2(zoom, zoom)
+	camera.position = arena.floor_rect.get_center() - (field.get_center() - screen * 0.5) / zoom
 
 
 func _input(event: InputEvent) -> void:
+	# F11: full screen on/off. The game starts maximized and scales up to fill the window.
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F11:
+		var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MAXIMIZED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
+		get_viewport().set_input_as_handled()
+		return
 	if playing:
 		for player in players:
 			player.record_input(event)
+		return
+	# B on the start and victory screens: who is a bot (none, P2, P1, both).
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_B and ui.bot_ready:
+		var order := [[false, false], [false, true], [true, false], [true, true]]
+		var at := 2 * int(bots[0]) + int(bots[1])
+		bots.assign(order[posmod(at + 1, order.size())])
+		ui.refresh_picks()
+		get_viewport().set_input_as_handled()
+		return
+	# Map select on the start and victory screens: M cycles the levels listed in levels/levels.gd.
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_M:
+		var at := LobangLevels.LIST.find(arena.level_path)
+		arena.level_path = LobangLevels.LIST[posmod(at + 1, LobangLevels.LIST.size())]
+		arena.build()
+		_on_level_built()
+		ui.level_name = arena.level_name
+		ui.refresh_picks()
+		get_viewport().set_input_as_handled()
+		return
+	# Character select on the start and victory screens: P1 A/D, P2 left/right.
+	for index in range(2):
+		var prefix := "p%d_" % (index + 1)
+		var step := 0
+		if event.is_action_pressed(prefix + "left"):
+			step = -1
+		elif event.is_action_pressed(prefix + "right"):
+			step = 1
+		if step != 0:
+			picks[index] = LobangCharacters.next_kind(picks[index], step)
+			_apply_picks()
+			ui.refresh_picks()
+			get_viewport().set_input_as_handled()
+
+
+func _apply_picks() -> void:
+	for index in range(players.size()):
+		players[index].apply_kind(picks[index])
 
 
 func _physics_process(delta: float) -> void:
 	if not playing:
 		return
+	switch_cooldown = maxf(0.0, switch_cooldown - delta)
+	for brain in _brains:
+		brain.think(delta)
+	var before: Array[Vector2] = [players[0].position, players[1].position]
 	for player in players:
+		player.strip_dir = arena.strip_dir_at(player.position)
 		player.step(delta)
+	_separate_players(before)
 
 	_resolve_pending(delta)
+	var blocked: Array[Vector3] = []
 	for player in players:
-		if LobangArena.PIT.has_point(player.position):
+		blocked.append(Vector3(player.position.x, player.position.y, player.body_radius))
+	for loot: LobangLoot in resources.get_children():
+		if loot.carrier == null:
+			blocked.append(Vector3(loot.position.x, loot.position.y, loot_radius))
+	arena.step(delta, blocked)
+	debris.step(delta, players, banks)
+	for player in players:
+		if arena.pit_at(player.position):
 			_drop_inventory(player, Vector2.ZERO, true)
 			player.reset_at(spawns[player.player_number - 1])
 			player.stun_left = 0.45
@@ -62,19 +172,25 @@ func _physics_process(delta: float) -> void:
 	for index in range(players.size()):
 		var player := players[index]
 		if banks[index].contains_player(player) and not player.inventory.is_empty():
-			scores[index] += player.inventory.size()
+			var count := player.inventory.size()
+			scores[index] += count
 			for gold in player.inventory:
 				gold.queue_free()
 			player.inventory.clear()
+			gold_banked.emit(player, count)
 			if scores[index] >= target_score:
 				playing = false
 				ui.show_victory(player)
+				match_over.emit(index)
 				return
 
 	while refill_requests > 0 and issued < total_gold:
-		if not _spawn_gold():
+		var zone_index := _refill_zones[0] if not _refill_zones.is_empty() else opening_zone
+		if not _spawn_gold(zone_index):
 			break
 		refill_requests -= 1
+		if not _refill_zones.is_empty():
+			_refill_zones.pop_front()
 
 
 func _process(delta: float) -> void:
@@ -87,35 +203,91 @@ func start_match() -> void:
 		for child in container.get_children():
 			container.remove_child(child)
 			child.queue_free()
+	arena.reset()
+	for wall in arena.walls:
+		wall.broken.connect(_on_wall_broken)
+	debris.clear()
+	_apply_picks()
 	for index in range(players.size()):
 		players[index].reset_at(spawns[index])
 		scores[index] = 0
+	_set_up_bots()
 	blast_sound.stop()
 	shake = 0.0
 	camera.offset = Vector2.ZERO
 	issued = 0
 	refill_requests = 0
+	_refill_zones.clear()
+	# Maps with several gold zones: the opening gold all appears in one, picked at random.
+	opening_zone = randi() % arena.spawn_zones.size()
+	switch_cooldown = 0.0
 	pending.clear()
-	barrels.assign(LobangArena.BARREL_POINTS)
-	arena.barrels = barrels
-	arena.queue_redraw()
 	ui.notice = ""
 	for index in range(mini(opening_loot, total_gold)):
-		_spawn_gold()
+		_spawn_gold(opening_zone)
 	ui.hide_overlay()
 	playing = true
 
 
-func _spawn_gold() -> bool:
+## Players marked in `bots` get a brain from BOT_BRAIN (if that file exists); the rest go back to the keyboard.
+## Players don't collide through physics: two CharacterBody2Ds pushing on each other jittered every frame
+## (12-08 playtest). After both move, any overlap is undone here instead. Whoever was moving into the other
+## takes it, so walking into someone who stands still stops you and you slide round them; nobody gets shoved.
+func _separate_players(before: Array[Vector2]) -> void:
+	var a := players[0]
+	var b := players[1]
+	var offset := b.position - a.position
+	var dist := offset.length()
+	var gap := a.body_radius + b.body_radius
+	if dist >= gap:
+		return
+	var normal := offset / dist if dist > 0.001 else Vector2.RIGHT
+	var overlap := gap - dist
+	var into_a := maxf(0.0, (a.position - before[0]).dot(normal))
+	var into_b := maxf(0.0, (b.position - before[1]).dot(-normal))
+	var share_a := 0.5 if into_a + into_b < 0.001 else into_a / (into_a + into_b)
+	# A wall can stop one of them; the other then takes the rest.
+	var left := _shift(a, -normal * overlap * share_a)
+	left = _shift(b, normal * (overlap * (1.0 - share_a) + left))
+	if left > 0.01:
+		_shift(a, -normal * left)
+
+
+## Moves a player by `by`, stopping at walls. Returns how much of it was blocked.
+func _shift(player: LobangPlayer, by: Vector2) -> float:
+	if by.length() < 0.001:
+		return 0.0
+	var hit := player.move_and_collide(by)
+	return hit.get_remainder().length() if hit != null else 0.0
+
+
+func _set_up_bots() -> void:
+	for brain in _brains:
+		brain.queue_free()
+	_brains.clear()
+	var script: Script = load(BOT_BRAIN) if ResourceLoader.exists(BOT_BRAIN) else null
+	for index in range(players.size()):
+		var player := players[index]
+		player.is_bot = bots[index] and script != null
+		player.bot_move = Vector2.ZERO
+		if player.is_bot:
+			var brain: Node = script.new()
+			add_child(brain)
+			brain.setup(self, player)
+			_brains.append(brain)
+
+
+func _spawn_gold(zone_index := 0) -> bool:
 	var final := issued == total_gold - 1
-	var zone := arena.spawn_zone if final else Rect2(204, 155, 712, 380)
-	for attempt in range(60):
+	zone_index = posmod(zone_index, arena.spawn_zones.size())
+	var zone := arena.spawn_zones[zone_index]
+	for attempt in range(80):
 		var point := Vector2(randf_range(zone.position.x, zone.end.x), randf_range(zone.position.y, zone.end.y))
 		if not arena.can_spawn_at(point):
 			continue
 		var clear := true
 		for loot: LobangLoot in resources.get_children():
-			if not loot.is_queued_for_deletion() and loot.position.distance_to(point) < 45.0:
+			if not loot.is_queued_for_deletion() and loot.position.distance_to(point) < 40.0:
 				clear = false
 				break
 		if not clear:
@@ -123,12 +295,12 @@ func _spawn_gold() -> bool:
 		var loot := LOOT.instantiate() as LobangLoot
 		loot.position = point
 		loot.origin = point
+		loot.zone = zone_index
 		loot.final_gold = final
-		loot.surprise = issued == 3 or issued == 6
 		resources.add_child(loot)
 		issued += 1
 		if final:
-			ui.notice = "LAST GOLD • CENTER POOL"
+			ui.notice = "LAST GOLD"
 		return true
 	return false
 
@@ -143,27 +315,22 @@ func _step_loot(delta: float) -> void:
 			loot.position = loot.carrier.position
 		else:
 			_move_loot(loot, delta)
-			if LobangArena.PIT.has_point(loot.position):
+			if arena.pit_at(loot.position):
 				_recover_loot(loot)
 		if not loot.refill_triggered and loot.position.distance_to(loot.origin) > 22.0:
 			_mark_moved(loot)
-		if loot.fuse >= 0.0:
-			loot.fuse -= delta
-			if loot.fuse <= 0.0:
-				_explode_loot(loot)
-				continue
 		if loot.carrier == null and loot.reveal_left <= 0.0:
 			var closest: LobangPlayer
 			for player in players:
-				if player.inventory.size() < carry_limit and loot.can_pick_up(player):
+				if player.inventory.size() < carry_limit and not _in_any_bank(player) and loot.can_pick_up(player):
 					if closest == null or player.position.distance_to(loot.position) < closest.position.distance_to(loot.position):
 						closest = player
 			if closest != null:
-				loot.arm()
 				loot.carrier = closest
 				closest.inventory.append(loot)
 				loot.hide()
 				_mark_moved(loot)
+				gold_picked.emit(closest, loot)
 		loot.queue_redraw()
 
 
@@ -171,17 +338,19 @@ func _mark_moved(loot: LobangLoot) -> void:
 	if not loot.refill_triggered:
 		loot.refill_triggered = true
 		refill_requests += 1
+		# The refill appears in the next gold zone (with two zones: the other end).
+		_refill_zones.append((loot.zone + 1) % arena.spawn_zones.size())
 
 
 func _move_loot(loot: LobangLoot, delta: float) -> void:
-	var bounds := LobangArena.FLOOR.grow(-11)
+	var bounds := arena.floor_rect.grow(-11)
 	var next := loot.position + loot.velocity * delta
 	var limited := next.clamp(bounds.position, bounds.end)
 	if limited.x != next.x:
 		loot.velocity.x *= -0.78
 	if limited.y != next.y:
 		loot.velocity.y *= -0.78
-	for wall: Rect2 in LobangArena.WALLS:
+	for wall: Rect2 in arena.solid_rects():
 		var hitbox := wall.grow(10)
 		if hitbox.has_point(limited):
 			if hitbox.has_point(Vector2(limited.x, loot.position.y)):
@@ -190,39 +359,119 @@ func _move_loot(loot: LobangLoot, delta: float) -> void:
 			else:
 				limited.y = loot.position.y
 				loot.velocity.y *= -0.78
+	limited = _keep_out_of_banks(loot, limited)
 	loot.position = limited
 	loot.velocity = loot.velocity.move_toward(Vector2.ZERO, 390.0 * delta)
 
 
+## Loose gold never enters a bank (12-08: banks can sit anywhere, not only at the two ends).
+## Gold arriving from outside stops at the side it came in from and bounces back. Gold that is already
+## inside (dropped there) leaves by the nearest clear spot just outside the bank: not in a wall, not in
+## the other bank, on the floor. With no clear spot it goes back to where it appeared.
+func _keep_out_of_banks(loot: LobangLoot, next: Vector2) -> Vector2:
+	for bank in banks:
+		var zone := bank.area_rect().grow(loot_radius)
+		if not zone.has_point(next):
+			continue
+		if not zone.has_point(loot.position):
+			# Came in from outside: the side it crossed is the one it is furthest beyond.
+			var best: Array = []
+			var best_cost := INF
+			for side in [[0, zone.position.x, -1.0], [0, zone.end.x, 1.0], [1, zone.position.y, -1.0], [1, zone.end.y, 1.0]]:
+				var coord: float = loot.position.x if side[0] == 0 else loot.position.y
+				var cost: float = (side[1] - coord) * side[2]
+				if cost < best_cost:
+					best_cost = cost
+					best = side
+			var stop := next
+			stop[best[0]] = best[1] + best[2] * 0.5
+			if not _gold_spot_clear(stop):
+				stop = loot.position
+			next = stop
+			var speed: float = loot.velocity[best[0]]
+			loot.velocity[best[0]] = best[2] * absf(speed) * 0.78
+			continue
+		var exit := _nearest_exit(zone, next)
+		if exit.is_empty():
+			_recover_loot(loot)
+			return loot.origin
+		next = exit.point
+		var outward: Vector2 = exit.normal
+		var along := loot.velocity.dot(outward)
+		loot.velocity += outward * (maxf(absf(along), 60.0) - along)
+	return next
+
+
+## Nearest clear spot just outside `zone` (searched along all four sides), with the side's outward normal.
+func _nearest_exit(zone: Rect2, from: Vector2) -> Dictionary:
+	var found := {}
+	var best := INF
+	var step := 6.0
+	for side in [[Vector2(zone.position.x, 0), Vector2.LEFT], [Vector2(zone.end.x, 0), Vector2.RIGHT], [Vector2(0, zone.position.y), Vector2.UP], [Vector2(0, zone.end.y), Vector2.DOWN]]:
+		var normal: Vector2 = side[1]
+		var vertical := normal.x != 0.0
+		var lo := zone.position.y if vertical else zone.position.x
+		var hi := zone.end.y if vertical else zone.end.x
+		var t := lo
+		while t <= hi:
+			var point := Vector2(side[0].x, t) if vertical else Vector2(t, side[0].y)
+			point += normal * 0.5
+			var cost := from.distance_squared_to(point)
+			if cost < best and _gold_spot_clear(point):
+				best = cost
+				found = {"point": point, "normal": normal}
+			t += step
+	return found
+
+
+func _gold_spot_clear(point: Vector2) -> bool:
+	if not arena.floor_rect.grow(-loot_radius).has_point(point):
+		return false
+	for wall: Rect2 in arena.solid_rects():
+		if wall.grow(10).has_point(point):
+			return false
+	for bank in banks:
+		if bank.area_rect().grow(loot_radius).has_point(point):
+			return false
+	return true
+
+
+func _in_any_bank(player: LobangPlayer) -> bool:
+	for bank in banks:
+		if bank.contains_player(player):
+			return true
+	return false
+
+
 func _recover_loot(loot: LobangLoot) -> void:
-	loot.position = Vector2(560, 353) if loot.final_gold else loot.origin
+	loot.position = loot.origin
 	loot.velocity = Vector2.ZERO
 	loot.reveal_left = 1.0
-	loot.fuse = -1.0
 
 
-func _drop_inventory(player: LobangPlayer, toward: Vector2, recover := false) -> void:
-	for index in range(player.inventory.size()):
+## count 0 drops everything; otherwise only the last `count` pieces picked up.
+## scatter: the pieces fly out in different directions around the player (a BANG or ram hit), not along `toward`.
+func _drop_inventory(player: LobangPlayer, toward: Vector2, recover := false, count := 0, scatter := false) -> void:
+	var keep := 0 if count <= 0 else maxi(0, player.inventory.size() - count)
+	var spin := randf() * TAU
+	for index in range(keep, player.inventory.size()):
 		var loot := player.inventory[index] as LobangLoot
 		loot.carrier = null
 		loot.position = player.position
 		loot.blocked_player = player
 		loot.lock_left = drop_lockout
-		loot.velocity = toward.rotated((index - 1) * 0.19)
+		if scatter:
+			var share := TAU / float(player.inventory.size() - keep)
+			loot.velocity = Vector2.from_angle(spin + share * (index - keep) + randf_range(-0.35, 0.35)) * randf_range(scatter_speed * 0.75, scatter_speed)
+		else:
+			loot.velocity = toward.rotated((index - 1) * 0.19)
 		loot.show()
 		if recover:
 			_recover_loot(loot)
-	player.inventory.clear()
-
-
-func _explode_loot(loot: LobangLoot) -> void:
-	var point := loot.position
-	if loot.carrier != null:
-		loot.carrier.inventory.erase(loot)
-		loot.carrier = null
-	loot.show()
-	_recover_loot(loot)
-	_environment_blast(point, 100.0)
+	var dropped := player.inventory.size() - keep
+	player.inventory.resize(keep)
+	if dropped > 0 and not recover:
+		gold_knocked_loose.emit(player, dropped)
 
 
 func _on_detonated(player: LobangPlayer, power: float, overcharged: bool, perfect: bool, facing: Vector2) -> void:
@@ -231,6 +480,9 @@ func _on_detonated(player: LobangPlayer, power: float, overcharged: bool, perfec
 		_drop_inventory(player, Vector2.ZERO)
 		_visual_blast(player.position, player.radius_at(power), Color("#ff635e"), "MISFIRE!")
 		return
+	# Every BANG lands right away. No CLASH defence any more (user 12-08): when the other player's BANG
+	# went off within clash_window and the two blasts overlap, both land and the two are knocked apart.
+	_fire(shot)
 	for rival in pending:
 		var other: LobangPlayer = rival.player
 		if other == player:
@@ -238,22 +490,34 @@ func _on_detonated(player: LobangPlayer, power: float, overcharged: bool, perfec
 		if player.position.distance_to(rival.point) > player.radius_at(power) + other.radius_at(rival.power):
 			continue
 		pending.erase(rival)
-		var difference: float = power - rival.power
-		if absf(difference) <= clash_tolerance:
-			_visual_blast(player.position.lerp(rival.point, 0.5), 72.0, Color("#bcefff"), "CLASH!")
-		else:
-			_fire(shot if difference > 0 else rival)
+		_knock_apart(player, other)
 		return
 	pending.append(shot)
 
 
+## Recent BANGs, kept for clash_window so a BANG from the other player can meet them.
 func _resolve_pending(delta: float) -> void:
 	for index in range(pending.size() - 1, -1, -1):
-		var shot := pending[index]
-		shot.left -= delta
-		if shot.left <= 0.0:
+		pending[index].left -= delta
+		if pending[index].left <= 0.0:
 			pending.remove_at(index)
-			_fire(shot)
+
+
+func _knock_apart(a: LobangPlayer, b: LobangPlayer) -> void:
+	var dir := a.position.direction_to(b.position)
+	if dir == Vector2.ZERO:
+		dir = a.facing
+	if not banks[a.player_number - 1].contains_player(a):
+		a.receive_bang(-dir * clash_knock, 0.0, true)
+	if not banks[b.player_number - 1].contains_player(b):
+		b.receive_bang(dir * clash_knock, 0.0, true)
+	shake = maxf(shake, 8.0)
+	_visual_blast(a.position.lerp(b.position, 0.5), 72.0, Color("#bcefff"), "CLASH!")
+
+
+## Wall hits a BANG counts for: light and medium count once, full and PERFECT count twice.
+static func wall_counts(power: float, perfect: bool) -> int:
+	return 2 if perfect or power >= 1.0 else 1
 
 
 func _fire(shot: Dictionary) -> void:
@@ -261,58 +525,159 @@ func _fire(shot: Dictionary) -> void:
 	var point: Vector2 = shot.point
 	var power: float = shot.power
 	var radius := player.radius_at(power)
-	var facing: Vector2 = shot.facing if power >= 1.0 else Vector2.ZERO
+	var facing: Vector2 = shot.facing
 	var perfect: bool = shot.perfect
 	var force := lerpf(player.min_knockback, player.max_knockback, power)
 	if perfect:
 		force *= 1.26
-	var blast := _visual_blast(point, radius, Color("#80edff") if perfect else Color("#ffd45d"), "PERFECT!" if perfect else "BANG!", facing)
-	# Recoil gives players a way to surf their own blasts, even on a miss.
-	player.knockback -= (shot.facing as Vector2) * lerpf(110.0, 310.0, power)
+	_visual_blast(point, radius, Color("#80edff") if perfect else Color("#ffd45d"), "PERFECT!" if perfect else "BANG!", facing)
 	_launch_loose(point, radius, force, facing)
-	for hit in blast.hit_bodies(player):
-		var opponent := hit.collider as LobangPlayer
-		if opponent == null or banks[opponent.player_number - 1].contains_player(opponent):
+	for opponent in players:
+		if opponent == player or banks[opponent.player_number - 1].contains_player(opponent):
 			continue
-		if not _in_blast(point, opponent.position, radius + 17, facing):
+		if not _in_blast(point, opponent.position, radius + opponent.body_radius, facing):
 			continue
-		var direction := point.direction_to(opponent.position)
-		var stun := player.hit_stun_duration if perfect or (power >= 0.28 and power < 1.0) else 0.0
-		var impulse := direction * force if perfect or power >= 1.0 else Vector2.ZERO
-		opponent.receive_bang(impulse, stun, perfect or power < 0.28)
-		_drop_inventory(opponent, opponent.position.direction_to(player.position) * maxf(380.0, force))
-		player.boost_left = 0.7
+		if not _clear_line(point, opponent.position):
+			continue
+		var stun := player.hit_stun_duration if perfect or (power >= player.medium_power and power < 1.0) else 0.0
+		var impulse := point.direction_to(opponent.position) * force * player.hit_force if perfect or power >= 1.0 else Vector2.ZERO
+		opponent.receive_bang(impulse, stun, perfect or power < player.medium_power)
+		# Heavy only loses one piece to a tap or medium BANG (user 12-08); full and PERFECT knock everything loose.
+		var drop := 0 if perfect or power >= 1.0 else opponent.light_hit_drop
+		# The gold scatters around the one who was hit (user 12-08); it no longer flies to the attacker.
+		_drop_inventory(opponent, Vector2.ZERO, false, drop, true)
+		player.boost_left = 0.7 * player.hit_reward
+	_breaker = player
+	_hit_walls(point, radius, facing, wall_counts(power, perfect), player.wall_layers)
+	_hit_switch(point, radius, facing)
 	_trigger_barrels(point, radius, facing)
+	_breaker = null
 
 
 func _in_blast(point: Vector2, target: Vector2, radius: float, facing: Vector2) -> bool:
 	return point.distance_squared_to(target) <= radius * radius and (facing == Vector2.ZERO or point.direction_to(target).dot(facing) >= 0.5)
 
 
+## True when no wall stands between the two points (walls block the shockwave).
+func _clear_line(from: Vector2, to: Vector2) -> bool:
+	var query := PhysicsRayQueryParameters2D.create(from, to, 1)
+	return get_world_2d().direct_space_state.intersect_ray(query).is_empty()
+
+
+## Walls the blast reaches: the first wall along each ray of the fan (or the full circle when facing is zero).
+func _walls_in_blast(point: Vector2, radius: float, facing: Vector2) -> Array[LobangWall]:
+	var found: Array[LobangWall] = []
+	var space := get_world_2d().direct_space_state
+	var full_circle := facing == Vector2.ZERO
+	var rays := wall_rays * 2 if full_circle else wall_rays
+	var start := 0.0 if full_circle else facing.angle() - PI / 3.0
+	var sweep := TAU if full_circle else TAU / 3.0
+	for index in range(rays):
+		var t := float(index) / float(rays if full_circle else rays - 1)
+		var direction := Vector2.from_angle(start + sweep * t)
+		var query := PhysicsRayQueryParameters2D.create(point, point + direction * radius, 1)
+		var hit := space.intersect_ray(query)
+		if hit.is_empty():
+			continue
+		var wall := hit.collider as LobangWall
+		if wall != null and wall.blocks() and not found.has(wall):
+			found.append(wall)
+	return found
+
+
+func _hit_walls(point: Vector2, radius: float, facing: Vector2, counts: int, layers: int) -> void:
+	for wall in _walls_in_blast(point, radius, facing):
+		if wall.kind == LobangWall.Kind.SWING:
+			_swing(wall)
+		else:
+			wall.take_hit(counts, layers, point)
+
+
+## A blast reached a corner door: it swings to its other frame. Anyone standing where it lands is shoved out
+## of the way and stunned 0.3 s (no gold lost); loose gold there is pushed out too.
+func _swing(wall: LobangWall) -> void:
+	var frame := arena.swing(wall)
+	if not frame.has_area():
+		return
+	var vertical := frame.size.y > frame.size.x
+	for player in players:
+		if not frame.grow(player.body_radius).has_point(player.position):
+			continue
+		var side := signf(player.position.x - frame.get_center().x) if vertical else signf(player.position.y - frame.get_center().y)
+		if side == 0.0:
+			side = 1.0
+		var push := Vector2(side, 0) if vertical else Vector2(0, side)
+		if vertical:
+			player.position.x = (frame.end.x if side > 0 else frame.position.x) + side * (player.body_radius + 1.0)
+		else:
+			player.position.y = (frame.end.y if side > 0 else frame.position.y) + side * (player.body_radius + 1.0)
+		player.receive_bang(push * 220.0, 0.3, true)
+	for loot: LobangLoot in resources.get_children():
+		if loot.carrier == null and frame.grow(loot_radius).has_point(loot.position):
+			var away := loot.position - frame.get_center()
+			loot.velocity = (Vector2(signf(away.x), 0) if vertical else Vector2(0, signf(away.y))) * 260.0
+
+
+func _hit_switch(point: Vector2, radius: float, facing: Vector2) -> void:
+	if switch_cooldown > 0.0 or not arena.has_switch:
+		return
+	if _in_blast(point, arena.switch_point, radius + 12.0, facing) and _clear_line(point, arena.switch_point):
+		arena.set_gates_open(not arena.gates_open)
+		switch_cooldown = 0.5
+		_visual_blast(arena.switch_point, 30.0, Color("#e8c15a"), "OPEN" if arena.gates_open else "SHUT")
+
+
+func _on_rammed(player: LobangPlayer, wall: LobangWall) -> void:
+	_breaker = player
+	wall.take_hit(1, player.wall_layers, player.position)
+
+
+func _on_rammed_player(player: LobangPlayer, other: LobangPlayer) -> void:
+	if banks[other.player_number - 1].contains_player(other):
+		return
+	var push := player.lunge_velocity.normalized()
+	if push == Vector2.ZERO:
+		push = player.position.direction_to(other.position)
+	other.receive_bang(push * player.ram_knock, player.ram_stun, true)
+	_drop_inventory(other, Vector2.ZERO, false, 0, true)
+	player.boost_left = 0.7 * player.hit_reward
+	shake = maxf(shake, 6.0)
+	_visual_blast(other.position, 26.0, Color("#ff9759"), "RAM!")
+
+
+func _on_wall_broken(wall: LobangWall, from: Vector2) -> void:
+	debris.spawn(wall, from, _breaker)
+	shake = maxf(shake, 6.0)
+
+
 func _launch_loose(point: Vector2, radius: float, force: float, facing: Vector2) -> void:
 	for loot: LobangLoot in resources.get_children():
-		if loot.carrier == null and loot.reveal_left <= 0.0 and not loot.is_queued_for_deletion() and _in_blast(point, loot.position, radius, facing):
-			var direction := point.direction_to(loot.position)
-			loot.velocity = direction * force
-			loot.arm()
+		if loot.carrier == null and loot.reveal_left <= 0.0 and not loot.is_queued_for_deletion() and _in_blast(point, loot.position, radius, facing) and _clear_line(point, loot.position):
+			loot.velocity = point.direction_to(loot.position) * force
 
 
 func _trigger_barrels(point: Vector2, radius: float, facing: Vector2) -> void:
-	for barrel: Vector2 in barrels.duplicate():
-		if _in_blast(point, barrel, radius, facing) and barrels.has(barrel):
-			barrels.erase(barrel)
+	for barrel: Vector2 in arena.barrels.duplicate():
+		if _in_blast(point, barrel, radius, facing) and arena.barrels.has(barrel) and _clear_line(point, barrel):
+			arena.barrels.erase(barrel)
 			arena.queue_redraw()
-			_environment_blast(barrel, 136.0)
+			_environment_blast(barrel, barrel_radius)
 
 
+## Barrel explosion: throws people and gold in every direction and shatters any brick or thick wall it reaches.
 func _environment_blast(point: Vector2, radius: float) -> void:
 	_visual_blast(point, radius, Color("#ff8157"), "BOOM!")
 	_launch_loose(point, radius, 480.0, Vector2.ZERO)
 	for player in players:
-		if _in_blast(point, player.position, radius, Vector2.ZERO) and not banks[player.player_number - 1].contains_player(player):
+		if _in_blast(point, player.position, radius, Vector2.ZERO) and not banks[player.player_number - 1].contains_player(player) and _clear_line(point, player.position):
 			var impulse := point.direction_to(player.position) * 480.0
 			player.receive_bang(impulse, 0.35, true)
 			_drop_inventory(player, impulse)
+	for wall in _walls_in_blast(point, radius, Vector2.ZERO):
+		if wall.kind == LobangWall.Kind.SWING:
+			_swing(wall)
+		else:
+			wall.shatter(point)
 	_trigger_barrels(point, radius, Vector2.ZERO)
 
 

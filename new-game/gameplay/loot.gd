@@ -5,18 +5,12 @@ var blocked_player: LobangPlayer
 var lock_left := 0.0
 var carrier: LobangPlayer
 var velocity := Vector2.ZERO
-var fuse := -1.0
-var surprise := false
 var final_gold := false
 var reveal_left := 1.0
 var origin := Vector2.ZERO
+## Which of arena.spawn_zones it appeared in (the refill it triggers goes to the next zone).
+var zone := 0
 var refill_triggered := false
-
-
-func arm() -> void:
-	if surprise:
-		fuse = 3.2
-		surprise = false
 
 
 func can_pick_up(player: LobangPlayer) -> bool:
@@ -30,7 +24,5 @@ func _draw() -> void:
 		return
 	if final_gold:
 		draw_circle(Vector2.ZERO, 16, Color("#fff5ad"), false, 2, true)
-	draw_rect(Rect2(-9, -10, 18, 18), Color("#ff635e") if fuse >= 0.0 else Color("#ffcd53"))
+	draw_rect(Rect2(-9, -10, 18, 18), Color("#ffcd53"))
 	draw_rect(Rect2(-5, -6, 10, 10), Color("#fff0a6"), false, 2)
-	if fuse >= 0.0:
-		draw_string(ThemeDB.fallback_font, Vector2(-17, -15), "%.1f" % fuse, HORIZONTAL_ALIGNMENT_CENTER, 34, 13, Color.WHITE)

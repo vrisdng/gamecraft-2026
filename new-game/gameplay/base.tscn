@@ -3,7 +3,7 @@
 [ext_resource type="Script" path="res://gameplay/base.gd" id="1"]
 
 [sub_resource type="RectangleShape2D" id="Bank"]
-size = Vector2(144, 468)
+size = Vector2(144, 622)
 
 [node name="Base" type="Area2D"]
 collision_layer = 0
