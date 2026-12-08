@@ -1,17 +1,19 @@
 # Lobang!
 
-A shared-keyboard, two-player Godot prototype. Grab gold in the middle and carry it home. The first player to bank five wins.
+A two-player Godot prototype with shared-screen and online play. Grab gold in the middle and carry it home. The first player to bank five wins.
 
 ## Play
 
-Open `project.godot` in Godot 4.7.2 and press F5. Select **Start match**.
+Open `project.godot` in Godot 4.7.2 and press F5. Select **Shared-screen play** for two players on one keyboard.
 
-| Player | Move | BANG (hold, release) | Cancel charge | Pick character (before a match) |
-| --- | --- | --- | --- | --- |
-| Blue | WASD | E | R | A / D |
-| Orange | Arrow keys | Enter | Backspace | Left / Right |
+| Local player | Move | Aim | BANG (hold, release) | Cancel charge | Pick character (before a match) |
+| --- | --- | --- | --- | --- | --- |
+| Blue | WASD | Movement direction | E | R | A / D |
+| Orange | Arrow keys | Movement direction | Enter | Backspace | Left / Right |
 
-Press **M** on the start screen to switch maps: "four corners" first (both homes in the middle, a vault in each corner), then "back to back" (homes in the middle, gold at the two ends), then the wide version 3.1 map, then the stretched old map. Press **B** on the start screen to hand P2, P1 or both to a bot (only shown once `bot/bot_brain.gd` exists). **F11** toggles full screen; the window starts maximized and the 1280×720 picture scales to fit (exactly 1.5× on a 1920×1080 screen). This is a graybox: no art, every number is a starting point. To see it with the pixel art, open `art/art_main.tscn` and press F6 (see `art/README.md`); the art is an optional skin and changes no gameplay.
+Choose **Player vs Bot** to play as Blue against the Orange bot. Move with **WASD**, aim with the mouse, hold and release **left click** to charge and fire BANG, and press **R** to cancel. Press **Esc** to return to the main menu during a local match.
+
+Press **M** on the start screen to switch maps: "four corners" first (both homes in the middle, a vault in each corner), then "back to back" (homes in the middle, gold at the two ends), then the wide version 3.1 map, then the stretched old map. **F11** toggles full screen; the window starts maximized and the 1280×720 picture scales to fit (exactly 1.5× on a 1920×1080 screen). The project starts with the pixel-art skin. To run the graybox, open `main.tscn` and press F6 (see `art/README.md`).
 
 The field is 1472×672 (it was 1056×468), shown at zoom 0.83, so it is about 1.4× bigger relative to the characters.
 
@@ -68,3 +70,32 @@ Every broken crate drops one item where it stood. Walk over it to take it (anyon
 3. Break a crate and take the item. Check the tag under your character, and that a shield takes one hit for you.
 4. Score five and select **Rematch**. Check that both scores are zero, players return to their banks, and three gold pieces appear.
 5. With the matching Godot export templates installed, use **Project → Export → Web** and export a release build to `build/web/index.html`. Put an empty `.gdignore` in `build/` before exporting so the editor skips previous builds. Use a local HTTP server or an itch.io draft to play the export. For itch.io, zip the files inside the export folder so `index.html` sits at the archive root.
+
+## Online 1v1 prototype
+
+Run a loopback server from this directory:
+
+```sh
+godot --headless --path . -- --server
+```
+
+Use Godot 4.7.2, or replace `godot` with the path to the installed binary.
+Launch two game instances from the editor or run the same command without
+`--headless` and `-- --server` in two other terminals. On the title screen,
+choose **Online 1v1** in both. Keep `ws://127.0.0.1:8080` as the endpoint.
+Create a room in one client and enter its six-character code in the other.
+Both players use WASD to move and their mouse to aim. Hold the left mouse
+button to charge BANG, release to fire, or press R to cancel. Escape leaves
+the online session. Both players must select Rematch to start another round.
+
+The server handles one room at a time with the default map and balanced
+characters. Clients display server snapshots at 20 Hz. This version does
+not do prediction, interpolation, or latency compensation.
+
+For a Linux x86-64 server, install matching Godot export templates and use
+the **Linux Server** preset. Keep the executable and its PCK together.
+On the Droplet, run `./lobang-server.x86_64 --headless -- --server`.
+The server binds to loopback only. Set `LOBANG_PORT` to override port 8080.
+For Web play from an HTTPS page, put a TLS reverse proxy such as Caddy on
+the same Droplet and forward the public WebSocket endpoint to
+`127.0.0.1:8080`. Enter that public `wss://` endpoint in both clients.

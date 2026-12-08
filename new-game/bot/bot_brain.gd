@@ -44,6 +44,7 @@ var _opp_built_for := -1
 var intent := "IDLE"
 var path := PackedVector2Array()
 var path_at := 0
+var draw_debug := true
 var goal := Vector2.ZERO
 var target_loot: Node = null
 var crate_target: LobangWall = null
@@ -519,7 +520,7 @@ func _release_all() -> void:
 # ---------------------------------------------------------------- drawing
 
 func _draw() -> void:
-	if not show_paths or m == null or not m.playing:
+	if not draw_debug or not show_paths or m == null or not m.playing:
 		return
 	var color: Color = player.team_color
 	if path.size() > 1:

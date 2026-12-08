@@ -2,8 +2,8 @@
 
 An optional skin that draws the graybox with the pixel art and swaps in the 8-bit sounds. Gameplay is identical: the skin hides the graybox drawing and redraws the same nodes every frame. It changes no gameplay code.
 
-- **Graybox**: run the project (F5) as usual. The main scene is still `main.tscn`.
-- **With the art**: open `art/art_main.tscn` in Godot and press **F6** (Run Current Scene). Keys, maps (M) and bots (B) work the same.
+- **With the art**: run the project (F5). The Web export also starts from `art/art_main.tscn` and includes Online 1v1.
+- **Graybox**: open `main.tscn` and press **F6** (Run Current Scene).
 
 ## Files
 - `art_main.tscn` / `art_main.gd`: loads `main.tscn` and adds the skin under `World`.

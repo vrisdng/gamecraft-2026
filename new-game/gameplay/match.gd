@@ -6,6 +6,8 @@ const BANG := preload("res://gameplay/bang.tscn")
 ## Contract: extends Node, func setup(match, player), func think(delta) called every physics frame before players move.
 const BOT_BRAIN := "res://bot/bot_brain.gd"
 
+signal blast_shown(point: Vector2, radius: float, color: Color, caption: String, facing: Vector2)
+
 signal match_over(winner_index: int)
 signal gold_picked(player: LobangPlayer, loot: LobangLoot)
 signal gold_banked(player: LobangPlayer, count: int)
@@ -62,6 +64,7 @@ var spawns: Array[Vector2] = []
 var scores: Array[int] = [0, 0]
 var picks: Array[int] = [LobangCharacters.Kind.BALANCED, LobangCharacters.Kind.BALANCED]
 var playing := false
+var online := preload("res://online/session.gd").new()
 var issued := 0
 var refill_requests := 0
 ## Zone of the opening gold this match, the zone that gets the split-off opening gold (a random other zone,
@@ -95,7 +98,8 @@ func _ready() -> void:
 	ui.target_score = target_score
 	ui.bots = bots
 	ui.bot_ready = ResourceLoader.exists(BOT_BRAIN)
-	ui.start_requested.connect(start_match)
+	ui.start_requested.connect(start_local_match)
+	ui.menu_requested.connect(return_to_menu)
 	# Pieces that appear mid-match (change slots) break like any other wall.
 	arena.wall_added.connect(func(wall: LobangWall) -> void: wall.broken.connect(_on_wall_broken))
 	_on_level_built()
@@ -108,6 +112,8 @@ func _ready() -> void:
 		player.rammed_player.connect(_on_rammed_player)
 		player.shield_blocked.connect(func(who: LobangPlayer) -> void: _visual_blast(who.position, 30.0, Color("#ffcd53"), "BLOCK!"))
 	_apply_picks()
+	online.game = self
+	add_child(online)
 
 
 ## Spawns at the home centres, and the camera zoomed so the whole floor fits the field area of the screen.
@@ -130,12 +136,19 @@ func _input(event: InputEvent) -> void:
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MAXIMIZED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
 		get_viewport().set_input_as_handled()
 		return
+	if online.captures_input():
+		online.read_input(event)
+		return
+	if (playing or ui.victory) and event.is_action_pressed(&"ui_cancel"):
+		return_to_menu()
+		get_viewport().set_input_as_handled()
+		return
 	if playing:
 		for player in players:
 			player.record_input(event)
 		return
 	# B on the start and victory screens: who is a bot (none, P2, P1, both).
-	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_B and ui.bot_ready:
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_B and ui.bot_ready and not players[0].mouse_controls:
 		var order := [[false, false], [false, true], [true, false], [true, true]]
 		var at := 2 * int(bots[0]) + int(bots[1])
 		bots.assign(order[posmod(at + 1, order.size())])
@@ -229,6 +242,21 @@ func _process(delta: float) -> void:
 	camera.offset = Vector2.from_angle(randf() * TAU) * shake
 
 
+func start_local_match(versus_bot: bool) -> void:
+	bots[0] = false
+	bots[1] = versus_bot
+	players[0].mouse_controls = versus_bot
+	start_match()
+
+
+func return_to_menu() -> void:
+	playing = false
+	bots.fill(false)
+	players[0].mouse_controls = false
+	_set_up_bots()
+	ui.show_start()
+
+
 func start_match() -> void:
 	for container in [resources, effects, items]:
 		for child in container.get_children():
@@ -306,6 +334,7 @@ func _set_up_bots() -> void:
 		player.bot_move = Vector2.ZERO
 		if player.is_bot:
 			var brain: Node = script.new()
+			brain.draw_debug = not players[0].mouse_controls
 			add_child(brain)
 			brain.setup(self, player)
 			_brains.append(brain)
@@ -825,6 +854,7 @@ func _environment_blast(point: Vector2, radius: float) -> void:
 
 
 func _visual_blast(point: Vector2, radius: float, color: Color, caption: String, facing := Vector2.ZERO) -> LobangBang:
+	blast_shown.emit(point, radius, color, caption, facing)
 	var blast := BANG.instantiate() as LobangBang
 	blast.position = point
 	blast.radius = radius

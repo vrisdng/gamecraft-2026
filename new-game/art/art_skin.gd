@@ -685,7 +685,8 @@ func _draw_player(ci: CanvasItem, i: int) -> void:
 		_ring(ci, p, player.magnet_radius * 0.5, Color(COL.s, 0.35), 0.0, TAU, 3)
 	# Carried gold above the head.
 	var head: float = p.y - CENTER_ROW[kind] + _top_row(name, anim[1])
-	for g in player.inventory.size():
+	var gold_count := player.inventory.size() if player.replica_gold < 0 else player.replica_gold
+	for g in gold_count:
 		_rows(ci, GOLD_SMALL, p.x - 3 + (1 if g % 2 else -1), head - 6 - g * 4)
 
 
@@ -752,6 +753,10 @@ func _draw_item(ci: CanvasItem, item: LobangItem) -> void:
 
 func _draw_actors() -> void:
 	var ci := _actors
+	if not m.ui.overlay.visible:
+		for player: LobangPlayer in m.players:
+			if player.charging:
+				player.draw_bang_preview(ci, player.position * 0.5, 0.5)
 	# Floor-level marks first: the other frame of each corner door, slot warnings.
 	for door in arena.corner_doors:
 		var other: Rect2 = door.frames[1 - int(door.index)]
@@ -765,7 +770,9 @@ func _draw_actors() -> void:
 			_draw_gold(ci, loot)
 	# Everything that stands up, back to front by its bottom edge.
 	var list: Array = []
-	for wall: LobangWall in arena.walls:
+	var snapshot = m.online.snapshot
+	var walls: Array = snapshot.wall_view.get_children() if snapshot.active else arena.walls
+	for wall: LobangWall in walls:
 		if wall.alive and (wall.blocks() or wall.kind == LobangWall.Kind.GATE):
 			var box := wall.pieces[0]
 			for piece in wall.pieces:
@@ -869,6 +876,8 @@ func _draw_top() -> void:
 	for player: LobangPlayer in m.players:
 		var kind: String = SPRITE[player.kind]
 		var p := (player.position * 0.5).round()
+		if not m.ui.overlay.visible:
+			player.draw_facing_arrow(ci, player.position * 0.5, 0.5)
 		if player.charging:
 			_frame(ci, "chargebar", int(player.charge_time / 0.05), Vector2(p.x - 22, p.y - CENTER_ROW[kind] - 6))
 		var tags: Array[String] = []

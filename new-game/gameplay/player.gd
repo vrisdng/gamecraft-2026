@@ -1,7 +1,7 @@
 class_name LobangPlayer
 extends CharacterBody2D
 
-## One player. Two action keys: BANG (hold to charge, release to lunge forward and blast a fan in front) and cancel.
+## Hold BANG to charge, then release to lunge and blast in the aimed direction.
 ## Charging slows you down more the longer you hold; the lunge gives that distance back (see lunge_distance()).
 
 signal detonated(player: LobangPlayer, power: float, overcharged: bool, perfect: bool, facing: Vector2)
@@ -95,8 +95,9 @@ var full_ready := false
 var _queued_shot := {}
 var _bang_action: StringName
 var _move_actions: Array[StringName] = []
-var _actions: Array[StringName] = []
+var _actions: Array[Dictionary] = []
 var _cancel_action: StringName
+var mouse_controls := false
 var _was_perfect := false
 var _perfect_sound: AudioStreamPlayer
 ## How many times the PERFECT cue has played (for tests).
@@ -160,18 +161,22 @@ func apply_kind(new_kind: int) -> void:
 func record_input(event: InputEvent) -> void:
 	if is_bot:
 		return
-	if event.is_action_pressed(_bang_action):
-		_actions.append(&"charge")
-	elif event.is_action_released(_bang_action):
-		_actions.append(&"release")
+	var bang_action := &"mouse_bang" if mouse_controls else _bang_action
+	var aim := Vector2.INF
+	if mouse_controls and event is InputEventMouseButton:
+		aim = get_canvas_transform().affine_inverse() * event.position
+	if event.is_action_pressed(bang_action):
+		bot_press(&"charge", aim)
+	elif event.is_action_released(bang_action):
+		bot_press(&"release", aim)
 	elif event.is_action_pressed(_cancel_action):
-		_actions.append(&"cancel")
+		bot_press(&"cancel")
 
 
-## A bot presses a key: &"charge" (BANG down), &"release" (BANG up) or &"cancel". Same rules as the keyboard.
-func bot_press(action: StringName) -> void:
+## Queue a BANG input. Mouse presses/releases can include their aim at the time of the click.
+func bot_press(action: StringName, aim := Vector2.INF) -> void:
 	if action in [&"charge", &"release", &"cancel"]:
-		_actions.append(action)
+		_actions.append({"action": action, "aim": aim})
 
 
 func reset_at(spawn_position: Vector2) -> void:
@@ -247,6 +252,22 @@ func current_speed() -> float:
 	return carry_speed * pow(carry_factor, inventory.size() - 1)
 
 
+var remote_input := false
+var remote_move := Vector2.ZERO
+var remote_aim := Vector2.INF
+var replica_gold := -1
+
+
+func keyboard_move() -> Vector2:
+	return Input.get_vector(_move_actions[0], _move_actions[1], _move_actions[2], _move_actions[3])
+
+
+func _face_aim(target: Vector2) -> void:
+	var direction := global_position.direction_to(target)
+	if direction.is_finite() and direction != Vector2.ZERO:
+		facing = direction
+
+
 func step(delta: float) -> void:
 	cooldown_left = maxf(0.0, cooldown_left - delta)
 	stun_left = maxf(0.0, stun_left - delta)
@@ -254,14 +275,25 @@ func step(delta: float) -> void:
 	shoes_left = maxf(0.0, shoes_left - delta)
 	magnet_left = maxf(0.0, magnet_left - delta)
 	shield_left = maxf(0.0, shield_left - delta)
-	var movement := bot_move.limit_length(1.0) if is_bot else Input.get_vector(_move_actions[0], _move_actions[1], _move_actions[2], _move_actions[3])
-	if movement != Vector2.ZERO and stun_left == 0.0 and lunge_left == 0.0:
-		facing = movement.normalized()
+	var movement := bot_move.limit_length(1.0) if is_bot else keyboard_move()
+	var aim := Vector2.INF
+	if remote_input:
+		movement = remote_move
+		aim = remote_aim
+	elif mouse_controls and not is_bot:
+		aim = get_global_mouse_position()
+	if stun_left == 0.0 and lunge_left == 0.0:
+		if aim.is_finite():
+			_face_aim(aim)
+		elif movement != Vector2.ZERO:
+			facing = movement.normalized()
 
-	for action in _actions:
-		match action:
+	for command in _actions:
+		match command.action:
 			&"charge":
 				if cooldown_left == 0.0 and stun_left == 0.0 and lunge_left == 0.0:
+					if command.aim.is_finite():
+						_face_aim(command.aim)
 					if full_ready:
 						_release_full()
 					else:
@@ -270,6 +302,8 @@ func step(delta: float) -> void:
 			&"release":
 				if charging:
 					if stun_left == 0.0:
+						if command.aim.is_finite():
+							_face_aim(command.aim)
 						_release()
 					else:
 						interrupt_charge()
@@ -397,17 +431,46 @@ func _misfire() -> void:
 	detonated.emit(self, 1.0, true, false, facing)
 
 
+## Show the current charge radius around the player while they aim.
+func draw_bang_preview(canvas: CanvasItem, center: Vector2, draw_scale: float) -> void:
+	var radius := radius_at(charge_fraction()) * draw_scale
+	var start := facing.angle() - fan_angle * 0.5
+	const ARC_STEPS := 32
+	var sector := PackedVector2Array([center])
+	for index in range(ARC_STEPS + 1):
+		var angle := start + fan_angle * float(index) / ARC_STEPS
+		sector.append(center + Vector2.from_angle(angle) * radius)
+	var accent := team_color.lightened(0.25)
+	canvas.draw_colored_polygon(sector, Color(team_color, 0.26))
+	sector.append(center)
+	canvas.draw_polyline(sector, Color("#101722", 0.85), 5.0 * draw_scale, true)
+	canvas.draw_dashed_line(center, sector[1], accent, 2.5 * draw_scale, 9.0 * draw_scale, true, true)
+	canvas.draw_dashed_line(center, sector[sector.size() - 2], accent, 2.5 * draw_scale, 9.0 * draw_scale, true, true)
+	for index in range(0, ARC_STEPS, 4):
+		var dash_start := start + fan_angle * float(index) / ARC_STEPS
+		var dash_end := dash_start + fan_angle * 2.5 / ARC_STEPS
+		canvas.draw_arc(center, radius, dash_start, dash_end, 5, accent, 2.5 * draw_scale, true)
+
+
+func draw_facing_arrow(canvas: CanvasItem, center: Vector2, draw_scale: float) -> void:
+	var start := center + facing * (body_radius + 8.0) * draw_scale
+	var tip := center + facing * (body_radius + 25.0) * draw_scale
+	var neck := tip - facing * 10.0 * draw_scale
+	var wing := facing.orthogonal() * 6.0 * draw_scale
+	var head := PackedVector2Array([tip, neck + wing, neck - wing])
+	var accent := team_color.lightened(0.25)
+	var outline := Color("#101722")
+	canvas.draw_line(start, neck, outline, 7.0 * draw_scale, true)
+	canvas.draw_polyline(PackedVector2Array([tip, neck + wing, neck - wing, tip]), outline, 4.0 * draw_scale, true)
+	canvas.draw_line(start, neck, accent, 4.0 * draw_scale, true)
+	canvas.draw_colored_polygon(head, accent)
+
+
 func _draw() -> void:
 	var font := ThemeDB.fallback_font
 	var r := body_radius
 	if charging:
-		var radius := radius_at(charge_fraction())
-		var angle := facing.angle()
-		var color := Color("#ffd45d", 0.75)
-		draw_arc(Vector2.ZERO, radius, angle - fan_angle * 0.5, angle + fan_angle * 0.5, 40, color, 2, true)
-		for edge in [-fan_angle * 0.5, fan_angle * 0.5]:
-			draw_line(Vector2.ZERO, Vector2.from_angle(angle + edge) * radius, Color(color, 0.4), 1)
-		_draw_charge_bar(font, Vector2(0, -r - 18))
+		draw_bang_preview(self, Vector2.ZERO, 1.0)
 
 	draw_circle(Vector2(0, 4), r, Color("#0b111a"))
 	draw_circle(Vector2.ZERO, r, team_color.lightened(0.45) if stun_left > 0 else team_color)
@@ -415,10 +478,13 @@ func _draw() -> void:
 	var letter: String = (LobangCharacters.DATA[kind].name as String).left(1)
 	var font_size := 11 if r < 12 else 14
 	draw_string(font, Vector2(-r, font_size * 0.35), letter, HORIZONTAL_ALIGNMENT_CENTER, r * 2, font_size, Color("#101722"))
-	draw_line(facing * r, facing * (r + 6), team_color, 3)
+	draw_facing_arrow(self, Vector2.ZERO, 1.0)
+	if charging:
+		_draw_charge_bar(font, Vector2(0, -r - 18))
 	var top := -r - (46 if charging else 18)
-	for index in range(inventory.size()):
-		var gold := Rect2(-8 * inventory.size() + index * 16, top - 13, 13, 13)
+	var gold_count := inventory.size() if replica_gold < 0 else replica_gold
+	for index in range(gold_count):
+		var gold := Rect2(-8 * gold_count + index * 16, top - 13, 13, 13)
 		draw_rect(gold, Color("#ffcf59"))
 		draw_rect(gold, Color("#fff0a6"), false, 1)
 	if stun_left > 0:

@@ -146,8 +146,19 @@ theme_override_colors/font_color = Color(0.80, 0.86, 0.93, 1)
 theme_override_font_sizes/font_size = 18
 horizontal_alignment = 1
 
-[node name="Play" type="Button" parent="UI/Interface/Overlay/Panel/Content"]
-custom_minimum_size = Vector2(190, 47)
+[node name="Modes" type="HBoxContainer" parent="UI/Interface/Overlay/Panel/Content"]
 layout_mode = 2
 size_flags_horizontal = 4
+theme_override_constants/separation = 12
+
+[node name="Play" type="Button" parent="UI/Interface/Overlay/Panel/Content/Modes"]
+custom_minimum_size = Vector2(210, 47)
+layout_mode = 2
 theme_override_font_sizes/font_size = 20
+text = "Shared-screen play"
+
+[node name="Secondary" type="Button" parent="UI/Interface/Overlay/Panel/Content/Modes"]
+custom_minimum_size = Vector2(210, 47)
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "Player vs Bot"
