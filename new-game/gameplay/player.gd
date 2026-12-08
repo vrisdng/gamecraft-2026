@@ -9,6 +9,8 @@ signal detonated(player: LobangPlayer, power: float, overcharged: bool, perfect:
 signal rammed(player: LobangPlayer, wall: LobangWall)
 ## The heavy character's lunge ran into the other player (match knocks them away and shakes their gold loose).
 signal rammed_player(player: LobangPlayer, other: LobangPlayer)
+## The shield item took a hit for this player (and is used up).
+signal shield_blocked(player: LobangPlayer)
 
 @export_range(1, 2) var player_number := 1
 @export var team_color := Color("#61bfff")
@@ -50,6 +52,15 @@ signal rammed_player(player: LobangPlayer, other: LobangPlayer)
 @export var ram_knock := 520.0
 @export var ram_stun := 0.4
 
+@export_group("Items")
+## Starting numbers (user 12-08: crates drop the four items). SHOES and MAGNET are weak, FULL and SHIELD strong.
+@export var shoes_time := 6.0
+## Same as the boost after a hit (1.35); the two don't stack.
+@export var shoes_speed := 1.35
+@export var magnet_time := 5.0
+@export var magnet_radius := 150.0
+@export var shield_time := 10.0
+
 var kind: int = LobangCharacters.Kind.BALANCED
 var body_radius := 14.0
 var knock_distance := 1.0
@@ -75,6 +86,11 @@ var knockback := Vector2.ZERO
 var lunge_left := 0.0
 var lunge_velocity := Vector2.ZERO
 var _rammed_someone := false
+## Items in effect. full_ready: the next BANG press fires a full BANG at once (kept until used).
+var shoes_left := 0.0
+var magnet_left := 0.0
+var shield_left := 0.0
+var full_ready := false
 
 var _queued_shot := {}
 var _bang_action: StringName
@@ -173,7 +189,35 @@ func reset_at(spawn_position: Vector2) -> void:
 	_queued_shot = {}
 	_actions.clear()
 	_was_perfect = false
+	shoes_left = 0.0
+	magnet_left = 0.0
+	shield_left = 0.0
+	full_ready = false
 	queue_redraw()
+
+
+## Picking up an item (LobangItem.Kind). Taking one you already have starts its time again.
+func take_item(item_kind: int) -> void:
+	match item_kind:
+		LobangItem.Kind.SHOES:
+			shoes_left = shoes_time
+		LobangItem.Kind.MAGNET:
+			magnet_left = magnet_time
+		LobangItem.Kind.SHIELD:
+			shield_left = shield_time
+		LobangItem.Kind.FULL:
+			full_ready = true
+	queue_redraw()
+
+
+## A hit is coming. With a shield up, it is used up and the hit does nothing: returns true.
+func try_block() -> bool:
+	if shield_left <= 0.0:
+		return false
+	shield_left = 0.0
+	shield_blocked.emit(self)
+	queue_redraw()
+	return true
 
 
 func charge_fraction() -> float:
@@ -207,6 +251,9 @@ func step(delta: float) -> void:
 	cooldown_left = maxf(0.0, cooldown_left - delta)
 	stun_left = maxf(0.0, stun_left - delta)
 	boost_left = maxf(0.0, boost_left - delta)
+	shoes_left = maxf(0.0, shoes_left - delta)
+	magnet_left = maxf(0.0, magnet_left - delta)
+	shield_left = maxf(0.0, shield_left - delta)
 	var movement := bot_move.limit_length(1.0) if is_bot else Input.get_vector(_move_actions[0], _move_actions[1], _move_actions[2], _move_actions[3])
 	if movement != Vector2.ZERO and stun_left == 0.0 and lunge_left == 0.0:
 		facing = movement.normalized()
@@ -215,8 +262,11 @@ func step(delta: float) -> void:
 		match action:
 			&"charge":
 				if cooldown_left == 0.0 and stun_left == 0.0 and lunge_left == 0.0:
-					charging = true
-					charge_time = 0.0
+					if full_ready:
+						_release_full()
+					else:
+						charging = true
+						charge_time = 0.0
 			&"release":
 				if charging:
 					if stun_left == 0.0:
@@ -242,8 +292,8 @@ func step(delta: float) -> void:
 	var speed := current_speed()
 	if charging:
 		speed *= lerpf(1.0, full_charge_speed_scale, charge_fraction())
-	if boost_left > 0.0:
-		speed *= 1.35
+	# The boost after a hit and the SHOES item don't stack: the bigger one counts.
+	speed *= maxf(1.35 if boost_left > 0.0 else 1.0, shoes_speed if shoes_left > 0.0 else 1.0)
 	if strip_dir != Vector2.ZERO and movement != Vector2.ZERO and movement.normalized().dot(strip_dir) > 0.5:
 		speed *= strip_boost
 	velocity = knockback
@@ -330,6 +380,16 @@ func _release() -> void:
 	_rammed_someone = false
 
 
+## FULL item: the press itself fires a full BANG (no charging, so the lunge is only lunge_base).
+func _release_full() -> void:
+	full_ready = false
+	_queued_shot = {"power": 1.0, "perfect": false, "facing": facing}
+	cooldown_left = cooldown_duration
+	lunge_left = lunge_duration
+	lunge_velocity = facing * lunge_base / lunge_duration
+	_rammed_someone = false
+
+
 func _misfire() -> void:
 	interrupt_charge()
 	cooldown_left = cooldown_duration
@@ -363,6 +423,26 @@ func _draw() -> void:
 		draw_rect(gold, Color("#fff0a6"), false, 1)
 	if stun_left > 0:
 		draw_string(font, Vector2(-6, -r - 4), "✦", HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color("#fff0a6"))
+	_draw_items(font, r)
+
+
+# Items in effect: a ring for the shield, and a short tag under the body for each (with seconds left).
+func _draw_items(font: Font, r: float) -> void:
+	if shield_left > 0.0:
+		draw_circle(Vector2.ZERO, r + 6, Color("#ffcd53", 0.6 + 0.4 * sin(shield_left * 8.0)), false, 2, true)
+	if magnet_left > 0.0:
+		draw_circle(Vector2.ZERO, magnet_radius, Color("#b9c2cc", 0.18), false, 1, true)
+	var tags: Array[String] = []
+	if shoes_left > 0.0:
+		tags.append("SPD %d" % ceili(shoes_left))
+	if magnet_left > 0.0:
+		tags.append("MAG %d" % ceili(magnet_left))
+	if full_ready:
+		tags.append("FULL")
+	if shield_left > 0.0:
+		tags.append("SHLD %d" % ceili(shield_left))
+	if not tags.is_empty():
+		draw_string(font, Vector2(-60, r + 16), "  ".join(tags), HORIZONTAL_ALIGNMENT_CENTER, 120, 10, Color("#f5f8ff"))
 
 
 # Charge bar split by seconds into the BANG tiers: tap, medium (with the PERFECT zone inside it), full, overcharge warning.

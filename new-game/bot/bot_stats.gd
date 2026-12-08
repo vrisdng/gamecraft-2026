@@ -21,6 +21,8 @@ var _prev_alive := 0
 
 
 var _knocked := [0, 0]
+## Items picked up (builds with crate items): who, which kind, when.
+var items_picked: Array[Dictionary] = []
 ## Gold changing hands: knocked loose from one player, then picked up by the other. Where it was knocked loose.
 var steals: Array[Dictionary] = []
 ## The opening gold pieces (on the floor at kick-off): how many each side banked.
@@ -36,6 +38,8 @@ var _prev_pos := [Vector2.ZERO, Vector2.ZERO]
 
 func setup(match_node: Node) -> LobangBotStats:
 	m = match_node
+	if m.has_signal("item_picked"):
+		m.item_picked.connect(func(who: LobangPlayer, kind: int) -> void: items_picked.append({"by": m.players.find(who), "kind": kind, "time": snappedf(time, 0.1)}))
 	m.gold_knocked_loose.connect(func(who: LobangPlayer, count: int) -> void: _knocked[m.players.find(who)] += count)
 	process_physics_priority = 10
 	return self
@@ -55,6 +59,7 @@ func reset() -> void:
 	_trip = [{}, {}]
 	_prev_alive = _alive_walls()
 	steals.clear()
+	items_picked.clear()
 	opening_banked = [0, 0]
 	pit_falls = [[0, 0], [0, 0]]
 	_loot_carrier.clear()
@@ -220,5 +225,5 @@ func summary() -> Dictionary:
 		"time": snappedf(time, 0.01), "winner": winner, "scores": [m.scores[0], m.scores[1]],
 		"first_gold": first_gold, "first_gold_time": snappedf(first_gold_time, 0.01),
 		"hits": hits_landed, "walls": walls_broken, "trips": trips,
-		"steals": steals, "opening_banked": opening_banked, "pit_falls": pit_falls,
+		"steals": steals, "items": items_picked, "opening_banked": opening_banked, "pit_falls": pit_falls,
 	}

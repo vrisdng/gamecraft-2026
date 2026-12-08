@@ -66,7 +66,8 @@ func step(delta: float, players: Array[LobangPlayer], banks: Array[LobangBase]) 
 			if player == frag.owner or banks[player.player_number - 1].contains_player(player):
 				continue
 			if Geometry2D.get_closest_point_to_segment(player.position, frag.pos, next).distance_to(player.position) <= player.body_radius + 4.0:
-				player.receive_bang(Vector2.ZERO, brick_stun, false)
+				if not player.try_block():
+					player.receive_bang(Vector2.ZERO, brick_stun, false)
 				hit_player = true
 				break
 		frag.pos = next

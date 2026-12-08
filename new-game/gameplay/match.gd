@@ -11,9 +11,13 @@ signal gold_picked(player: LobangPlayer, loot: LobangLoot)
 signal gold_banked(player: LobangPlayer, count: int)
 ## Gold leaves a carrier for any reason except falling in a pit (blast, ram, misfire, swinging door).
 signal gold_knocked_loose(player: LobangPlayer, count: int)
+## A player took an item off the floor (kind is LobangItem.Kind).
+signal item_picked(player: LobangPlayer, kind: int)
 
 @export_range(1, 20) var target_score := 5
 @export_range(0, 20) var opening_loot := 3
+## On maps with several gold zones, this many of the opening gold appear in a second zone (12-08: 2 + 1).
+@export_range(0, 20) var opening_split := 1
 @export var total_gold := 9
 @export var carry_limit := 3
 ## Two BANGs that meet within this window both land, and the two players are knocked apart (no CLASH defence, user 12-08).
@@ -24,9 +28,26 @@ signal gold_knocked_loose(player: LobangPlayer, count: int)
 @export var scatter_speed := 380.0
 ## Loose gold keeps this far outside every bank, so it can never be blasted or dropped into a home.
 @export var loot_radius := 11.0
+## Loose gold on a belt (a speed strip marked "belt" in the level) drifts along it at this speed, on top of its own
+## sliding (user 12-08: the back-alley express lane carries gold toward the next vault). Off the belt it stops as usual.
+@export var belt_speed := 150.0
+## Gold that stops on a low wall drifts off it at this speed (it ends up a few pixels past the edge).
+@export var low_wall_drift := 60.0
 ## Rays used to find which walls a blast reaches (walls block the shockwave).
 @export var wall_rays := 25
 @export var barrel_radius := 136.0
+
+@export_group("Items")
+## Every broken crate drops one item (user 12-08). Strong items (FULL, SHIELD) are likelier for whoever is behind:
+## this chance when the scores are level, plus strong_per_gold for each gold behind, up to strong_max;
+## strong_leading when the one who broke it is ahead. Starting numbers.
+@export var strong_even := 0.25
+@export var strong_per_gold := 0.15
+@export var strong_max := 0.7
+@export var strong_leading := 0.1
+@export var item_life := 20.0
+## How hard the MAGNET pulls loose gold (top speed toward you).
+@export var magnet_pull := 300.0
 
 @onready var arena: LobangArena = $World/Arena
 @onready var banks: Array[LobangBase] = [$World/Arena/BlueBase, $World/Arena/OrangeBase]
@@ -43,8 +64,10 @@ var picks: Array[int] = [LobangCharacters.Kind.BALANCED, LobangCharacters.Kind.B
 var playing := false
 var issued := 0
 var refill_requests := 0
-## Zone of the opening gold this match, and the zones the pending refills go to (one per request).
+## Zone of the opening gold this match, the zone that gets the split-off opening gold (a random other zone,
+## the same zone on a map with one), and the zones the pending refills go to (one per request).
 var opening_zone := 0
+var opening_zone_2 := 0
 var _refill_zones: Array[int] = []
 var pending: Array[Dictionary] = []
 var shake := 0.0
@@ -54,11 +77,17 @@ var _breaker: LobangPlayer
 ## Which players a bot drives: B on the start screen cycles none, P2, P1, both.
 var bots: Array[bool] = [false, false]
 var _brains: Array[Node] = []
+## Items lying on the floor (LobangItem). Kept apart from resources, which only holds gold.
+var items: Node2D
 
 
 func _ready() -> void:
 	debris = LobangDebris.new()
 	$World.add_child(debris)
+	items = Node2D.new()
+	items.name = "Items"
+	$World.add_child(items)
+	$World.move_child(items, resources.get_index() + 1)
 	ui.players = players
 	ui.scores = scores
 	ui.picks = picks
@@ -77,6 +106,7 @@ func _ready() -> void:
 		player.detonated.connect(_on_detonated)
 		player.rammed.connect(_on_rammed)
 		player.rammed_player.connect(_on_rammed_player)
+		player.shield_blocked.connect(func(who: LobangPlayer) -> void: _visual_blast(who.position, 30.0, Color("#ffcd53"), "BLOCK!"))
 	_apply_picks()
 
 
@@ -169,6 +199,7 @@ func _physics_process(delta: float) -> void:
 			player.reset_at(spawns[player.player_number - 1])
 			player.stun_left = 0.45
 	_step_loot(delta)
+	_step_items(delta)
 	for index in range(players.size()):
 		var player := players[index]
 		if banks[index].contains_player(player) and not player.inventory.is_empty():
@@ -199,7 +230,7 @@ func _process(delta: float) -> void:
 
 
 func start_match() -> void:
-	for container in [resources, effects]:
+	for container in [resources, effects, items]:
 		for child in container.get_children():
 			container.remove_child(child)
 			child.queue_free()
@@ -218,13 +249,16 @@ func start_match() -> void:
 	issued = 0
 	refill_requests = 0
 	_refill_zones.clear()
-	# Maps with several gold zones: the opening gold all appears in one, picked at random.
+	# Maps with several gold zones: most of the opening gold appears in one zone picked at random, and
+	# `opening_split` pieces in a random other zone (12-08: 2 + 1, so one trip can't take all three).
 	opening_zone = randi() % arena.spawn_zones.size()
+	opening_zone_2 = other_zone(opening_zone)
 	switch_cooldown = 0.0
 	pending.clear()
 	ui.notice = ""
-	for index in range(mini(opening_loot, total_gold)):
-		_spawn_gold(opening_zone)
+	var opening := mini(opening_loot, total_gold)
+	for index in range(opening):
+		_spawn_gold(opening_zone if index < opening - opening_split else opening_zone_2)
 	ui.hide_overlay()
 	playing = true
 
@@ -314,6 +348,7 @@ func _step_loot(delta: float) -> void:
 		if loot.carrier != null:
 			loot.position = loot.carrier.position
 		else:
+			_magnet_pull(loot, delta)
 			_move_loot(loot, delta)
 			if arena.pit_at(loot.position):
 				_recover_loot(loot)
@@ -334,17 +369,89 @@ func _step_loot(delta: float) -> void:
 		loot.queue_redraw()
 
 
+## MAGNET item: loose gold within reach (and in plain view) slides toward the player. Not while they stand in a bank.
+func _magnet_pull(loot: LobangLoot, delta: float) -> void:
+	if loot.reveal_left > 0.0:
+		return
+	for player in players:
+		if player.magnet_left <= 0.0 or _in_any_bank(player) or player.inventory.size() >= carry_limit:
+			continue
+		if loot.position.distance_to(player.position) > player.magnet_radius or not _clear_line(loot.position, player.position):
+			continue
+		loot.velocity = loot.velocity.move_toward(loot.position.direction_to(player.position) * magnet_pull, 1500.0 * delta)
+		return
+
+
+## A broken crate drops an item where it stood.
+func _drop_item(at: Vector2, breaker: LobangPlayer) -> LobangItem:
+	var item := LobangItem.new()
+	item.kind = roll_item(breaker)
+	item.position = at
+	item.life_left = item_life
+	items.add_child(item)
+	return item
+
+
+## Which item a crate drops: strong (FULL or SHIELD) is likelier the further behind the one who broke it is.
+func roll_item(breaker: LobangPlayer) -> int:
+	var pool := LobangItem.STRONG if randf() < strong_chance(breaker) else LobangItem.WEAK
+	return pool[randi() % pool.size()]
+
+
+func strong_chance(breaker: LobangPlayer) -> float:
+	if breaker == null:
+		return strong_even
+	var index := players.find(breaker)
+	var behind := scores[1 - index] - scores[index]
+	if behind < 0:
+		return strong_leading
+	return minf(strong_max, strong_even + strong_per_gold * behind)
+
+
+func _step_items(delta: float) -> void:
+	for item: LobangItem in items.get_children():
+		if item.is_queued_for_deletion():
+			continue
+		item.reveal_left = maxf(0.0, item.reveal_left - delta)
+		item.life_left -= delta
+		if item.life_left <= 0.0:
+			item.queue_free()
+			continue
+		var closest: LobangPlayer
+		for player in players:
+			if item.can_pick_up(player) and (closest == null or player.position.distance_to(item.position) < closest.position.distance_to(item.position)):
+				closest = player
+		if closest != null:
+			closest.take_item(item.kind)
+			item_picked.emit(closest, item.kind)
+			item.queue_free()
+			continue
+		item.queue_redraw()
+
+
 func _mark_moved(loot: LobangLoot) -> void:
 	if not loot.refill_triggered:
 		loot.refill_triggered = true
 		refill_requests += 1
-		# The refill appears in the next gold zone (with two zones: the other end).
-		_refill_zones.append((loot.zone + 1) % arena.spawn_zones.size())
+		# The refill appears in a random gold zone other than this one (user 12-08: not always the next corner).
+		# With two zones that is always the other end; with one zone it is the same zone.
+		_refill_zones.append(other_zone(loot.zone))
+
+
+## A random gold zone other than `zone` (the same zone when the map has only one).
+func other_zone(zone: int) -> int:
+	var count := arena.spawn_zones.size()
+	if count <= 1:
+		return 0
+	var pick := randi() % (count - 1)
+	return pick if pick < posmod(zone, count) else pick + 1
 
 
 func _move_loot(loot: LobangLoot, delta: float) -> void:
+	_slide_off_low_walls(loot)
 	var bounds := arena.floor_rect.grow(-11)
-	var next := loot.position + loot.velocity * delta
+	var belt := arena.belt_dir_at(loot.position) * belt_speed if loot.reveal_left <= 0.0 else Vector2.ZERO
+	var next := loot.position + (loot.velocity + belt) * delta
 	var limited := next.clamp(bounds.position, bounds.end)
 	if limited.x != next.x:
 		loot.velocity.x *= -0.78
@@ -362,6 +469,36 @@ func _move_loot(loot: LobangLoot, delta: float) -> void:
 	limited = _keep_out_of_banks(loot, limited)
 	loot.position = limited
 	loot.velocity = loot.velocity.move_toward(Vector2.ZERO, 390.0 * delta)
+
+
+## Gold slides over low walls (serving hatches) but never comes to rest on a thick one: a big character standing
+## against it couldn't reach it, and a match stalled at 4:4 that way (12-08, map thread). On a low wall too thick for
+## every character to reach the middle from either side, slow gold drifts off across it to the nearer side whose
+## floor is clear (the other side if that one is blocked). Thin ones keep it: it can be picked up from both sides.
+func _slide_off_low_walls(loot: LobangLoot) -> void:
+	if loot.velocity.length() >= low_wall_drift:
+		return
+	var biggest := 0.0
+	for data: Dictionary in LobangCharacters.DATA.values():
+		biggest = maxf(biggest, data.radius)
+	for wall: Rect2 in arena.low_rects():
+		if not wall.has_point(loot.position):
+			continue
+		var across := Vector2.RIGHT if wall.size.x < wall.size.y else Vector2.DOWN
+		var axis := 0 if across.x != 0.0 else 1
+		if wall.size[axis] * 0.5 + biggest <= LobangLoot.REACH:
+			return
+		var near := -1.0 if loot.position[axis] - wall.position[axis] < wall.end[axis] - loot.position[axis] else 1.0
+		var options := [near, -near]
+		var pick := near
+		for side: float in options:
+			var spot := loot.position
+			spot[axis] = (wall.end[axis] if side > 0.0 else wall.position[axis]) + side * loot_radius
+			if _gold_spot_clear(spot):
+				pick = side
+				break
+		loot.velocity = across * pick * low_wall_drift
+		return
 
 
 ## Loose gold never enters a bank (12-08: banks can sit anywhere, not only at the two ends).
@@ -539,6 +676,8 @@ func _fire(shot: Dictionary) -> void:
 			continue
 		if not _clear_line(point, opponent.position):
 			continue
+		if opponent.try_block():
+			continue
 		var stun := player.hit_stun_duration if perfect or (power >= player.medium_power and power < 1.0) else 0.0
 		var impulse := point.direction_to(opponent.position) * force * player.hit_force if perfect or power >= 1.0 else Vector2.ZERO
 		opponent.receive_bang(impulse, stun, perfect or power < player.medium_power)
@@ -633,7 +772,7 @@ func _on_rammed(player: LobangPlayer, wall: LobangWall) -> void:
 
 
 func _on_rammed_player(player: LobangPlayer, other: LobangPlayer) -> void:
-	if banks[other.player_number - 1].contains_player(other):
+	if banks[other.player_number - 1].contains_player(other) or other.try_block():
 		return
 	var push := player.lunge_velocity.normalized()
 	if push == Vector2.ZERO:
@@ -648,6 +787,8 @@ func _on_rammed_player(player: LobangPlayer, other: LobangPlayer) -> void:
 func _on_wall_broken(wall: LobangWall, from: Vector2) -> void:
 	debris.spawn(wall, from, _breaker)
 	shake = maxf(shake, 6.0)
+	if wall.kind == LobangWall.Kind.CRATE:
+		_drop_item(wall.center(), _breaker)
 
 
 func _launch_loose(point: Vector2, radius: float, force: float, facing: Vector2) -> void:
@@ -670,6 +811,8 @@ func _environment_blast(point: Vector2, radius: float) -> void:
 	_launch_loose(point, radius, 480.0, Vector2.ZERO)
 	for player in players:
 		if _in_blast(point, player.position, radius, Vector2.ZERO) and not banks[player.player_number - 1].contains_player(player) and _clear_line(point, player.position):
+			if player.try_block():
+				continue
 			var impulse := point.direction_to(player.position) * 480.0
 			player.receive_bang(impulse, 0.35, true)
 			_drop_inventory(player, impulse)

@@ -8,6 +8,8 @@ extends RefCounted
 ## speed boost lasts after a hit (user 12-08: the big one gets more out of a hit; knocked-off gold now scatters, it no
 ## longer flies to the attacker).
 ## light_hit_drop: how many gold pieces a tap or medium BANG knocks loose (0 = all). Full and PERFECT always knock all loose.
+## Heavy slowed 12-08 (user: still too fast): empty 185 -> 170, carrying 124 -> 110, so with 1, 2 or 3 pieces it is now
+## a little slower than Balanced (110 / 99 / 89 against 142 / 114 / 91).
 
 enum Kind { AGILE, BALANCED, HEAVY }
 
@@ -25,7 +27,7 @@ const DATA := {
 		"blurb": "No slits. Breaks brick, one layer of a thick wall per hit.",
 	},
 	Kind.HEAVY: {
-		"name": "HEAVY", "radius": 19.0, "move_speed": 185.0, "carry_speed": 124.0, "carry_factor": 0.9,
+		"name": "HEAVY", "radius": 19.0, "move_speed": 170.0, "carry_speed": 110.0, "carry_factor": 0.9,
 		"knock_distance": 0.7, "wall_layers": 3, "rams": true, "hit_force": 1.4, "hit_reward": 1.5, "light_hit_drop": 1,
 		"blurb": "Slow, carries well, hits hardest. Breaks a thick wall in one hit, lunges through brick and people.",
 	},

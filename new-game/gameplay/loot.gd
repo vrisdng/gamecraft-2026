@@ -8,13 +8,17 @@ var velocity := Vector2.ZERO
 var final_gold := false
 var reveal_left := 1.0
 var origin := Vector2.ZERO
-## Which of arena.spawn_zones it appeared in (the refill it triggers goes to the next zone).
+## Which of arena.spawn_zones it appeared in (the refill it triggers goes to a random other zone).
 var zone := 0
 var refill_triggered := false
 
 
+## How close a player's centre has to be to pick it up.
+const REACH := 28.0
+
+
 func can_pick_up(player: LobangPlayer) -> bool:
-	return reveal_left <= 0.0 and (player != blocked_player or lock_left <= 0.0) and player.position.distance_squared_to(position) <= 28.0 * 28.0
+	return reveal_left <= 0.0 and (player != blocked_player or lock_left <= 0.0) and player.position.distance_squared_to(position) <= REACH * REACH
 
 
 func _draw() -> void:

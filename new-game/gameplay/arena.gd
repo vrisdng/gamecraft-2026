@@ -123,14 +123,15 @@ func build() -> void:
 		_place(half, copy, steel)
 	_place(fixed, false, steel)
 	_add_wall(LobangWall.Kind.STEEL, steel)
-	for point in half.get("slots", []):
+	for entry in half.get("slots", []):
+		var point := _slot_point(entry)
 		if _in_home(point):
 			push_warning("change slot %s is inside a home, skipped" % point)
 			continue
 		var pair: Array[Vector2] = [point]
 		if turn:
 			pair.append(_turn_point(point))
-		slot_pairs.append(_new_slot_pair(pair))
+		slot_pairs.append(_new_slot_pair(pair, _slot_piece(entry)))
 	_pair_fixed_slots(fixed.get("slots", []))
 	_build_low_walls()
 	_outline_pits()
@@ -184,7 +185,9 @@ func _place(group: Dictionary, turned: bool, steel: Array[Rect2]) -> void:
 	for rect in group.get("pits", []):
 		pits.append(_turn(rect) if turned else rect)
 	for strip in group.get("strips", []):
-		strips.append({"rect": _turn(strip[0]) if turned else strip[0], "dir": -strip[1] if turned else strip[1]})
+		# [rect, direction] or [rect, direction, "belt"]: a belt also carries loose gold along (user 12-08).
+		var belt: bool = strip.size() > 2 and strip[2] == "belt"
+		strips.append({"rect": _turn(strip[0]) if turned else strip[0], "dir": -strip[1] if turned else strip[1], "belt": belt})
 	for label in group.get("labels", []):
 		labels.append([_turn_point(label[0]) if turned else label[0], label[1]])
 	for door in group.get("corner_doors", []):
@@ -266,7 +269,10 @@ func _in_home(point: Vector2) -> bool:
 	return false
 
 
-func _pair_fixed_slots(points: Array) -> void:
+func _pair_fixed_slots(entries: Array) -> void:
+	var points: Array[Vector2] = []
+	for entry in entries:
+		points.append(_slot_point(entry))
 	var used: Array[int] = []
 	for i in range(points.size()):
 		if used.has(i):
@@ -276,19 +282,38 @@ func _pair_fixed_slots(points: Array) -> void:
 			continue
 		var twin_at := -1
 		for j in range(i + 1, points.size()):
-			if not used.has(j) and (points[j] as Vector2).distance_to(_turn_point(points[i])) < 1.0:
+			if not used.has(j) and points[j].distance_to(_turn_point(points[i])) < 1.0:
 				twin_at = j
 				break
 		used.append(i)
 		var pair: Array[Vector2] = [points[i]]
+		var only := _slot_piece(entries[i])
 		if twin_at >= 0:
 			used.append(twin_at)
 			pair.append(points[twin_at])
-		slot_pairs.append(_new_slot_pair(pair))
+			if only == "":
+				only = _slot_piece(entries[twin_at])
+		slot_pairs.append(_new_slot_pair(pair, only))
 
 
-func _new_slot_pair(points: Array[Vector2]) -> Dictionary:
-	return {"points": points, "state": "empty", "warn_left": 0.0, "piece": "", "walls": [], "barrels": []}
+## A slot entry is a Vector2 (grows a random piece) or {"at": Vector2, "piece": "brick" / "crate" / "barrel"} (always that piece).
+static func _slot_point(entry) -> Vector2:
+	return entry.get("at", Vector2.ZERO) if entry is Dictionary else entry
+
+
+static func _slot_piece(entry) -> String:
+	if not entry is Dictionary:
+		return ""
+	var piece: String = entry.get("piece", "")
+	if piece != "" and not SLOT_PIECES.has(piece):
+		push_warning("change slot piece %s is not one of %s, growing a random piece" % [piece, SLOT_PIECES])
+		return ""
+	return piece
+
+
+## only: the piece this pair always grows ("" = random each time).
+func _new_slot_pair(points: Array[Vector2], only := "") -> Dictionary:
+	return {"points": points, "state": "empty", "warn_left": 0.0, "piece": "", "only": only, "walls": [], "barrels": []}
 
 
 func _build_low_walls() -> void:
@@ -355,7 +380,7 @@ func step(delta: float, blocked: Array[Vector3]) -> void:
 			var pair: Dictionary = empty[randi() % empty.size()]
 			pair.state = "warning"
 			pair.warn_left = SLOT_WARNING
-			pair.piece = SLOT_PIECES[randi() % SLOT_PIECES.size()]
+			pair.piece = pair.only if pair.only != "" else SLOT_PIECES[randi() % SLOT_PIECES.size()]
 	queue_redraw()
 
 
@@ -488,6 +513,14 @@ func strip_dir_at(point: Vector2) -> Vector2:
 	return Vector2.ZERO
 
 
+## Direction a belt carries loose gold at this point (zero off belts and on plain speed strips).
+func belt_dir_at(point: Vector2) -> Vector2:
+	for strip in strips:
+		if strip.belt and (strip.rect as Rect2).has_point(point):
+			return strip.dir
+	return Vector2.ZERO
+
+
 func can_spawn_at(point: Vector2) -> bool:
 	if has_switch and point.distance_to(switch_point) < 34.0:
 		return false
@@ -548,6 +581,13 @@ func _draw() -> void:
 		var dir: Vector2 = strip.dir
 		draw_rect(rect, Color("#1d3a3a"))
 		draw_rect(rect, Color("#3f8f86"), false, 1)
+		if strip.belt:
+			# Belts carry gold: gold edges and a small gold square between the arrows.
+			draw_rect(rect.grow(-1), Color("#c9a64a"), false, 2)
+			var dot := rect.position.x + 28.0
+			while dot < rect.end.x - 8.0:
+				draw_rect(Rect2(Vector2(dot, rect.get_center().y) - Vector2(2.5, 2.5), Vector2(5, 5)), Color("#c9a64a", 0.8))
+				dot += 28.0
 		var step := 28.0
 		var at := rect.position.x + 14.0
 		while at < rect.end.x - 8.0:

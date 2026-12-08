@@ -46,6 +46,7 @@ var path := PackedVector2Array()
 var path_at := 0
 var goal := Vector2.ZERO
 var target_loot: Node = null
+var crate_target: LobangWall = null
 
 var _think_left := 0.0
 var _refresh_left := 0.0
@@ -96,7 +97,8 @@ func think(delta: float) -> void:
 			_think_left = 0.0
 	_think_left -= delta
 	if _think_left <= 0.0:
-		_think_left = 0.15
+		# A little jitter so two identical bots on a mirrored map don't stay in lockstep forever.
+		_think_left = 0.15 + _rng.randf() * 0.06
 		_think()
 	var move := _steer(delta)
 	move = _fight(delta, move)
@@ -115,11 +117,13 @@ func _think() -> void:
 	var golds := _available_gold()
 	var best_gold: Dictionary = {}
 	for loot in golds:
-		var route := nav.find(player.position, loot.position)
+		var aim := _gold_aim(loot)
+		var route := nav.find(player.position, aim)
 		if route.points.is_empty():
 			continue
 		# Gold stuck in a wall or out of reach (the path ends too far from it to pick it up): skip it.
-		if (route.points[route.points.size() - 1] as Vector2).distance_to(loot.position) > 26.0:
+		var reach: float = (LobangLoot.REACH - 2.0) if "REACH" in LobangLoot else 26.0
+		if (route.points[route.points.size() - 1] as Vector2).distance_to(aim) > reach:
 			continue
 		var t: float = route.cost / my_speed + maxf(0.0, loot.reveal_left - route.cost / my_speed)
 		var t_opp: float = opponent.position.distance_to(loot.position) * 1.2 / maxf(opponent.current_speed(), 1.0)
@@ -149,6 +153,17 @@ func _think() -> void:
 				var near := player.position.distance_to(opponent.position) < 160.0
 				_go("CHASE x%d" % opp_n, nav.find(player.position, opponent.position if near else cut.point), null)
 				return
+	# Items from broken crates: grab one if it is close (a short detour compared with the next gold).
+	var item := _best_item(best_gold.time if not best_gold.is_empty() else INF)
+	if not item.is_empty():
+		_go("GET ITEM", item.route, null)
+		return
+	# Crates drop an item when broken: smash a nearby one when the next gold is far or contested.
+	var crate := _best_crate(best_gold.time if not best_gold.is_empty() else INF)
+	if not crate.is_empty():
+		_go("BREAK CRATE", crate.route, null)
+		crate_target = crate.wall
+		return
 	if not best_gold.is_empty():
 		_go("GET GOLD", best_gold.route, best_gold.loot)
 		return
@@ -164,8 +179,40 @@ func _think() -> void:
 	_go("WAIT", nav.find(player.position, wait_point), null)
 
 
+# Where to run for a piece of gold. Gold on a belt drifts (v7.2), so aim where it will be
+# when we get there: walk the predicted drift along the belt, stopping where the belt ends.
+func _gold_aim(loot: Node) -> Vector2:
+	var pos: Vector2 = loot.position
+	if not m.arena.has_method("belt_dir_at") or loot.reveal_left > 0.0:
+		return pos
+	var dir: Vector2 = m.arena.belt_dir_at(pos)
+	if dir == Vector2.ZERO:
+		return pos
+	var speed: float = m.belt_speed if "belt_speed" in m else 150.0
+	var t: float = player.position.distance_to(pos) / maxf(player.current_speed(), 1.0)
+	var drift: float = speed * t
+	var step := 8.0
+	var aim := pos
+	var solids: Array = m.arena.solid_rects()
+	while drift > 0.0:
+		var nxt: Vector2 = aim + dir * minf(step, drift)
+		if m.arena.belt_dir_at(nxt) == Vector2.ZERO:
+			break
+		var hit := false
+		for r: Rect2 in solids:
+			if r.grow(10.0).has_point(nxt):
+				hit = true
+				break
+		if hit:
+			break
+		aim = nxt
+		drift -= step
+	return aim
+
+
 func _go(what: String, route: Dictionary, loot: Node) -> void:
 	intent = what
+	crate_target = null
 	target_loot = loot
 	var points: PackedVector2Array = route.points
 	if points.is_empty():
@@ -174,6 +221,41 @@ func _go(what: String, route: Dictionary, loot: Node) -> void:
 	path = points
 	path_at = 0
 	goal = points[points.size() - 1]
+
+
+## A crate worth breaking for its item: reachable in under 1.2 s, and the next gold is at least 1.5 s further off.
+## Only in builds with items.
+func _best_crate(gold_time: float) -> Dictionary:
+	if not ("items" in m):
+		return {}
+	var best := {}
+	for wall in m.arena.walls:
+		if wall.kind != LobangWall.Kind.CRATE or not wall.blocks():
+			continue
+		var route := nav.find(player.position, wall.center())
+		if route.points.is_empty():
+			continue
+		var t: float = route.cost / player.current_speed()
+		if t < 1.2 and gold_time > t + 1.5 and (best.is_empty() or t < best.time):
+			best = {"route": route, "time": t, "wall": wall}
+	return best
+
+
+## The nearest item we can reach within 1.5 s and before the next gold would take. Empty if none (or the build has no items).
+func _best_item(gold_time: float) -> Dictionary:
+	if not ("items" in m) or m.items == null:
+		return {}
+	var best := {}
+	for item in m.items.get_children():
+		if item.is_queued_for_deletion():
+			continue
+		var route := nav.find(player.position, item.position)
+		if route.points.is_empty():
+			continue
+		var t: float = route.cost / player.current_speed()
+		if t < 1.5 and t < gold_time + 0.5 and (best.is_empty() or t < best.time):
+			best = {"route": route, "time": t}
+	return best
 
 
 func _available_gold() -> Array:
@@ -269,6 +351,17 @@ func _steer(delta: float) -> Vector2:
 	var move := to_aim.normalized()
 	# Breakable wall right ahead on the path: smash it.
 	_smash_ahead()
+	# Walking to a crate to break it: face it and tap once close.
+	if crate_target != null and is_instance_valid(crate_target):
+		if not crate_target.blocks():
+			crate_target = null
+			_think_left = 0.0
+		else:
+			var to_crate := crate_target.center() - player.position
+			if to_crate.length() < 50.0:
+				if player.facing.dot(to_crate.normalized()) > 0.8:
+					_tap()
+				return to_crate.normalized()
 	# Stuck check: wanted to move but barely did.
 	var moved := player.position.distance_to(_last_pos)
 	_last_pos = player.position
@@ -319,7 +412,11 @@ func _fight(delta: float, move: Vector2) -> Vector2:
 	var dist := to_opp.length()
 	var opp_n := opponent.inventory.size()
 	var my_n := player.inventory.size()
-	var wants: bool = opp_n > 0 or opponent.charging or (my_n == 0 and dist < 110.0 and style.aggression >= 0.5)
+	# Swing at a carrier, or at someone charging up next to us. Empty-handed brawls only for the HUNTER style,
+	# and next to a pit only when there is gold to win (since v6.2 both BANGs land, so a brawl by a pit drops both of us in).
+	var wants: bool = opp_n > 0 or (opponent.charging and dist < 150.0) or (my_n == 0 and dist < 110.0 and style.aggression > 0.7)
+	if wants and opp_n == 0 and (_near_pit(player.position) or _near_pit(opponent.position)):
+		wants = false
 	if not wants:
 		_in_reach = 0.0
 		if player.charging and _charging_for == "fight":
@@ -341,6 +438,13 @@ func _fight(delta: float, move: Vector2) -> Vector2:
 
 	if player.cooldown_left > 0.0 or player.lunge_left > 0.0 or player.charging:
 		return move
+	# A FULL item is waiting: one press is a full BANG at once, so save it for a carrier inside full range.
+	if "full_ready" in player and player.full_ready:
+		if clear and opp_n > 0 and dist < player.radius_at(1.0) * 0.85 + opponent.body_radius and player.facing.dot(to_opp.normalized()) > 0.8:
+			_press(&"charge")
+			return to_opp.normalized()
+		if opp_n > 0 and dist < 260.0:
+			return to_opp.normalized() if clear else move
 	# Start a charged swing from a distance sometimes (and against a heavy carrier, whom a tap only robs of one piece).
 	var heavy_target := opponent.light_hit_drop > 0 and opp_n >= 2
 	if clear and dist < 240.0 and dist > 90.0 and (heavy_target or _rng.randf() < style.charge_pref * delta * 4.0):
@@ -363,6 +467,13 @@ func _fight(delta: float, move: Vector2) -> Vector2:
 		return face
 	_in_reach = 0.0
 	return move
+
+
+func _near_pit(point: Vector2) -> bool:
+	for k in range(8):
+		if m.arena.pit_at(point + Vector2.from_angle(TAU * k / 8.0) * 70.0):
+			return true
+	return m.arena.pit_at(point)
 
 
 func _clear_line(from: Vector2, to: Vector2) -> bool:

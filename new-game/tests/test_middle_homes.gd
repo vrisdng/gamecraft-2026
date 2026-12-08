@@ -51,17 +51,20 @@ func _initialize() -> void:
 	check(not A.can_spawn_at(Vector2(768, 398)) and not A.can_spawn_at(Vector2(615, 400)), "nothing can appear in or right next to a home")
 	check(A.can_spawn_at(Vector2(150, 450)), "gold can appear in the west zone")
 
-	# Opening gold: all in one zone, both zones get picked over several matches.
+	# Opening gold: 2 in one zone and 1 at the other end, both zones get the 2 over several matches.
 	var seen := {}
-	var all_in_one := true
+	var two_and_one := true
 	for round in 16:
 		m.start_match()
-		var zone: Rect2 = A.spawn_zones[m.opening_zone]
 		seen[m.opening_zone] = true
+		var counts := [0, 0]
 		for g in gold(m):
-			if not zone.has_point(g.position):
-				all_in_one = false
-	check(all_in_one, "the opening gold all appears in one zone")
+			for z in 2:
+				if A.spawn_zones[z].has_point(g.position):
+					counts[z] += 1
+		if counts[m.opening_zone] != 2 or counts[1 - m.opening_zone] != 1 or m.opening_zone_2 != 1 - m.opening_zone:
+			two_and_one = false
+	check(two_and_one, "the opening gold appears 2 in one zone and 1 at the other end")
 	check(seen.size() == 2, "over 16 matches both ends get the opening gold (%s)" % [seen.keys()])
 
 	# Refill goes to the other end.
@@ -73,15 +76,13 @@ func _initialize() -> void:
 		await physics_frame
 	var other: Rect2 = A.spawn_zones[1 - first]
 	var in_other := 0
-	for g in gold(m):
-		if other.has_point(g.position):
-			in_other += 1
-	check(in_other == 1, "moving one opening gold makes a refill at the other end (%d there)" % in_other)
-	# A piece from the other end triggers a refill back at the first end.
 	var refill = null
 	for g in gold(m):
 		if other.has_point(g.position):
+			in_other += 1
 			refill = g
+	check(in_other == 2, "moving one opening gold makes a refill at the other end (%d there, 1 was there from the start)" % in_other)
+	# A piece from the other end triggers a refill back at the first end.
 	var before := 0
 	for g in gold(m):
 		if A.spawn_zones[first].has_point(g.position):

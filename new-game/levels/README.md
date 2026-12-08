@@ -16,17 +16,17 @@ Graybox only: levels hold geometry, never art.
 | `half.walls` / `fixed.walls` | `{kind, rects}` free-standing walls. `kind`: `steel`, `thick`, `brick`, `crate`, `gate`. All rects of one entry share hits. |
 | `half.barrels` | Barrel positions. |
 | `half.pits` | Pit rects. |
-| `half.strips` | `[rect, direction]` speed strips: walking along `direction` is ×1.5. |
+| `half.strips` | `[rect, direction]` speed strips: walking along `direction` is ×1.5. `[rect, direction, "belt"]` is a belt: the same for people, and loose gold on it drifts along `direction` (150 px/s, on top of its own sliding) until it leaves the belt or a wall stops it. Drawn with gold edges. |
 | `half.labels` / `fixed.labels` | `[position, text]` room names drawn on the floor. |
 | `slot_first`, `slot_every` | Optional. Seconds to the first change-slot event and between events (default 25 and 15). |
 | `floor`, `homes`, `center` | Optional. Floor rect, `[blue, orange]` home rects, and the turning point. |
 | `half.corner_doors` | `{hinge, frames: [rect, rect], start}`. A swing door that sits in `frames[start]` and moves to the other frame each time a BANG or barrel reaches it. |
 | `half.low_walls` | Rects of serving hatches: they stop people (physics layer 4) but not gold, blasts or line of sight. Read them with `arena.low_rects()`; they are not in `arena.solid_rects()`. |
-| `half.slots` / `fixed.slots` | Change slot points. In `half`, each point pairs with its turned twin. In `fixed`, a point pairs with another listed point that is its turned twin, otherwise it stands alone. From `slot_first` (25 s), every `slot_every` (15 s) an empty pair flashes 3 s, then grows a brick block (48), a crate or a barrel. |
+| `half.slots` / `fixed.slots` | Change slot points. In `half`, each point pairs with its turned twin. In `fixed`, a point pairs with another listed point that is its turned twin, otherwise it stands alone. From `slot_first` (25 s), every `slot_every` (15 s) an empty pair flashes 3 s, then grows a brick block (48), a crate or a barrel. An entry can also be `{"at": Vector2(x, y), "piece": "crate"}` (`brick`, `crate` or `barrel`): that pair always grows that piece. In `fixed`, either twin can name it. |
 | `fixed.switch` | Hitting it with BANG opens or shuts every gate. Leave it out for no switch. |
 | `fixed.court` / `fixed.courts` | Gold court(s) drawn on the floor. |
 | `fixed.spawn_zone` | Gold appears only inside this rect. |
-| `fixed.spawn_zones` | Several gold zones instead of one. Each match the opening gold all appears in one zone, picked at random; every refill appears in the zone after the one its trigger piece came from (with two zones: the other end). |
+| `fixed.spawn_zones` | Several gold zones instead of one. Each match the opening gold appears in two zones picked at random (`opening_split` pieces, default 1, in the second); every refill appears in a random zone other than the one its trigger piece came from (with two zones: the other end). |
 
 Sizes used by the characters (see `gameplay/characters.gd`): collision diameters 18 / 28 / 38. Slit 24, door 48.
 Run the checks headless: `godot --headless --path . --script <test>.gd`.
