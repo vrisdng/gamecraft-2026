@@ -35,8 +35,8 @@ signal shield_blocked(player: LobangPlayer)
 @export var cooldown_duration := 1.2
 @export var hit_stun_duration := 0.35
 @export var self_stun_duration := 0.75
-## PERFECT is a short zone in the middle of the charge, before full (user 12-08: smaller and earlier).
-@export var perfect_start := 1.0
+## PERFECT is a short zone just before full charge.
+@export var perfect_start := 1.35
 @export var perfect_window := 0.1
 @export var cancel_cooldown := 0.45
 
@@ -171,6 +171,14 @@ func record_input(event: InputEvent) -> void:
 		bot_press(&"release", aim)
 	elif event.is_action_pressed(_cancel_action):
 		bot_press(&"cancel")
+
+
+## A BANG released while paused should not fire or stay charged on resume.
+func sync_charge_after_pause() -> void:
+	var bang_action := &"mouse_bang" if mouse_controls else _bang_action
+	if not is_bot and not Input.is_action_pressed(bang_action):
+		_actions.clear()
+		interrupt_charge()
 
 
 ## Queue a BANG input. Mouse presses/releases can include their aim at the time of the click.

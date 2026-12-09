@@ -91,6 +91,11 @@ p2_bang={
 }
 
 
+pause_match={
+"deadzone": 0.2,
+"events": [Object(InputEventKey,"physical_keycode":80)]
+}
+
 p1_cancel={
 "deadzone": 0.2,
 "events": [Object(InputEventKey,"physical_keycode":82)]

@@ -4,23 +4,26 @@ A two-player Godot prototype with shared-screen and online play. Grab gold in th
 
 ## Play
 
-Open `project.godot` in Godot 4.7.2 and press F5. Select **Shared-screen play** for two players on one keyboard.
+Open `project.godot` in Godot 4.7.2 and press F5. Choose a mode, then pick a map and characters.
 
-| Local player | Move | Aim | BANG (hold, release) | Cancel charge | Pick character (before a match) |
-| --- | --- | --- | --- | --- | --- |
-| Blue | WASD | Movement direction | E | R | A / D |
-| Orange | Arrow keys | Movement direction | Enter | Backspace | Left / Right |
+- **Shared-screen Play (beta)** supports two players on one keyboard. Use the bot toggle above either character slot to give it to a bot.
+- **PvE** puts you on Blue against the Orange bot. Pick a character for each side.
+- **PvP (online)** lets you create or join a room. The host chooses the map and each player chooses their own character.
 
-Choose **Player vs Bot** to play as Blue against the Orange bot. Move with **WASD**, aim with the mouse, hold and release **left click** to charge and fire BANG, and press **R** to cancel. Press **Esc** to return to the main menu during a local match.
+| Player | Move | Aim | BANG (hold, release) | Cancel charge |
+| --- | --- | --- | --- | --- |
+| Shared-screen Blue | WASD | Movement direction | E | R |
+| Shared-screen Orange | Arrow keys | Movement direction | Enter | Backspace |
+| PvE and PvP | WASD | Mouse | Left click | R |
 
-Press **M** on the start screen to switch maps: "four corners" first (both homes in the middle, a vault in each corner), then "back to back" (homes in the middle, gold at the two ends), then the wide version 3.1 map, then the stretched old map. **F11** toggles full screen; the window starts maximized and the 1280×720 picture scales to fit (exactly 1.5× on a 1920×1080 screen). The project starts with the pixel-art skin. To run the graybox, open `main.tscn` and press F6 (see `art/README.md`).
+In local matches, press **P** to pause and **R** (or **P** again) to resume. During play, **R** cancels Blue’s charge. Press **Esc** to leave a match. **F11** toggles full screen. The project starts with the pixel-art skin. To run the graybox, open `main.tscn` and press F6 (see `art/README.md`).
 
 The field is 1472×672 (it was 1056×468), shown at zoom 0.83, so it is about 1.4× bigger relative to the characters.
 
 Walk over gold to pick it up and into your own bank to score. You can carry three pieces, and each piece slows you down. Your own bank protects you from blasts. Gold appears three at a time, nine per match. On maps with several gold zones the opening gold appears two in one zone and one in another (both random each match), and each refill appears in a random zone other than the one the taken piece came from (with two zones, the other end).
 
 - **Charging slows you down.** The longer you hold, the slower you walk (down to 35%). On release you lunge forward, then the blast goes off. The lunge makes up for the slowdown. It stops at walls and never crosses a pit.
-- The bar over your head shows the tier: TAP, MID, FULL, then red (hold too long and it misfires). The cyan **PERFECT** zone is a short window in the middle (1.0–1.1 s, full is 1.5 s). A chime plays when you enter it.
+- The bar over your head shows the tier: TAP, MID, FULL, then red (hold too long and it misfires). The cyan **PERFECT** zone sits just before Full (1.35–1.45 s, full is 1.5 s). A chime plays when you enter it.
 - **Quick BANG** interrupts charge. **Medium BANG** briefly disables the opponent. **Perfect BANG** stuns, adds knockback and has a shorter cooldown. **Full BANG** launches targets.
 - No CLASH defence (12-08): when both players' BANGs go off within 0.13 seconds and overlap, both land and the two are knocked apart.
 - A BANG or ram that knocks gold off someone scatters it on the floor around them (it no longer flies to the attacker).
@@ -82,15 +85,13 @@ godot --headless --path . -- --server
 Use Godot 4.7.2, or replace `godot` with the path to the installed binary.
 Launch two game instances from the editor or run the same command without
 `--headless` and `-- --server` in two other terminals. On the title screen,
-choose **Online 1v1** in both. Keep `ws://127.0.0.1:8080` as the endpoint.
+choose **PvP (online)** in both, pick your characters, then open **Room setup** and enter `ws://127.0.0.1:8080` for local testing.
 Create a room in one client and enter its six-character code in the other.
 Both players use WASD to move and their mouse to aim. Hold the left mouse
 button to charge BANG, release to fire, or press R to cancel. Escape leaves
 the online session. Both players must select Rematch to start another round.
 
-The server handles one room at a time with the default map and balanced
-characters. Clients display server snapshots at 20 Hz. This version does
-not do prediction, interpolation, or latency compensation.
+The server handles one room at a time and keeps the host’s map and both character choices for rematches. Update the deployed server build to enable those selections online. Clients display server snapshots at 20 Hz. This version does not do prediction, interpolation, or latency compensation.
 
 For a Linux x86-64 server, install matching Godot export templates and use
 the **Linux Server** preset. Keep the executable and its PCK together.
@@ -98,4 +99,4 @@ On the Droplet, run `./lobang-server.x86_64 --headless -- --server`.
 The server binds to loopback only. Set `LOBANG_PORT` to override port 8080.
 For Web play from an HTTPS page, put a TLS reverse proxy such as Caddy on
 the same Droplet and forward the public WebSocket endpoint to
-`127.0.0.1:8080`. Enter that public `wss://` endpoint in both clients.
+`127.0.0.1:8080`. The room form defaults to `wss://168-144-242-215.sslip.io/`.

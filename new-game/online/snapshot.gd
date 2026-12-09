@@ -39,15 +39,12 @@ func capture() -> Dictionary:
 		"barrels": game.arena.barrels, "gates": game.arena.gates_open}
 
 
-func begin() -> void:
+func begin(level: String) -> void:
 	game.playing = false
 	if not active:
 		var arena: LobangArena = game.arena
-		# The server and client use the default map for the online prototype.
 		local_map = arena.level_path
-		arena.level_path = LobangLevels.LIST[0]
-		arena.build()
-		game._on_level_built()
+		game.select_level(level)
 		for wall: LobangWall in arena.walls:
 			wall.hide()
 		wall_view = Node2D.new()
@@ -130,6 +127,7 @@ func end() -> void:
 	game.arena.level_path = local_map
 	game.arena.reset()
 	game._on_level_built()
+	game.ui.level_name = game.arena.level_name
 	for index in range(2):
 		var player: LobangPlayer = game.players[index]
 		player.replica_gold = -1

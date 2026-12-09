@@ -3,80 +3,85 @@ extends Control
 signal requested(url: String, code: String, create: bool)
 signal left
 
+const MENU := preload("res://ui/play_menu.gd")
+
 var panel: PanelContainer
-var online_button: Button
 var endpoint: LineEdit
 var code: LineEdit
+var summary: Label
 var status: Label
 var create_button: Button
 var join_button: Button
+var back_button: Button
 
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	online_button = _button("Online 1v1")
-	add_child(online_button)
-	online_button.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	online_button.offset_left = -100
-	online_button.offset_right = 100
-	online_button.offset_top = -132
-	online_button.offset_bottom = -90
-	online_button.pressed.connect(_open_or_leave)
-
-	var shade := StyleBoxFlat.new()
-	shade.bg_color = Color("#172130")
-	shade.set_corner_radius_all(12)
-	shade.content_margin_left = 24
-	shade.content_margin_right = 24
-	shade.content_margin_top = 24
-	shade.content_margin_bottom = 24
 	panel = PanelContainer.new()
+	var shade := StyleBoxFlat.new()
+	shade.bg_color = Color("#101821")
 	panel.add_theme_stylebox_override("panel", shade)
 	add_child(panel)
 	panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var center := CenterContainer.new()
 	panel.add_child(center)
-	var content := VBoxContainer.new()
-	content.custom_minimum_size.x = 460
-	content.add_theme_constant_override("separation", 12)
-	center.add_child(content)
-	var heading := Label.new()
-	heading.text = "Online 1v1"
-	heading.add_theme_font_size_override("font_size", 30)
-	content.add_child(heading)
-	endpoint = LineEdit.new()
-	endpoint.placeholder_text = "Server address"
-	endpoint.text = "ws://127.0.0.1:8080"
-	endpoint.max_length = 250
-	content.add_child(endpoint)
-	code = LineEdit.new()
-	code.placeholder_text = "Room code"
-	code.max_length = 6
-	content.add_child(code)
+	var stack := VBoxContainer.new()
+	stack.custom_minimum_size.x = 600
+	stack.add_theme_constant_override("separation", 18)
+	center.add_child(stack)
+
+	back_button = MENU.make_button("←  Match setup")
+	back_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	back_button.pressed.connect(func() -> void: left.emit())
+	stack.add_child(back_button)
+	stack.add_child(MENU.label("PvP (online)", 44, MENU.INK))
+	summary = MENU.label("", 18, MENU.MUTED)
+	stack.add_child(summary)
+
+	var content := MENU.section(stack)
+	content.add_child(MENU.label("Server address", 16, MENU.MUTED))
+	endpoint = _field(content, "wss://…", 250)
+	endpoint.text = "wss://168-144-242-215.sslip.io/"
+	content.add_child(MENU.label("Room code", 16, MENU.MUTED))
+	code = _field(content, "Enter a code to join a friend", 6)
+	code.text_submitted.connect(func(_text: String) -> void:
+		if not join_button.disabled:
+			_request(false)
+	)
 	var buttons := HBoxContainer.new()
+	buttons.add_theme_constant_override("separation", 12)
 	content.add_child(buttons)
-	create_button = _button("Create Room")
-	join_button = _button("Join Room")
-	buttons.add_child(create_button)
-	buttons.add_child(join_button)
-	create_button.pressed.connect(func() -> void: _request(true))
-	join_button.pressed.connect(func() -> void: _request(false))
-	var back := _button("Back")
-	content.add_child(back)
-	back.pressed.connect(func() -> void: left.emit())
-	status = Label.new()
-	status.add_theme_color_override("font_color", Color("#ffcf59"))
-	content.add_child(status)
+	create_button = MENU.make_button("Create room", MENU.GOLD, true)
+	join_button = MENU.make_button("Join room")
+	for button in [create_button, join_button]:
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		buttons.add_child(button)
+	create_button.pressed.connect(_request.bind(true))
+	join_button.pressed.connect(_request.bind(false))
+	status = MENU.label("", 17, MENU.GOLD)
+	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	status.custom_minimum_size.y = 28
+	stack.add_child(status)
 	panel.hide()
 
 
-func _button(label: String) -> Button:
-	var button := Button.new()
-	button.text = label
-	button.custom_minimum_size.y = 38
-	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	return button
+func _field(parent: Control, placeholder: String, limit: int) -> LineEdit:
+	var field := LineEdit.new()
+	field.placeholder_text = placeholder
+	field.max_length = limit
+	field.custom_minimum_size.y = 42
+	field.add_theme_font_size_override("font_size", 18)
+	parent.add_child(field)
+	return field
+
+
+func open(level: String, character: int) -> void:
+	var character_name: String = LobangCharacters.DATA[character].name.capitalize()
+	summary.text = "%s if you host  ·  Your character: %s" % [MENU.map_title(level), character_name]
+	set_status("", false)
+	panel.show()
+	code.grab_focus()
 
 
 func _request(create: bool) -> void:
@@ -89,6 +94,8 @@ func set_status(message: String, busy: bool) -> void:
 	join_button.disabled = busy
 	endpoint.editable = not busy
 	code.editable = not busy
+	if busy:
+		back_button.grab_focus()
 
 
 func is_open() -> bool:
@@ -97,24 +104,3 @@ func is_open() -> bool:
 
 func close_panel() -> void:
 	panel.hide()
-	online_button.hide()
-
-
-func show_leave() -> void:
-	online_button.text = "Leave Room"
-	online_button.show()
-
-
-func _open_or_leave() -> void:
-	if online_button.text == "Leave Room":
-		left.emit()
-	else:
-		panel.show()
-		online_button.hide()
-
-
-func reset(message: String) -> void:
-	online_button.text = "Online 1v1"
-	set_status(message, false)
-	panel.visible = not message.is_empty()
-	online_button.visible = message.is_empty()

@@ -77,7 +77,7 @@ var shake := 0.0
 var switch_cooldown := 0.0
 var debris: LobangDebris
 var _breaker: LobangPlayer
-## Which players a bot drives: B on the start screen cycles none, P2, P1, both.
+## Shared-screen bot choices: B cycles none, P2, P1, both.
 var bots: Array[bool] = [false, false]
 var _brains: Array[Node] = []
 ## Items lying on the floor (LobangItem). Kept apart from resources, which only holds gold.
@@ -100,6 +100,8 @@ func _ready() -> void:
 	ui.bot_ready = ResourceLoader.exists(BOT_BRAIN)
 	ui.start_requested.connect(start_local_match)
 	ui.menu_requested.connect(return_to_menu)
+	ui.resume_requested.connect(_resume_match)
+	ui.play_menu.local_requested.connect(_start_from_setup)
 	# Pieces that appear mid-match (change slots) break like any other wall.
 	arena.wall_added.connect(func(wall: LobangWall) -> void: wall.broken.connect(_on_wall_broken))
 	_on_level_built()
@@ -144,24 +146,34 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if playing:
+		if event.is_action_pressed(&"pause_match"):
+			ui.show_pause()
+			get_viewport().set_input_as_handled()
+			return
 		for player in players:
 			player.record_input(event)
+		return
+	if not ui.victory and ui.play_menu.mode != ui.PLAY_MENU.Mode.HOME:
+		if event.is_action_pressed(&"ui_cancel"):
+			ui.play_menu.show_mode(ui.PLAY_MENU.Mode.HOME)
+			get_viewport().set_input_as_handled()
 		return
 	# B on the start and victory screens: who is a bot (none, P2, P1, both).
 	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_B and ui.bot_ready and not players[0].mouse_controls:
 		var order := [[false, false], [false, true], [true, false], [true, true]]
 		var at := 2 * int(bots[0]) + int(bots[1])
 		bots.assign(order[posmod(at + 1, order.size())])
+		ui.play_menu.shared_bots.assign(bots)
 		ui.refresh_picks()
 		get_viewport().set_input_as_handled()
 		return
+	var setup_mode := ui.PLAY_MENU.Mode.PVE if ui.victory and players[0].mouse_controls else ui.PLAY_MENU.Mode.SHARED
 	# Map select on the start and victory screens: M cycles the levels listed in levels/levels.gd.
 	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_M:
 		var at := LobangLevels.LIST.find(arena.level_path)
-		arena.level_path = LobangLevels.LIST[posmod(at + 1, LobangLevels.LIST.size())]
-		arena.build()
-		_on_level_built()
-		ui.level_name = arena.level_name
+		var path := LobangLevels.LIST[posmod(at + 1, LobangLevels.LIST.size())]
+		select_level(path)
+		ui.play_menu.map_paths[setup_mode] = path
 		ui.refresh_picks()
 		get_viewport().set_input_as_handled()
 		return
@@ -175,6 +187,7 @@ func _input(event: InputEvent) -> void:
 			step = 1
 		if step != 0:
 			picks[index] = LobangCharacters.next_kind(picks[index], step)
+			ui.play_menu.character_picks[setup_mode][index] = picks[index]
 			_apply_picks()
 			ui.refresh_picks()
 			get_viewport().set_input_as_handled()
@@ -242,22 +255,45 @@ func _process(delta: float) -> void:
 	camera.offset = Vector2.from_angle(randf() * TAU) * shake
 
 
+func select_level(path: String) -> void:
+	if arena.level_path != path:
+		arena.level_path = path
+		arena.build()
+		_on_level_built()
+	ui.level_name = arena.level_name
+
+
+func _start_from_setup(versus_bot: bool, level: String, characters: Array, bot_slots: Array) -> void:
+	select_level(level)
+	picks.assign(characters)
+	bots.assign(bot_slots)
+	start_local_match(versus_bot)
+
+
 func start_local_match(versus_bot: bool) -> void:
-	bots[0] = false
-	bots[1] = versus_bot
 	players[0].mouse_controls = versus_bot
 	start_match()
 
 
+func _resume_match() -> void:
+	for player in players:
+		player.sync_charge_after_pause()
+	ui.close_pause()
+
+
 func return_to_menu() -> void:
+	if ui.online_slot >= 0:
+		online.leave_room()
+		return
+	ui.close_pause()
 	playing = false
-	bots.fill(false)
 	players[0].mouse_controls = false
-	_set_up_bots()
+	_set_up_bots(false)
 	ui.show_start()
 
 
 func start_match() -> void:
+	ui.close_pause()
 	for container in [resources, effects, items]:
 		for child in container.get_children():
 			container.remove_child(child)
@@ -291,7 +327,6 @@ func start_match() -> void:
 	playing = true
 
 
-## Players marked in `bots` get a brain from BOT_BRAIN (if that file exists); the rest go back to the keyboard.
 ## Players don't collide through physics: two CharacterBody2Ds pushing on each other jittered every frame
 ## (12-08 playtest). After both move, any overlap is undone here instead. Whoever was moving into the other
 ## takes it, so walking into someone who stands still stops you and you slide round them; nobody gets shoved.
@@ -323,18 +358,20 @@ func _shift(player: LobangPlayer, by: Vector2) -> float:
 	return hit.get_remainder().length() if hit != null else 0.0
 
 
-func _set_up_bots() -> void:
+func _set_up_bots(enabled := true) -> void:
 	for brain in _brains:
 		brain.queue_free()
 	_brains.clear()
-	var script: Script = load(BOT_BRAIN) if ResourceLoader.exists(BOT_BRAIN) else null
+	var script: Script = load(BOT_BRAIN) if enabled and ui.bot_ready else null
+	var versus_bot := players[0].mouse_controls
 	for index in range(players.size()):
 		var player := players[index]
-		player.is_bot = bots[index] and script != null
+		var use_bot := index == 1 if versus_bot else bots[index]
+		player.is_bot = use_bot and script != null
 		player.bot_move = Vector2.ZERO
 		if player.is_bot:
 			var brain: Node = script.new()
-			brain.draw_debug = not players[0].mouse_controls
+			brain.draw_debug = not versus_bot
 			add_child(brain)
 			brain.setup(self, player)
 			_brains.append(brain)

@@ -3,6 +3,11 @@ extends Control
 
 signal start_requested(versus_bot: bool)
 signal menu_requested
+signal resume_requested
+
+const PLAY_MENU := preload("res://ui/play_menu.gd")
+
+var play_menu := PLAY_MENU.new()
 
 var players: Array[LobangPlayer]
 var scores: Array[int]
@@ -16,6 +21,7 @@ var bot_ready := false
 var notice := ""
 var online_slot := -1
 var victory := false
+var pause_open := false
 
 @onready var overlay: ColorRect = $Overlay
 @onready var title: Label = $Overlay/Panel/Content/Title
@@ -25,27 +31,74 @@ var victory := false
 
 
 func _ready() -> void:
-	button.pressed.connect(func() -> void: start_requested.emit(victory and players[0].mouse_controls))
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	overlay.add_child(play_menu)
+	PLAY_MENU.style_button(button, PLAY_MENU.GOLD, true)
+	PLAY_MENU.style_button(secondary_button, PLAY_MENU.GOLD, false)
+	button.pressed.connect(_primary_pressed)
 	secondary_button.pressed.connect(_secondary_pressed)
 
 
+func _input(event: InputEvent) -> void:
+	if not pause_open:
+		return
+	if event.is_action_pressed(&"p1_cancel") or event.is_action_pressed(&"pause_match"):
+		get_viewport().set_input_as_handled()
+		resume_requested.emit()
+	elif event.is_action_pressed(&"ui_cancel"):
+		get_viewport().set_input_as_handled()
+		menu_requested.emit()
+
+
+func _primary_pressed() -> void:
+	if pause_open:
+		resume_requested.emit()
+	else:
+		start_requested.emit(victory and players[0].mouse_controls)
+
+
 func _secondary_pressed() -> void:
-	if victory:
+	if pause_open or victory:
 		menu_requested.emit()
 	else:
 		start_requested.emit(true)
 
 
-func show_start() -> void:
+func show_start(mode := PLAY_MENU.Mode.HOME) -> void:
 	victory = false
-	title.text = "Lobang!"
-	title.modulate = Color("#ffcf59")
-	button.text = "Shared-screen play"
-	secondary_button.text = "Player vs Bot"
-	secondary_button.visible = bot_ready
 	refresh_picks()
+	$Overlay/Panel.hide()
+	overlay.show()
+	play_menu.bot_ready = bot_ready
+	play_menu.target_score = target_score
+	play_menu.show_mode(mode)
+
+
+func show_pause() -> void:
+	pause_open = true
+	get_tree().paused = true
+	title.text = "Paused"
+	title.modulate = PLAY_MENU.GOLD
+	instructions.text = "Press R to resume"
+	button.text = "Resume"
+	secondary_button.text = "Main menu"
+	secondary_button.show()
+	play_menu.hide()
+	$Overlay/Panel.show()
 	overlay.show()
 	button.grab_focus()
+
+
+func close_pause() -> void:
+	if pause_open:
+		pause_open = false
+		hide_overlay()
+		get_tree().paused = false
+
+
+func _exit_tree() -> void:
+	if pause_open:
+		get_tree().paused = false
 
 
 func show_victory(player: LobangPlayer) -> void:
@@ -53,27 +106,27 @@ func show_victory(player: LobangPlayer) -> void:
 	title.text = "%s wins!" % ("Blue" if player.player_number == 1 else "Orange")
 	title.modulate = player.team_color
 	button.text = "Rematch"
-	secondary_button.text = "Main menu"
-	secondary_button.visible = online_slot < 0
+	secondary_button.text = "Main menu" if online_slot < 0 else "Leave room"
+	secondary_button.show()
+	play_menu.hide()
+	$Overlay/Panel.show()
 	refresh_picks()
 	overlay.show()
 	button.grab_focus()
 
 
 func refresh_picks() -> void:
-	var lines := ""
-	if victory:
-		lines = "BLUE  %d   /   %d  ORANGE\n\n" % scores
-	else:
-		lines = "Grab the gold and carry it to your bank. First to %d wins.\nHold BANG to charge (you slow down), release to lunge and blast.\n\n" % target_score
-	lines += "Map: %s   (M to change)\nPick a character:  P1 A / D      P2 ← / →\n" % level_name
+	var versus_bot := victory and players[0].mouse_controls
+	var characters: Array[String] = []
 	for index in range(picks.size()):
 		var data: Dictionary = LobangCharacters.DATA[picks[index]]
-		var who := ""
-		if index < bots.size() and bots[index]:
-			who = "  [BOT]"
-		lines += "\nP%d%s  %s  —  %s" % [index + 1, who, data.name, data.blurb]
-	instructions.text = lines
+		var use_bot := index == 1 if versus_bot else bots[index]
+		characters.append("P%d%s  %s" % [index + 1, "  [BOT]" if use_bot else "", data.name])
+	var details := "%s\n%s" % [level_name, "   ·   ".join(characters)]
+	if victory:
+		instructions.text = ("BLUE  %d   /   %d  ORANGE\n\n" % scores) + details
+	else:
+		instructions.text = details
 
 
 func hide_overlay() -> void:
@@ -94,6 +147,7 @@ func _draw() -> void:
 	draw_string(font, Vector2(540, 36), "L O B A N G !", HORIZONTAL_ALIGNMENT_CENTER, 200, 26, Color("#ffcf59"))
 	draw_string(font, Vector2(540, 57), "FIRST TO %d" % target_score, HORIZONTAL_ALIGNMENT_CENTER, 200, 13, Color("#b0bfd0"))
 	if online_slot < 0:
+		draw_string(font, Vector2(420, 36), "[P] Pause", HORIZONTAL_ALIGNMENT_CENTER, 112, 15, PLAY_MENU.MUTED)
 		if players[0].mouse_controls:
 			_draw_control_card(Rect2(24, 638, 500, 76), 0, "YOU", true)
 			draw_string(font, Vector2(756, 680), "ORANGE BOT  •  Esc to leave", HORIZONTAL_ALIGNMENT_CENTER, 500, 16, Color("#b0bfd0"))
@@ -104,7 +158,7 @@ func _draw() -> void:
 		var card_x := 24.0 if online_slot == 0 else 756.0
 		_draw_control_card(Rect2(card_x, 638, 500, 76), online_slot, "YOU", true)
 		var other_x := 756.0 if online_slot == 0 else 24.0
-		draw_string(font, Vector2(other_x, 680), "ONLINE 1v1  •  Esc to leave", HORIZONTAL_ALIGNMENT_CENTER, 500, 16, Color("#b0bfd0"))
+		draw_string(font, Vector2(other_x, 680), "PVP (ONLINE)  •  Esc to leave", HORIZONTAL_ALIGNMENT_CENTER, 500, 16, Color("#b0bfd0"))
 	var rules := "Walls block BANG. Brick: 1 hit. Thick: shows hits left. Steel: never. "
 	rules += "SWITCH opens or shuts the middle gates. F11: full screen." if has_switch else "Heavy lunges through brick and people. F11: full screen."
 	var tip := notice if not notice.is_empty() else rules
@@ -154,6 +208,9 @@ func _draw_control_card(card: Rect2, index: int, player_label: String, mouse_con
 	draw_rect(card, Color("#1c2635"))
 	draw_rect(card, Color("#35465b"), false, 1)
 	draw_string(font, origin + Vector2(16, 19), "%s  %s" % [player_label, LobangCharacters.DATA[players[index].kind].name], HORIZONTAL_ALIGNMENT_LEFT, -1, 16, accent)
+	if players[index].is_bot:
+		draw_string(font, origin + Vector2(16, 51), "BOT", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color("#b0bfd0"))
+		return
 	var movement_label := "Move" if mouse_controls else "Move and aim"
 	draw_string(font, origin + Vector2(135, 65), movement_label, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#b0bfd0"))
 	if mouse_controls:

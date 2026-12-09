@@ -212,7 +212,7 @@ func _initialize() -> void:
 	await bang("p1", 1.55)
 	check(brick_a.alive, "AGILE full BANG leaves a brick wall standing")
 	place(p1, Vector2(250, A.gy[1] + 32.0), Vector2.UP)
-	await bang("p1", 1.05)
+	await bang("p1", 1.4)
 	check(brick_a.alive, "AGILE PERFECT BANG leaves a brick wall standing")
 	var crate = wall_at(Vector2(293.2, 215.4))
 	place(p1, Vector2(293.2, 256.4), Vector2.UP)
@@ -266,22 +266,22 @@ func _initialize() -> void:
 	place(p2, m.spawns[1], Vector2.LEFT)
 	var cues_before: int = p1.perfect_cues
 	press("p1_bang", true)
-	await frames(57)
+	await frames(79)
 	var t_mid: String = p1.tier_name()
-	await frames(6)
+	await frames(5)
 	var t_perfect: String = p1.tier_name()
-	await frames(15)
+	await frames(5)
 	var t_after: String = p1.tier_name()
-	await frames(15)
+	await frames(4)
 	var t_full: String = p1.tier_name()
 	press("p1_bang", false)
 	await frames(20)
-	check(t_mid == "MID" and t_perfect == "PERFECT" and t_after == "MID" and t_full == "FULL", "tiers at 0.95/1.05/1.3/1.55 s: %s %s %s %s" % [t_mid, t_perfect, t_after, t_full])
+	check(t_mid == "MID" and t_perfect == "PERFECT" and t_after == "MID" and t_full == "FULL", "tiers before, inside and after PERFECT, then at Full: %s %s %s %s" % [t_mid, t_perfect, t_after, t_full])
 	check(p1.perfect_cues - cues_before == 1, "PERFECT cue plays once per charge (%d)" % (p1.perfect_cues - cues_before))
 
 	# --- thick wall layers per character ---
 	var thick_point := Vector2(A.gx[2], A.gy[1] + 44.0)
-	for case in [[K.AGILE, 1.5, 3], [K.BALANCED, 0.1, 2], [K.BALANCED, 1.05, 1], [K.BALANCED, 1.55, 1], [K.HEAVY, 0.1, 0]]:
+	for case in [[K.AGILE, 1.5, 3], [K.BALANCED, 0.1, 2], [K.BALANCED, 1.4, 1], [K.BALANCED, 1.55, 1], [K.HEAVY, 0.1, 0]]:
 		await fresh(case[0], K.BALANCED)
 		var thick = wall_at(thick_point)
 		place(p1, Vector2(A.gx[2] - 38.0, A.center.y), Vector2.RIGHT)

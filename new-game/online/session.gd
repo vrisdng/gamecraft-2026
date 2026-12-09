@@ -23,6 +23,10 @@ var connect_left := 0.0
 var round_started := false
 var shown_winner := -1
 var last_input: Dictionary = {}
+var selected_level := LobangLevels.LIST[0]
+var selected_character := LobangCharacters.Kind.BALANCED
+var room_level := LobangLevels.LIST[0]
+var room_characters: Array[int] = [LobangCharacters.Kind.BALANCED, LobangCharacters.Kind.BALANCED]
 
 
 func _ready() -> void:
@@ -35,6 +39,7 @@ func _ready() -> void:
 		game.ui.overlay.add_child(menu)
 		menu.requested.connect(connect_room)
 		menu.left.connect(leave_room)
+		game.ui.play_menu.online_requested.connect(_open_room_menu)
 		game.ui.start_requested.disconnect(game.start_local_match)
 		game.ui.start_requested.connect(_local_or_rematch)
 
@@ -54,6 +59,13 @@ func start_server() -> void:
 	print("Lobang server listening on ws://127.0.0.1:%d" % port)
 
 
+func _open_room_menu(level: String, character: int) -> void:
+	selected_level = level
+	selected_character = character
+	game.ui.play_menu.hide()
+	menu.open(level, character)
+
+
 func connect_room(url: String, code: String, create: bool) -> void:
 	if socket != null:
 		return
@@ -63,7 +75,8 @@ func connect_room(url: String, code: String, create: bool) -> void:
 	if not create and code.length() != 6:
 		menu.set_status("Enter the six-character room code.", false)
 		return
-	request = {"type": "create" if create else "join", "code": code}
+	request = {"type": "create" if create else "join", "code": code,
+		"level": selected_level, "character": selected_character}
 	socket = WebSocketMultiplayerPeer.new()
 	if socket.create_client(url) != OK:
 		leave_room("Could not open that server URL.")
@@ -77,8 +90,9 @@ func captures_input() -> bool:
 
 
 func read_input(event: InputEvent) -> void:
-	if not server and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_ESCAPE:
+	if not server and event.is_action_pressed(&"ui_cancel"):
 		leave_room()
+		get_viewport().set_input_as_handled()
 		return
 	if server or slot < 0 or not round_started or shown_winner >= 0:
 		return
@@ -161,12 +175,15 @@ func _server_message(sender: int, packet: Dictionary) -> void:
 			room_code = ""
 			for character in range(6):
 				room_code += CODE_ALPHABET[randi_range(0, CODE_ALPHABET.length() - 1)]
+			room_level = _valid_level(packet.get("level"))
+			room_characters[0] = _valid_character(packet.get("character"))
 			members.append(sender)
 			_send(sender, {"type": "room", "slot": 0, "code": room_code})
 		"join":
 			if index >= 0 or members.size() != 1 or packet.get("code") != room_code:
 				_send(sender, {"type": "error", "message": "Room code is invalid or the room is full."})
 				return
+			room_characters[1] = _valid_character(packet.get("character"))
 			members.append(sender)
 			_send(sender, {"type": "room", "slot": 1, "code": room_code})
 			_start_round()
@@ -192,16 +209,26 @@ func _server_message(sender: int, packet: Dictionary) -> void:
 				_start_round()
 
 
+func _valid_level(level: Variant) -> String:
+	return level if level is String and LobangLevels.LIST.has(level) else LobangLevels.LIST[0]
+
+
+func _valid_character(character: Variant) -> int:
+	return character if character is int and LobangCharacters.ORDER.has(character) else LobangCharacters.Kind.BALANCED
+
+
 func _start_round() -> void:
 	ready_again.clear()
 	last_input.clear()
+	game.select_level(room_level)
+	game.picks.assign(room_characters)
 	game.start_match()
 	for player in game.players:
 		player.remote_input = true
 		player.remote_move = Vector2.ZERO
 		player.remote_aim = Vector2.INF
 	round_started = true
-	_broadcast({"type": "start"})
+	_broadcast({"type": "start", "level": room_level})
 	_broadcast({"type": "state", "state": snapshot.capture()})
 
 
@@ -226,7 +253,7 @@ func _client_message(packet: Dictionary) -> void:
 			round_started = true
 			game.ui.online_slot = slot
 			shown_winner = -1
-			snapshot.begin()
+			snapshot.begin(_valid_level(packet.get("level")))
 			game.ui.button.disabled = false
 			menu.close_panel()
 			game.ui.hide_overlay()
@@ -237,7 +264,6 @@ func _client_message(packet: Dictionary) -> void:
 				shown_winner = winner
 				game.ui.show_victory(game.players[winner])
 				game.ui.instructions.text = "BLUE  %d   /   %d  ORANGE\nBoth players must choose Rematch." % game.scores
-				menu.show_leave()
 		"blast":
 			game._visual_blast(packet.point, packet.radius, packet.color, packet.caption, packet.facing)
 		"error":
@@ -265,8 +291,12 @@ func leave_room(message := "") -> void:
 	snapshot.end()
 	game.ui.online_slot = -1
 	game.ui.button.disabled = false
-	game.ui.show_start()
-	menu.reset(message)
+	game.ui.show_start(game.ui.PLAY_MENU.Mode.PVP)
+	if message.is_empty():
+		menu.close_panel()
+	else:
+		_open_room_menu(selected_level, selected_character)
+		menu.set_status(message, false)
 
 
 func _broadcast_blast(point: Vector2, radius: float, color: Color, caption: String, facing: Vector2) -> void:

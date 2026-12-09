@@ -10,13 +10,6 @@ func check(ok: bool, what: String) -> void:
 	if not ok:
 		failures += 1
 
-func key(code: Key) -> void:
-	var e := InputEventKey.new()
-	e.physical_keycode = code
-	e.keycode = code
-	e.pressed = true
-	Input.parse_input_event(e)
-
 func _initialize() -> void:
 	var m = load("res://main.tscn").instantiate()
 	root.add_child(m)
@@ -35,12 +28,12 @@ func _initialize() -> void:
 		check(m.ui.bot_ready, "the start screen knows a bot file exists")
 		var seen := []
 		for i in 4:
-			m._input(_b())
+			m._input(_key(KEY_B))
 			seen.append(m.bots.duplicate())
 		check(str(seen) == "[[false, true], [true, false], [true, true], [false, false]]", "B cycles P2 bot, P1 bot, both, none (%s)" % str(seen))
-		m._input(_b())   # P2 is a bot
-		check(m.ui.instructions.text.contains("P2  [BOT]") or m.ui.instructions.text.contains("P2  [BOT]"), "start screen marks P2 as a bot")
-	m.start_match()
+		m._input(_key(KEY_B))   # P2 is a bot
+		check(m.ui.instructions.text.contains("P2  [BOT]"), "start screen marks P2 as a bot")
+	m.ui.button.pressed.emit()
 	var p1 = m.players[0]
 	var p2 = m.players[1]
 	if has_brain:
@@ -106,11 +99,30 @@ func _initialize() -> void:
 		await physics_frame
 	check(log.banked >= 1, "gold_banked fires (%d)" % log.banked)
 	check(log.over == 0, "match_over fires with the winner (%d)" % log.over)
+	if has_brain:
+		# Set both slots to bots and choose two different characters before the rematch.
+		m._input(_key(KEY_B))
+		m._input(_key(KEY_B))
+		m._input(_key(KEY_A))
+		m._input(_key(KEY_RIGHT))
+		m.ui.button.pressed.emit()
+		check(p1.is_bot and p2.is_bot and not p1.mouse_controls, "shared-screen rematch uses the selected bot slots and keyboard mode")
+		check(p1.kind == LobangCharacters.Kind.AGILE and p2.kind == LobangCharacters.Kind.HEAVY, "shared-screen bots use their selected characters")
+		check(m._brains[0].resolved_style() == "STEADY" and m._brains[1].resolved_style() == "GREEDY", "Agile and Heavy bots use their character-specific styles")
+		m.return_to_menu()
+		check(not p1.is_bot and not p2.is_bot and m._brains.is_empty(), "returning to the menu stops the bots")
+		m._input(_key(KEY_LEFT))
+		m.ui.secondary_button.pressed.emit()
+		check(not p1.is_bot and p1.mouse_controls and p2.is_bot, "Player vs Bot keeps Blue on mouse controls and Orange as the only bot")
+		check(m._brains[0].resolved_style() == "MIXED", "the Balanced bot uses its character-specific style")
+		m.return_to_menu()
+		m.ui.button.pressed.emit()
+		check(p1.is_bot and p2.is_bot and not p1.mouse_controls, "shared-screen bot choices survive switching modes")
 	print("FAILURES: %d" % failures)
 	quit(failures)
 
-func _b() -> InputEventKey:
+func _key(code: Key) -> InputEventKey:
 	var e := InputEventKey.new()
-	e.physical_keycode = KEY_B
+	e.physical_keycode = code
 	e.pressed = true
 	return e
