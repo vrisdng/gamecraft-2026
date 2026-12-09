@@ -7,13 +7,18 @@ An optional skin that draws the graybox with the pixel art and swaps in the 8-bi
 
 ## Files
 - `art_main.tscn` / `art_main.gd`: loads `main.tscn` and adds the skin under `World`.
+- `art_ui.gd`: the pixel menus and HUD, drawn in art pixels with the 5×7 / 3×5 pixel fonts. Main menu, fighter select (player/bot per side, ready, first-to, 3·2·1 countdown), online room (host code, join code, server address under Advanced), in-game HUD with banners (BANG!, GOLD!, MATCH POINT), bot-vs-bot watch bar (speed, auto next game, series), pause (Esc), results with stats (rematch needs both players in local 2P), settings (saved to `user://lobang_settings.cfg`) and two how-to-play pages. It hides the graybox `ui/interface.gd` and drives the match through `picks`, `bots`, `target_score`, `start_match()`, `return_to_menu()` and the online session; no gameplay code changes.
+- `ui/`: images for `art_ui.gd` made by the art tools (`uiassets.mjs`): font atlases + `ui_font.gd` (glyph x and width), title words, small icons, the menu background, the stage picture, the minimap and the two how-to-play pages.
 - `art_skin.gd`: hides the graybox drawing, paints the floor image for each map, and draws walls, doors, pits, belts, players, gold, items, blasts, debris and the charge bar from the sprite sheets. Plays the sounds from match events.
 - `img/`: sprite sheets named `name_WxH_Nf.png`, a horizontal strip of N frames of W×H pixels. 1 art pixel = 2 world pixels. Characters: `agile`, `mid`, `heavyA`, each in `_blue` and `_orange`.
 - `snd/`: 8-bit placeholder sounds.
 - `tests/test_art.gd`: runs a bot match on every map with the skin on and checks the pit-fall effect.
+- `tests/test_art_ui.gd`: walks through the menus with key presses: fighter select and countdown, pause, results and rematch, bot vs bot, settings, how to play, the online room.
 
 ## Not done yet
-- No art yet for items (SPD, MAG, FULL, SHLD), the old map's switch and gate, the start screen or the HUD. They use simple pixel stand-ins or the graybox UI.
+- No art yet for items (SPD, MAG, FULL, SHLD) and the old map's switch and gate. They use simple pixel stand-ins.
+- Online goes straight from the room to the match (no fighter select online yet), and online results only show the score.
+- Stage 1 / 3 in the menus is for the planned scene switch; the game still plays one map.
 - Drawn but not hooked up: dust and spark effects, wall push, impact, the PERFECT special moves, respawn.
 - Only the Four Corners map is at exactly 2x. The larger maps are zoomed out, so their pixels are uneven.
 - Bot debug labels and paths still show when bots play.

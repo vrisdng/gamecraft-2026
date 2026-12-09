@@ -6,6 +6,7 @@ extends Node2D
 ## One art pixel = 2 world pixels (the art thread's sheets and map concept are drawn at half the game's coordinates).
 ## Pieces the art thread has not drawn yet (items, the old map's gate and switch) get simple pixel stand-ins.
 
+const Cement := preload("res://art/art_cement.gd")
 const IMG := "res://art/img/"
 const SND := "res://art/snd/"
 const M := 12
@@ -17,8 +18,6 @@ const COL := {
 	"G": Color("#ffcd53"), "O": Color("#c98a2b"), "Q": Color("#4a2e0c"), "W": Color("#fffbe0"),
 	"r": Color("#e0483f"), "R": Color("#ff7a6e"), "x": Color("#8a2a22"), "c": Color("#b39a7c"), "Cc": Color("#8a7259"), "n": Color("#55463a"),
 	"sTop": Color("#8aa0b8"), "sMain": Color("#54697e"), "sFront": Color("#33445a"), "sSeam": Color("#475b70"), "rivet": Color("#c9d6e4"),
-	"bTop": Color("#8f7fa8"), "bMain": Color("#73658c"), "bFront": Color("#4b4060"), "bSeam": Color("#5e5276"),
-	"tTop": Color("#a6a77a"), "tMain": Color("#83845c"), "tFront": Color("#5b5c3f"),
 	"pitIn": Color("#04060a"), "pitRim": Color("#3d4f66"),
 }
 const TEAMS := [
@@ -60,6 +59,26 @@ var _state: Array[Dictionary] = [{}, {}]
 var _seen_blasts := {}
 var _alive_walls := {}
 var _falls: Array[Dictionary] = []
+# Rubble that stays for the whole match (user 12-09): a stump and heap where a wall broke, and the bricks that flew out
+# lying where they landed. Drawn on the floor layer; it does not block anything.
+var _rubble: Array[Dictionary] = []
+var _rest: Array[Dictionary] = []
+var _frag_last := {}
+var _frag_count := 0
+var _just_broken: Array[Dictionary] = []
+var _walls_sig := 0
+const REST_MAX := 500
+# Cement walls (user 12-09): a wet one that gets hit leaves a mud splash instead of rubble.
+var _splashes: Array[Dictionary] = []
+## Penalties made visible (user 12-09 「角色撞墙后的penalty没做出来」: the rules were in, the art showed nothing).
+## Knocked into a wall (player.slammed): flattened against it for SLAM_SQUASH (the impact frames), sparks and dust where
+## they hit, then dizzy with stars circling the head while the slam stun lasts.
+## The big one smashing a wall (player.smash_slow_left): sways, squints, kicks up dust at every step, grey swirl overhead.
+const SLAM_SQUASH := 0.18
+const PUFF_LIFE := 0.32
+const SPARK_LIFE := 0.14
+var _puffs: Array[Dictionary] = []
+var _sparks: Array[Dictionary] = []
 
 
 func setup(game: Node2D) -> void:
@@ -83,7 +102,7 @@ func setup(game: Node2D) -> void:
 	_top.scale = Vector2(2, 2)
 	_top.draw.connect(_draw_top)
 	add_child(_top)
-	for name in ["bang_s", "bang_m", "bang_l", "bonk", "clash", "crumble", "fall", "gold", "hit", "perfect_go", "perfect_in", "respawn"]:
+	for name in ["bang_s", "bang_m", "bang_l", "bonk", "clash", "crumble", "fall", "gold", "hit", "perfect_go", "perfect_in", "respawn", "splat"]:
 		if ResourceLoader.exists(SND + name + ".wav"):
 			_sounds[name] = load(SND + name + ".wav")
 	for i in 8:
@@ -94,7 +113,13 @@ func setup(game: Node2D) -> void:
 	m.gold_picked.connect(func(_p, _l) -> void: _play("gold"))
 	m.gold_knocked_loose.connect(func(_p, _n) -> void: _play("hit"))
 	for i in 2:
-		_state[i] = {"phase": 0.0, "idle": 0.0, "last": m.players[i].position, "cues": m.players[i].perfect_cues, "anim": "", "anim_t": 0.0}
+		_state[i] = {"phase": 0.0, "idle": 0.0, "last": m.players[i].position, "cues": m.players[i].perfect_cues, "anim": "", "anim_t": 0.0,
+				"slam_t": -9.0, "slam_n": Vector2.ZERO, "puff_t": 0.0, "puff_side": 1.0, "ram_t": -9.0, "over": Vector2.ZERO, "dazed": ""}
+		var player: LobangPlayer = m.players[i]
+		if player.has_signal("slammed"):
+			player.slammed.connect(_on_slammed.bind(i))
+		if player.has_signal("rammed"):
+			player.rammed.connect(_on_rammed.bind(i))
 
 
 func _process(delta: float) -> void:
@@ -140,18 +165,40 @@ func _watch_events(delta: float) -> void:
 				_play("hit")
 			"MISFIRE!", "BLOCK!":
 				_play("bonk")
-			"OPEN", "SHUT":
+			"OPEN", "SHUT", "":
+				# A caption-less blast is a wet wall going down: the splat sound comes with the splash.
 				pass
 			_:
-				_play("bang_s" if blast.radius < 95.0 else ("bang_m" if blast.radius < 145.0 else "bang_l"))
+				_play("bang_" + _bang_size(blast.caption, blast.radius).to_lower())
+	# A new match or map builds new walls: the rubble of the old ones goes.
+	var sig: int = arena.walls[0].get_instance_id() if not arena.walls.is_empty() else 0
+	if sig != _walls_sig:
+		_walls_sig = sig
+		_rubble.clear()
+		_rest.clear()
+		_frag_last.clear()
+		_splashes.clear()
+		_puffs.clear()
+		_sparks.clear()
+	_just_broken = _just_broken.filter(func(b: Dictionary) -> bool: return _clock - b.t < 0.3)
 	var alive := {}
 	for wall in arena.walls:
 		var id: int = wall.get_instance_id()
 		if wall.alive:
 			alive[id] = true
+			if not _alive_walls.has(id):
+				# Grown back (or new): whatever lay where it stands is gone.
+				_clear_debris(wall)
 		elif _alive_walls.has(id):
-			_play("crumble")
+			if wall.get("broke_wet") == true:
+				_play("splat")
+				for piece in wall.pieces:
+					_splashes.append({"rect": _a(piece), "t": _clock, "wall": id, "seed": _seed(piece)})
+			else:
+				_play("crumble")
+				_leave_rubble(wall)
 	_alive_walls = alive
+	_track_fragments()
 	for i in 2:
 		var player: LobangPlayer = m.players[i]
 		var st: Dictionary = _state[i]
@@ -169,9 +216,156 @@ func _watch_events(delta: float) -> void:
 		if player.perfect_cues != st.cues:
 			st.cues = player.perfect_cues
 			_play("perfect_in")
+		# Staggering after a smash: a puff of dust from alternate feet.
+		if _staggering(player) and player.lunge_left == 0.0:
+			st.puff_t -= delta
+			if st.puff_t <= 0.0:
+				st.puff_t = 0.14
+				st.puff_side = -st.puff_side
+				var kind: String = SPRITE[player.kind]
+				var p := (player.position * 0.5).round()
+				_puffs.append({"at": Vector2(p.x + st.puff_side * (SHADOW[kind] - 2), p.y + 26 - CENTER_ROW[kind]), "t": _clock, "flip": st.puff_side < 0.0})
+		else:
+			st.puff_t = 0.0
+	_puffs = _puffs.filter(func(f: Dictionary) -> bool: return _clock - f.t < PUFF_LIFE)
+	_sparks = _sparks.filter(func(f: Dictionary) -> bool: return _clock - f.t < SPARK_LIFE)
 	for fall in _falls:
 		fall.t += delta
 	_falls = _falls.filter(func(f: Dictionary) -> bool: return f.t < 0.6)
+
+
+## Over the head: three stars circling after a slam into a wall; a turning grey swirl while the big one staggers.
+func _draw_daze(ci: CanvasItem, i: int) -> void:
+	var st: Dictionary = _state[i]
+	var mode: String = st.get("dazed", "")
+	if mode == "":
+		return
+	var at: Vector2 = st.over
+	if mode == "slam":
+		var rx: float = SHADOW[SPRITE[m.players[i].kind]] + 2.0
+		for k in 3:
+			var a := _clock * 9.0 + k * TAU / 3.0
+			var c := Vector2(at.x + cos(a) * rx, at.y + sin(a) * 2.0).round()
+			var col: Color = COL.G if sin(a) > -0.2 else Color(COL.O, 0.85)
+			_r(ci, c.x - 1, c.y, 3, 1, col)
+			_r(ci, c.x, c.y - 1, 1, 3, col)
+			_r(ci, c.x, c.y, 1, 1, COL.W)
+	else:
+		var a0 := _clock * 11.0
+		var c := Vector2(at.x + 0.5, at.y - 5.5)
+		_ring(ci, c + Vector2(0, 1), 5.0, Color(K, 0.6), a0, PI * 1.4)
+		_ring(ci, c, 5.0, Color("#d7dee8"), a0, PI * 1.4)
+		_ring(ci, c, 2.5, Color("#b9c2cc"), a0 + PI, PI * 1.2)
+
+
+func _on_slammed(_player: Object, _collider: Object, point: Vector2, normal: Vector2, _speed: float, i: int) -> void:
+	var st: Dictionary = _state[i]
+	st.slam_t = _clock
+	st.slam_n = normal
+	var at := point * 0.5 + normal * 2.0
+	_sparks.append({"at": at.round(), "t": _clock})
+	var along := Vector2(-normal.y, normal.x)
+	for side in [-1.0, 1.0]:
+		_puffs.append({"at": (at + along * 5.0 * side + Vector2(0, 4)).round(), "t": _clock, "flip": side < 0.0})
+
+
+## The big one's helmet sparks as it rams a wall (once per ram).
+func _on_rammed(player: LobangPlayer, _wall: Object, i: int) -> void:
+	var st: Dictionary = _state[i]
+	if _clock - st.ram_t < 0.2:
+		return
+	st.ram_t = _clock
+	var dir := player.lunge_velocity.normalized() if player.lunge_velocity != Vector2.ZERO else player.facing
+	_sparks.append({"at": (player.position * 0.5 + dir * (player.body_radius * 0.5 + 1.0) + Vector2(0, -4)).round(), "t": _clock})
+
+
+## Slowed down after smashing a wall (rules 12-09: 0.45 s for dry cement, 0.8 s for hard). Not in builds without it.
+static func _staggering(player: Object) -> bool:
+	var left = player.get("smash_slow_left")
+	return left != null and float(left) > 0.0
+
+
+## Stump and heap along a wall that just broke, one 16-pixel tile every 12 art pixels of wall.
+func _leave_rubble(wall: LobangWall) -> void:
+	var kind := ""
+	match wall.kind:
+		LobangWall.Kind.BRICK:
+			kind = "cement"
+		LobangWall.Kind.THICK:
+			kind = "hard"
+	if kind == "":
+		return
+	for piece in wall.pieces:
+		_just_broken.append({"kind": kind, "rect": piece, "t": _clock})
+		var r := _a(piece)
+		var horiz := r.size.x >= r.size.y
+		var length := int(r.size.x if horiz else r.size.y)
+		var n := maxi(1, ceili(maxf(length - 4.0, 1.0) / 12.0))
+		for i in n:
+			var along := 0.0 if n == 1 else (length - 16.0) * i / (n - 1.0) if length > 16 else (length - 16.0) / 2.0
+			var at := Vector2(r.position.x + along, r.end.y - 14.0) if horiz else Vector2(r.get_center().x - 8.0, r.position.y + along)
+			_rubble.append({"kind": kind, "at": at.round(), "v": (_rubble.size() * 7 + i) % 3, "wall": wall.get_instance_id()})
+
+
+## A wall that grows back covers its own rubble, splash and any bricks lying where it stands.
+func _clear_debris(wall: LobangWall) -> void:
+	var id := wall.get_instance_id()
+	var areas: Array[Rect2] = []
+	for piece in _footprint(wall):
+		areas.append(_a(piece).grow(2.0))
+	_rubble = _rubble.filter(func(r: Dictionary) -> bool: return r.get("wall", 0) != id)
+	_splashes = _splashes.filter(func(s: Dictionary) -> bool: return s.wall != id)
+	_rest = _rest.filter(func(c: Dictionary) -> bool: return not areas.any(func(a: Rect2) -> bool: return a.has_point(c.at)))
+
+
+static func _footprint(wall: LobangWall) -> Array[Rect2]:
+	if wall.has_method("footprint"):
+		return wall.footprint()
+	return wall.pieces
+
+
+## Each wall piece keeps its own wobble and pore pattern.
+static func _seed(piece: Rect2) -> int:
+	return int(piece.position.x * 7.0 + piece.position.y * 13.0) % 97
+
+
+## Flying bricks that stop (hit a wall, a player, or run out) stay on the floor where they stopped.
+func _track_fragments() -> void:
+	var now := {}
+	for frag: Dictionary in m.debris.fragments:
+		if not frag.has("art_id"):
+			_frag_count += 1
+			frag["art_id"] = _frag_count
+			frag["art_kind"] = _broken_kind_near(frag.pos)
+		now[frag.art_id] = true
+		_frag_last[frag.art_id] = {"pos": frag.pos, "kind": frag.art_kind}
+	for id in _frag_last.keys():
+		if not now.has(id):
+			var last: Dictionary = _frag_last[id]
+			_rest.append({"kind": last.kind, "at": ((last.pos as Vector2) * 0.5).round(), "v": int(id) % 4})
+			_frag_last.erase(id)
+	if _rest.size() > REST_MAX:
+		_rest = _rest.slice(_rest.size() - REST_MAX)
+
+
+func _broken_kind_near(point: Vector2) -> String:
+	var best := "cement"
+	var best_d := INF
+	for b in _just_broken:
+		var r: Rect2 = b.rect
+		var d := point.distance_to(point.clamp(r.position, r.end))
+		if d < best_d:
+			best_d = d
+			best = b.kind
+	return best
+
+
+## Small / medium / large BANG by blast radius. A BANG! smaller than any fighter's own (under 60) is someone knocked
+## into a wall (wall-rules prototype, 12-09): nobody charged it, so it gets the medium word and sound.
+static func _bang_size(caption: String, radius: float) -> String:
+	if caption == "BANG!" and radius < 60.0:
+		return "M"
+	return "S" if radius < 95.0 else ("M" if radius < 145.0 else "L")
 
 
 func _near_pit(point: Vector2) -> bool:
@@ -339,6 +533,8 @@ func _build_floor() -> void:
 		_img_text(img, label, r.position.x + (r.size.x - _text_w(label)) / 2, label_y, Color(tm.L, 0.8))
 	# Speed strips: cyan chevrons; belts (they carry gold) get gold edges and gold squares between the chevrons.
 	for strip in arena.strips:
+		if strip.get("belt", false):
+			continue  # belts are drawn every frame (they move), see _draw_belt
 		var r: Rect2i = to_img.call(strip.rect)
 		var d: Vector2 = strip.dir
 		img.fill_rect(r, Color("#1a2f40"))
@@ -471,50 +667,86 @@ func _steel(ci: CanvasItem, x: float, y: float, w: float, h: float) -> void:
 		_r(ci, x + w - 3, y + 2, 1, 1, COL.rivet)
 
 
-func _brick(ci: CanvasItem, x: float, y: float, w: float, h: float) -> void:
-	_r(ci, x, y, w, h, K)
-	var fh := clampf(floorf(h / 3.0), 2.0, 4.0)
-	_r(ci, x + 1, y + 1, w - 2, h - 2 - fh, COL.bMain)
-	_r(ci, x + 1, y + 1, w - 2, 1, COL.bTop)
-	_r(ci, x + 1, y + h - 1 - fh, w - 2, fh, COL.bFront)
-	var k := 0
-	var yy := y + 4
-	while yy < y + h - 1 - fh:
-		_r(ci, x + 1, yy, w - 2, 1, COL.bSeam)
-		var xx := x + 2 + (k % 2) * 3
-		while xx < x + w - 1:
-			_r(ci, xx, yy + 1, 1, 1, COL.bSeam)
-			xx += 6
-		yy += 3
-		k += 1
-	var xs := x + 3
-	while xs < x + w - 1:
-		_r(ci, xs, y + 2, 1, 1, COL.bSeam)
-		xs += 6
+## Every breakable wall is cement (user 12-09). With the cement rules in the game the wall says its stage; without them
+## a brick wall is drawn dry and a thick wall hard, the way they start a map. The drawing is in art/art_cement.gd.
+func _draw_cement(ci: CanvasItem, wall: LobangWall, r: Rect2) -> void:
+	var stage := 2 if wall.kind == LobangWall.Kind.THICK else 1
+	var progress := 1.0
+	var soon := false
+	if wall.has_method("cement") and wall.cement():
+		stage = wall.cure_stage()
+		progress = wall.cure_progress()
+		soon = wall.hardening_soon()
+	Cement.draw(ci, r, stage, progress, wall.hp, soon, _clock, _seed(r))
 
 
-## Thick wall, art option A: one iron hoop per hit left.
-func _thick(ci: CanvasItem, x: float, y: float, w: float, h: float, hoops: int) -> void:
+## A grate in a wall (the small one squeezes through): an iron block as tall as the wall, a dark opening and two bars
+## from top to bottom like a cell door (user 12-09). The bars bow apart while the small one is inside.
+const GRATE := {
+	"frame": Color("#3c4b5d"), "top": Color("#5f7389"), "front": Color("#2c3a4a"), "lip": Color("#475b70"),
+	"hole": Color("#04070b"), "hole_top": Color("#0c141e"), "bar": Color("#a9bfd4"), "bar_top": Color("#e2ecf6"),
+}
+
+
+func _draw_grate(ci: CanvasItem, wall: LobangWall, r: Rect2) -> void:
+	var box := wall.pieces[0]
+	for piece in wall.pieces:
+		box = box.merge(piece)
+	var horiz := box.size.x >= box.size.y
+	var x := r.position.x
+	var y := r.position.y
+	var w := r.size.x
+	var h := r.size.y
+	var fh := Cement.front_height(r)
+	var spread := 0.0
+	for player: LobangPlayer in m.players:
+		if player.get("squeezes") == true and r.grow(2.0).has_point(player.position * 0.5):
+			spread = 1.0
 	_r(ci, x, y, w, h, K)
-	var fh := clampf(floorf(h / 3.0), 2.0, 5.0)
-	_r(ci, x + 1, y + 1, w - 2, h - 2 - fh, COL.tMain)
-	_r(ci, x + 1, y + 1, w - 2, 1, COL.tTop)
-	_r(ci, x + 1, y + h - 1 - fh, w - 2, fh, COL.tFront)
-	var horiz := w >= h
-	var length := w if horiz else h
-	var spots := [0.5] if hoops == 1 else ([0.33, 0.67] if hoops == 2 else [0.25, 0.5, 0.75])
-	if hoops <= 0:
-		spots = []
-	for t: float in spots:
-		var p := roundf(length * t)
-		if horiz:
-			_r(ci, x + p - 1, y + 1, 2, h - 2, COL.sMain)
-			_r(ci, x + p - 1, y + 1, 2, 1, COL.sTop)
-			_r(ci, x + p - 1, y + 2, 1, 1, COL.rivet)
-		else:
-			_r(ci, x + 1, y + p - 1, w - 2, 2, COL.sMain)
-			_r(ci, x + 1, y + p - 1, w - 2, 1, COL.sTop)
-			_r(ci, x + 2, y + p - 1, 1, 1, COL.rivet)
+	_r(ci, x + 1, y + 1, w - 2, h - 2 - fh, GRATE.frame)
+	_r(ci, x + 1, y + 1, w - 2, 1, GRATE.top)
+	var hx := x + 2
+	var hy := y + 2
+	var hw := w - 4
+	var hh := h - 4 - fh
+	_r(ci, hx, hy, hw, hh, GRATE.hole)
+	_r(ci, hx, hy, hw, 1, GRATE.hole_top)
+	var bars := [roundf(hw / 3.0 - 0.5), roundf(2.0 * hw / 3.0 - 0.5)]
+	for k in 2:
+		for j in int(hh):
+			var mid := absf(j + 0.5 - hh / 2.0) < hh / 3.0
+			var off := (-spread if k == 0 else spread) if mid else 0.0
+			_r(ci, hx + bars[k] + off, hy + j, 1, 1, GRATE.bar_top if j == 0 else GRATE.bar)
+	var fy := y + h - 1 - fh
+	_r(ci, x + 1, fy, w - 2, fh, GRATE.front)
+	_r(ci, x + 1, fy, w - 2, 1, GRATE.lip)
+	if horiz:
+		# In a wall you pass up and down, the front face is open too.
+		_r(ci, x + 2, fy + 1, w - 4, fh - 2, GRATE.hole)
+		for bx: float in bars:
+			_r(ci, hx + bx, fy + 1, 1, fh - 2, GRATE.bar)
+
+
+## A broken wall about to grow back: its outline blinks and wet cement rises in it.
+func _draw_pour(ci: CanvasItem, wall: LobangWall) -> void:
+	var warn: float = wall.get_script().get_script_constant_map().get("REGROW_WARNING", 2.0)
+	var left: float = wall.get("regrow_left")
+	var fill := 1.0 if left <= 0.0 else 1.0 - left / warn
+	for piece in wall.pieces:
+		Cement.draw_pour(ci, _a(piece), fill, _clock, _seed(piece))
+	var grates = wall.get("grates")
+	if grates != null:
+		for grate: Rect2 in grates:
+			_dashed(ci, _a(grate), Color(Cement.SHEEN, 0.7))
+
+
+static func _pouring(wall: LobangWall) -> bool:
+	if wall.alive:
+		return false
+	var left = wall.get("regrow_left")
+	if left == null or left < 0.0:
+		return false
+	return left <= wall.get_script().get_script_constant_map().get("REGROW_WARNING", 2.0)
 
 
 func _crate(ci: CanvasItem, x: float, y: float, w: float, h: float) -> void:
@@ -604,15 +836,24 @@ func _dashed(ci: CanvasItem, r: Rect2, c: Color) -> void:
 
 
 func _draw_wall(ci: CanvasItem, wall: LobangWall) -> void:
-	for piece in wall.pieces:
-		var r := _a(piece)
+	var grates = wall.get("grates")
+	if grates != null:
+		for grate: Rect2 in grates:
+			_draw_grate(ci, wall, _a(grate))
+	for index in wall.pieces.size():
+		_draw_piece(ci, wall, index)
+
+
+## One piece of a wall. The actors pass sorts piece by piece, so a wall made of many pieces (the ring round a home)
+## no longer covers the heads of people standing just south of its northern pieces (seen on a slam, 12-09).
+func _draw_piece(ci: CanvasItem, wall: LobangWall, index: int) -> void:
+	if index < wall.pieces.size():
+		var r := _a(wall.pieces[index])
 		match wall.kind:
 			LobangWall.Kind.STEEL:
 				_steel(ci, r.position.x, r.position.y, r.size.x, r.size.y)
-			LobangWall.Kind.BRICK:
-				_brick(ci, r.position.x, r.position.y, r.size.x, r.size.y)
-			LobangWall.Kind.THICK:
-				_thick(ci, r.position.x, r.position.y, r.size.x, r.size.y, wall.hp)
+			LobangWall.Kind.BRICK, LobangWall.Kind.THICK:
+				_draw_cement(ci, wall, r)
 			LobangWall.Kind.CRATE:
 				_crate(ci, r.position.x, r.position.y, r.size.x, r.size.y)
 			LobangWall.Kind.SWING:
@@ -641,12 +882,17 @@ func _draw_wall(ci: CanvasItem, wall: LobangWall) -> void:
 func _anim(player: LobangPlayer, st: Dictionary) -> Array:
 	# [animation, frame]
 	var t := _clock
+	var since_slam: float = t - st.get("slam_t", -9.0)
+	if since_slam < SLAM_SQUASH and player.stun_left > 0.0:
+		return ["impact", mini(int(since_slam / SLAM_SQUASH * 3.0), 2)]
 	if player.stun_left > 0.0:
 		return ["dizzy", int(t * 8.0) % 4]
 	if player.knockback.length() > 140.0:
 		return ["hurt", int(t * 10.0) % 4]
 	if player.lunge_left > 0.0:
 		return ["burst", int((1.0 - player.lunge_left / maxf(player.lunge_duration, 0.01)) * 3.99)]
+	if _staggering(player):
+		return ["hurt", int(t * 7.0) % 4]
 	if player.charging:
 		if player.in_perfect():
 			return ["ready", int(t * 10.0) % 2]
@@ -676,6 +922,12 @@ func _draw_player(ci: CanvasItem, i: int) -> void:
 	var name := "%s_%s_%s" % [kind, team, anim[0]]
 	var flip := player.facing.x < -0.1
 	var top := Vector2(p.x - 16, p.y - CENTER_ROW[kind])
+	if anim[0] == "impact" and absf(st.slam_n.x) > 0.3:
+		# The impact frames are drawn against a wall on the right.
+		flip = st.slam_n.x > 0.0
+	var staggering: bool = anim[0] == "hurt" and _staggering(player)
+	if staggering:
+		top.x += roundf(sin(_clock * TAU * 3.0) * 1.5)
 	var tint := Color(1.6, 1.6, 1.6) if player.stun_left > 0.0 and int(_clock * 20.0) % 2 == 0 else Color.WHITE
 	_frame(ci, name, anim[1], top, flip, tint)
 	# Shield: a gold ring; magnet: a faint dashed ring showing its reach.
@@ -688,6 +940,9 @@ func _draw_player(ci: CanvasItem, i: int) -> void:
 	var gold_count := player.inventory.size() if player.replica_gold < 0 else player.replica_gold
 	for g in gold_count:
 		_rows(ci, GOLD_SMALL, p.x - 3 + (1 if g % 2 else -1), head - 6 - g * 4)
+	# What the top layer puts over the head (stars after a slam, a swirl while staggering).
+	st.over = Vector2(top.x + 16, head - 4.0 - gold_count * 4.0)
+	st.dazed = "slam" if player.stun_left > 0.0 and _clock - st.slam_t < 1.0 and anim[0] == "dizzy" else ("stagger" if staggering else "")
 
 
 var _top_rows := {}
@@ -753,6 +1008,18 @@ func _draw_item(ci: CanvasItem, item: LobangItem) -> void:
 
 func _draw_actors() -> void:
 	var ci := _actors
+	# Floor level: moving belts, then rubble and fallen bricks.
+	for strip in arena.strips:
+		if strip.get("belt", false):
+			_draw_belt(ci, strip)
+	for r in _rubble:
+		_frame(ci, "rubble_" + r.kind, r.v, r.at)
+	for c in _rest:
+		_frame(ci, "chunk_rest_" + c.kind, c.v, c.at - Vector2(4, 3))
+	for sp in _splashes:
+		Cement.draw_splash_floor(ci, sp.rect, _clock - sp.t, sp.seed)
+	for puff in _puffs:
+		_frame(ci, "fx_dust", int((_clock - puff.t) / PUFF_LIFE * 3.99), puff.at - Vector2(5, 8), puff.flip)
 	if not m.ui.overlay.visible:
 		for player: LobangPlayer in m.players:
 			if player.charging:
@@ -773,11 +1040,19 @@ func _draw_actors() -> void:
 	var snapshot = m.online.snapshot
 	var walls: Array = snapshot.wall_view.get_children() if snapshot.active else arena.walls
 	for wall: LobangWall in walls:
-		if wall.alive and (wall.blocks() or wall.kind == LobangWall.Kind.GATE):
+		var standing := wall.alive and (wall.blocks() or wall.kind == LobangWall.Kind.GATE)
+		if standing:
+			var grates = wall.get("grates")
+			if grates != null:
+				for grate: Rect2 in grates:
+					list.append([grate.end.y - 0.01, _draw_grate.bind(ci, wall, _a(grate))])
+			for index in wall.pieces.size():
+				list.append([wall.pieces[index].end.y, _draw_piece.bind(ci, wall, index)])
+		elif _pouring(wall):
 			var box := wall.pieces[0]
-			for piece in wall.pieces:
+			for piece in _footprint(wall):
 				box = box.merge(piece)
-			list.append([box.end.y, _draw_wall.bind(ci, wall)])
+			list.append([box.end.y, _draw_pour.bind(ci, wall)])
 	for rect: Rect2 in arena.low_walls:
 		list.append([rect.end.y, _draw_low_wall.bind(ci, rect)])
 	for barrel: Vector2 in arena.barrels:
@@ -800,6 +1075,43 @@ func _draw_actors() -> void:
 	list.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
 	for entry in list:
 		(entry[1] as Callable).call()
+
+
+## A conveyor belt: steel rails, a drum at each end, and a dark belt with gold arrows that runs at the belt's real speed.
+## The tiles are drawn running right; the transform turns them to the belt's direction.
+func _draw_belt(ci: CanvasItem, strip: Dictionary) -> void:
+	var mid := _sheet("belt_mid")
+	if mid.is_empty():
+		return
+	var r := _a(strip.rect)
+	var d: Vector2 = strip.dir
+	var horiz := d.x != 0.0
+	var length := int(r.size.x if horiz else r.size.y)
+	var thick := r.size.y if horiz else r.size.x
+	var frame := int(_clock * m.belt_speed * 0.5 / 2.0) % int(mid.n)
+	if horiz and d.x > 0.0:
+		ci.draw_set_transform(r.position, 0.0, Vector2.ONE)
+	elif horiz:
+		ci.draw_set_transform(Vector2(r.end.x, r.position.y), 0.0, Vector2(-1, 1))
+	elif d.y > 0.0:
+		ci.draw_set_transform(Vector2(r.end.x, r.position.y), PI / 2.0, Vector2.ONE)
+	else:
+		ci.draw_set_transform(Vector2(r.position.x, r.end.y), -PI / 2.0, Vector2.ONE)
+	var x := 0
+	while x < length:
+		var name := "belt_mid"
+		var w := mini(16, length - x)
+		if x == 0:
+			name = "belt_end_left"
+		elif length - x <= 16:
+			name = "belt_end_right"
+			x = length - 16
+			w = 16
+		var s := _sheet(name)
+		if not s.is_empty():
+			ci.draw_texture_rect_region(s.tex, Rect2(x, 0, w, thick), Rect2(frame * s.w, 0, w, s.h))
+		x += w
+	ci.draw_set_transform(Vector2.ZERO)
 
 
 func _draw_low_wall(ci: CanvasItem, rect: Rect2) -> void:
@@ -834,11 +1146,15 @@ func _draw_fall(ci: CanvasItem, fall: Dictionary) -> void:
 
 func _draw_top() -> void:
 	var ci := _top
-	# Flying bricks.
+	# Mud flying out of a wet wall, then flying bricks.
+	for sp in _splashes:
+		Cement.draw_splash_blobs(ci, sp.rect, _clock - sp.t, sp.seed)
 	for frag in m.debris.fragments:
 		var p: Vector2 = (frag.pos as Vector2) * 0.5
 		var age := 1.0 - clampf(frag.left / maxf(m.debris.life, 0.01), 0.0, 1.0)
-		_frame(ci, "brick_chunk", int(age * 3.99), p - Vector2(3, 3))
+		_frame(ci, "hard_chunk" if frag.get("art_kind", "cement") == "hard" else "cement_chunk", int(age * 3.99), p - Vector2(3, 3))
+	for spark in _sparks:
+		_frame(ci, "fx_spark", int((_clock - spark.t) / SPARK_LIFE * 1.99), spark.at - Vector2(5, 5))
 	# Blasts: a pixel ring (fan or full circle) and the pixel word.
 	for blast in m.effects.get_children():
 		var progress := clampf(blast.age / LobangBang.DURATION, 0.0, 1.0)
@@ -859,7 +1175,7 @@ func _draw_top() -> void:
 			"CLASH!":
 				word = "text_clash"
 			"BANG!":
-				word = "text_bang_S" if blast.radius < 95.0 else ("text_bang_M" if blast.radius < 145.0 else "text_bang_L")
+				word = "text_bang_" + _bang_size(blast.caption, blast.radius)
 			"BOOM!":
 				word = "text_bang_L"
 			"RAM!":
@@ -872,7 +1188,7 @@ func _draw_top() -> void:
 		else:
 			var text: String = blast.caption
 			_text(ci, text, p.x - _text_w(text) / 2.0, p.y - 20 - 6.0 * progress, Color(blast.color, fade))
-	# Over each player: the charge bar and the items in effect.
+	# Over each player: the charge bar and the items in effect, then stars or swirl (over the facing arrow).
 	for player: LobangPlayer in m.players:
 		var kind: String = SPRITE[player.kind]
 		var p := (player.position * 0.5).round()
@@ -893,3 +1209,5 @@ func _draw_top() -> void:
 			var line := "  ".join(tags)
 			_r(ci, p.x - _text_w(line) / 2.0 - 2, p.y + 10, _text_w(line) + 4, 9, Color(K, 0.7))
 			_text(ci, line, p.x - _text_w(line) / 2.0, p.y + 12, COL.w)
+	for i in 2:
+		_draw_daze(ci, i)

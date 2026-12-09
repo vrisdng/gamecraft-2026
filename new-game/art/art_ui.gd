@@ -1,0 +1,1949 @@
+class_name LobangArtUI
+extends CanvasLayer
+
+const FONT := preload("res://art/ui/ui_font.gd")
+## Pixel-art menus and HUD for the art version (art/). Every screen is drawn in art pixels (640 x 360, shown at 2x)
+## with the 5x7 / 3x5 pixel fonts in art/ui/. It drives the match only through what the graybox already exposes:
+## picks, bots, target_score, start_match(), return_to_menu() and the online session. The graybox UI
+## (ui/interface.gd) keeps running underneath, hidden. No gameplay code changes.
+##
+## Screens: main menu, fighter select (lobby), online room, in-game HUD (+ bot-vs-bot watch bar and banners),
+## pause, results, settings, how to play.
+
+const UI := "res://art/ui/"
+const SND := "res://art/snd/"
+const SETTINGS_FILE := "user://lobang_settings.cfg"
+const K := Color("#0b111a")
+const C := {
+	"bg": Color("#0b1019"), "panel": Color("#111925"), "card": Color("#121b28"), "line": Color("#2a3850"), "line2": Color("#3a4d6a"),
+	"ink": Color("#e6edf5"), "mut": Color("#93a4b8"), "dim": Color("#5d6e84"), "txt": Color("#cbd8e6"),
+	"G": Color("#ffcd53"), "gd": Color("#3a2f12"), "gm": Color("#7a5a1a"), "u": Color("#80edff"), "r": Color("#e0483f"), "R": Color("#ff7a6e"),
+	"w": Color("#f5f8ff"), "s": Color("#8b9bb0"), "bar": Color("#0e1520"), "ok": Color("#7ee0a0"), "seg": Color("#22304a"),
+}
+const TEAM := [
+	{"L": Color("#bfe6ff"), "M": Color("#61bfff"), "D": Color("#2f7bc0"), "E": Color("#1b4a7a"), "name": "BLUE"},
+	{"L": Color("#ffd6b8"), "M": Color("#ff9759"), "D": Color("#c75a2a"), "E": Color("#7a3415"), "name": "ORANGE"},
+]
+const SPRITE := {LobangCharacters.Kind.AGILE: "agile", LobangCharacters.Kind.BALANCED: "mid", LobangCharacters.Kind.HEAVY: "heavyA"}
+## Speed / carry / power bars on the fighter cards (from the character numbers, rounded for the eye).
+const STATS := {LobangCharacters.Kind.AGILE: [0.95, 0.55, 0.3], LobangCharacters.Kind.BALANCED: [0.75, 0.7, 0.6], LobangCharacters.Kind.HEAVY: [0.45, 0.9, 1.0]}
+const SPEEDS := [1.0, 2.0, 4.0, 8.0]
+## The fighter cards' lines in the art version (12-09: brick and thick walls are cement now, wet / dry / hard).
+const BLURB := {
+	LobangCharacters.Kind.AGILE: "FITS THROUGH SLITS. FAST, FRAGILE. ONLY BREAKS WET CEMENT.",
+	LobangCharacters.Kind.BALANCED: "BREAKS DRY CEMENT. CHIPS HOOPS OFF HARD CEMENT.",
+	LobangCharacters.Kind.HEAVY: "SLOW, CARRIES WELL, HITS HARDEST. BREAKS ANY CEMENT IN ONE HIT.",
+}
+const TIPS := [
+	"HEAVY BREAKS ANY CEMENT WALL IN ONE HIT.",
+	"WET CEMENT BREAKS ON ANY HIT, EVEN AGILE'S.",
+	"CEMENT LEFT ALONE HARDENS. COUNT THE HOOPS.",
+	"LET GO IN THE CYAN ZONE FOR A PERFECT HIT.",
+	"MORE GOLD ON YOUR BACK = SLOWER.",
+	"AGILE SQUEEZES THROUGH THE BARRED SLITS.",
+	"HOLD TOO LONG AND YOUR BANG BLOWS UP ON YOU.",
+	"BREAK A CRATE FOR AN ITEM.",
+]
+const INTENTS := {"GET GOLD": "GOLD", "MORE GOLD": "MORE GOLD", "HOME": "CARRY HOME", "WAIT": "WAITING", "GET ITEM": "AN ITEM", "BREAK CRATE": "A CRATE", "IDLE": "THINKING"}
+
+enum Screen { MAIN, LOBBY, ONLINE, PLAY, PAUSE, RESULTS, SETTINGS, HOWTO }
+
+var m: Node2D
+var skin: Node2D
+var screen := Screen.MAIN
+var _c: Control
+var _tex := {}
+var _f57: Texture2D
+var _f35: Texture2D
+var _clock := 0.0
+var _speaker: AudioStreamPlayer
+var _sounds := {}
+
+# Clickable regions from the last draw: [{id, rect, on}], the hovered id, keyboard focus per screen.
+var _hits: Array[Dictionary] = []
+var _mouse := Vector2(-100, -100)
+var _focus := {}
+var _order: Array = []
+var _lock := 0.0
+
+# Fighter select.
+var _bot: Array[bool] = [false, false]
+var _ready: Array[bool] = [false, false]
+var _count := -1.0
+var _mode := "local"
+
+# Online room.
+var _code := ""
+var _addr := "ws://127.0.0.1:8080"
+var _addr_edit := false
+var _adv := false
+var _role := ""
+var _online_match := false
+
+# Match.
+var _spectate := false
+var _speed := 0
+var _auto := true
+var _series: Array[int] = [0, 0]
+var _game_no := 1
+var _last_scores: Array[int] = [0, 0]
+var _banner := {"name": "", "t": 0.0}
+var _tip := 0
+var _stats := {}
+var _knocks: Array = []
+var _rematch: Array[bool] = [false, false]
+var _results_t := 0.0
+var _winner := 0
+var _pause_online := false
+
+# Pages that come back to where they were opened from.
+var _back_to := Screen.MAIN
+var _page := 0
+var _cfg := {"music": 0.6, "sfx": 0.8, "full": false, "shake": 0, "cards": true}
+
+
+func setup(game: Node2D) -> void:
+	m = game
+	skin = m.get_node_or_null("World/ArtSkin")
+	layer = 10
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	_c = Control.new()
+	_c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_c.scale = Vector2(2, 2)
+	_c.size = Vector2(640, 360)
+	_c.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_c.draw.connect(_draw_ui)
+	add_child(_c)
+	_f57 = load(UI + "font57.png")
+	_f35 = load(UI + "font35.png")
+	m.ui.visible = false
+	if m.online.menu != null and m.online.menu.get("endpoint") != null and m.online.menu.endpoint.text != "":
+		_addr = m.online.menu.endpoint.text
+	for name in ["gold", "perfect_in", "bang_s", "bonk"]:
+		if ResourceLoader.exists(SND + name + ".wav"):
+			_sounds[name] = load(SND + name + ".wav")
+	_speaker = AudioStreamPlayer.new()
+	_speaker.volume_db = -8.0
+	add_child(_speaker)
+	_make_buses()
+	_load_settings()
+	# Match stats for the results screen (local matches; online clients only see snapshots).
+	m.gold_knocked_loose.connect(_on_knocked)
+	m.blast_shown.connect(_on_blast)
+	m.arena.wall_added.connect(_watch_wall)
+	for player in m.players:
+		player.detonated.connect(_on_detonated)
+	_reset_stats()
+	screen = Screen.MAIN
+
+
+# ---------------------------------------------------------------- frame
+
+func _process(delta: float) -> void:
+	if m == null:
+		return
+	_clock += delta
+	_lock = maxf(0.0, _lock - delta)
+	if not get_tree().paused:
+		m.camera.offset *= [1.0, 0.35, 0.0][_cfg.shake]
+	var online = m.online
+	# The graybox room panel must not stay "open" behind the art screens, or the session would grab all input.
+	if online.menu != null and online.socket == null and online.menu.panel.visible:
+		online.menu.panel.visible = false
+	var old_button = online.menu.get("online_button") if online.menu != null else null
+	if old_button != null and online.socket == null and old_button.visible:
+		old_button.visible = false
+	match screen:
+		Screen.LOBBY:
+			_step_countdown(delta)
+		Screen.ONLINE:
+			if online.round_started and online.shown_winner < 0:
+				_online_match = true
+				_spectate = false
+				_set_speed(0)
+				_reset_stats()
+				_last_scores.assign(m.scores)
+				_go(Screen.PLAY)
+				_show_banner("bang")
+		Screen.PLAY, Screen.PAUSE:
+			_step_match(delta)
+		Screen.RESULTS:
+			_results_t += delta / maxf(0.01, Engine.time_scale)
+			if _online_match:
+				if online.socket == null:
+					_go(Screen.ONLINE)
+				elif online.round_started and online.shown_winner < 0:
+					_reset_stats()
+					_last_scores.assign(m.scores)
+					_go(Screen.PLAY)
+					_show_banner("bang")
+			elif _spectate and _auto and _results_t > 3.0:
+				_game_no += 1
+				_start_local()
+	if _banner.name != "":
+		if screen == Screen.PLAY:
+			_banner.t += delta / maxf(0.01, Engine.time_scale)
+		if _banner.t > 1.5:
+			_banner.name = ""
+	_c.queue_redraw()
+
+
+func _step_match(_delta: float) -> void:
+	var online = m.online
+	if _online_match:
+		if online.socket == null:
+			get_tree().paused = false
+			_go(Screen.ONLINE)
+			return
+		if online.shown_winner >= 0 and screen == Screen.PLAY:
+			_winner = online.shown_winner
+			_show_results()
+			return
+	elif screen == Screen.PLAY and not m.playing and m.ui.victory:
+		_winner = 0 if String(m.ui.title.text).begins_with("Blue") else 1
+		_show_results()
+		return
+	# Banners from score changes (works for local and online).
+	for i in 2:
+		if m.scores[i] > _last_scores[i]:
+			_show_banner("match_point" if m.scores[i] == m.target_score - 1 else "gold")
+	_last_scores.assign(m.scores)
+	if int(_clock / 7.0) != _tip:
+		_tip = int(_clock / 7.0)
+
+
+func _show_results() -> void:
+	get_tree().paused = false
+	_results_t = 0.0
+	_rematch = [false, false]
+	_lock = 0.8
+	if _spectate:
+		_series[_winner] += 1
+	_stats.bank = [m.scores[0], m.scores[1]]
+	_go(Screen.RESULTS)
+	_play("gold", 0.8)
+
+
+func _go(to: Screen) -> void:
+	screen = to
+	_hits.clear()
+	_addr_edit = false
+
+
+# ---------------------------------------------------------------- input
+
+func _input(event: InputEvent) -> void:
+	if m == null:
+		return
+	if event is InputEventMouseMotion:
+		_mouse = event.position / 2.0
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F11:
+		_set_full(DisplayServer.window_get_mode() != DisplayServer.WINDOW_MODE_FULLSCREEN)
+		_handled()
+		return
+	if screen == Screen.PLAY:
+		_input_play(event)
+		return
+	# Every other screen takes all keys and clicks, so the graybox's own menu keys (A/D, M, B, Esc) never fire.
+	if event is InputEventMouseButton or event is InputEventKey:
+		_handled()
+	if event is InputEventMouseButton:
+		_mouse = event.position / 2.0
+		if event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			var id := _hit_at(_mouse)
+			if id != "":
+				_click(id)
+		return
+	if not (event is InputEventKey and event.pressed):
+		return
+	match screen:
+		Screen.MAIN, Screen.PAUSE, Screen.RESULTS:
+			_input_list(event)
+		Screen.LOBBY:
+			_input_lobby(event)
+		Screen.ONLINE:
+			_input_online(event)
+		Screen.SETTINGS:
+			_input_settings(event)
+		Screen.HOWTO:
+			if event.echo:
+				return
+			if _is(event, ["ui_cancel"]):
+				_go(_back_to)
+			elif _is(event, ["p1_left", "p2_left"]):
+				_page = 0
+			elif _is(event, ["p1_right", "p2_right", "ui_accept"]) or event.physical_keycode == KEY_E:
+				_page = 1
+
+
+func _handled() -> void:
+	get_viewport().set_input_as_handled()
+
+
+func _is(event: InputEvent, actions: Array) -> bool:
+	for action in actions:
+		if InputMap.has_action(action) and event.is_action_pressed(action, true):
+			return true
+	return false
+
+
+func _input_play(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		var id := _hit_at(event.position / 2.0)
+		if id != "":
+			_handled()
+			_click(id)
+		return
+	if not (event is InputEventKey and event.pressed and not event.echo):
+		return
+	if event.physical_keycode == KEY_ESCAPE or _is(event, ["pause_match"]):
+		_handled()
+		_open_pause()
+	elif _spectate and event.physical_keycode == KEY_SPACE:
+		_handled()
+		_set_speed((_speed + 1) % SPEEDS.size())
+
+
+## Up/down (W/S, arrows) moves the focus, E / Enter / Space picks, Esc goes back. Used by the main menu, pause and results.
+func _input_list(event: InputEventKey) -> void:
+	var ids := _order
+	if ids.is_empty():
+		return
+	var at := maxi(0, ids.find(_focus.get(screen, ids[0])))
+	if _is(event, ["p1_up", "p2_up", "p1_left", "p2_left"]):
+		_focus[screen] = ids[posmod(at - 1, ids.size())]
+		_play("perfect_in", 1.6, -18.0)
+	elif _is(event, ["p1_down", "p2_down", "p1_right", "p2_right"]):
+		_focus[screen] = ids[posmod(at + 1, ids.size())]
+		_play("perfect_in", 1.6, -18.0)
+	elif event.echo:
+		return
+	elif event.physical_keycode == KEY_ESCAPE or (screen == Screen.PAUSE and _is(event, ["pause_match"])):
+		match screen:
+			Screen.PAUSE:
+				_click("resume")
+			Screen.RESULTS:
+				_click("leave" if _online_match else "menu")
+	elif event.physical_keycode in [KEY_E, KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
+		if _lock > 0.0:
+			return
+		var id: String = ids[at]
+		if screen == Screen.RESULTS and id == "rematch" and not _online_match and not (_bot[0] or _bot[1]):
+			# Local 2P: both have to press their own key (a mashed key can't skip the results).
+			_rematch[0] = _rematch[0] or event.physical_keycode == KEY_E
+			_rematch[1] = _rematch[1] or event.physical_keycode in [KEY_ENTER, KEY_KP_ENTER]
+			_play("perfect_in", 1.2)
+			if _rematch[0] and _rematch[1]:
+				_click("rematch")
+			return
+		_click(id)
+
+
+func _hit_at(p: Vector2) -> String:
+	for i in range(_hits.size() - 1, -1, -1):
+		var h: Dictionary = _hits[i]
+		if h.on and (h.rect as Rect2).has_point(p):
+			return h.id
+	return ""
+
+
+func _hit(id: String, r: Rect2, on := true) -> void:
+	_hits.append({"id": id, "rect": r, "on": on})
+
+
+func _focused(id: String) -> bool:
+	return _focus.get(screen, "") == id
+
+
+func _click(id: String) -> void:
+	if id.is_empty():
+		return
+	if screen in [Screen.MAIN, Screen.PAUSE, Screen.RESULTS, Screen.SETTINGS, Screen.ONLINE] and _order.has(id):
+		_focus[screen] = id
+	_play("gold", 1.5, -14.0)
+	match screen:
+		Screen.MAIN:
+			match id:
+				"local": _enter_lobby([false, false], "local")
+				"bot": _enter_lobby([false, true], "bot")
+				"botbot": _enter_lobby([true, true], "botbot")
+				"online":
+					_role = ""
+					_go(Screen.ONLINE)
+				"howto": _open_page(Screen.HOWTO)
+				"settings": _open_page(Screen.SETTINGS)
+				"quit": get_tree().quit()
+		Screen.LOBBY:
+			_click_lobby(id)
+		Screen.ONLINE:
+			_click_online(id)
+		Screen.PLAY:
+			match id:
+				"pause_btn": _open_pause()
+				"spd0", "spd1", "spd2", "spd3": _set_speed(int(id.substr(3)))
+				"auto": _auto = not _auto
+				"change_bots": _leave_match(Screen.LOBBY)
+		Screen.PAUSE:
+			match id:
+				"resume":
+					get_tree().paused = false
+					for player in m.players:
+						if player.has_method("sync_charge_after_pause"):
+							player.sync_charge_after_pause()
+					_go(Screen.PLAY)
+				"restart":
+					get_tree().paused = false
+					_start_local()
+				"howto": _open_page(Screen.HOWTO)
+				"settings": _open_page(Screen.SETTINGS)
+				"fighters": _leave_match(Screen.LOBBY)
+				"quit": _leave_match(Screen.MAIN)
+				"leave":
+					m.online.leave_room()
+					_go(Screen.ONLINE)
+		Screen.RESULTS:
+			if _lock > 0.0:
+				return
+			match id:
+				"rematch":
+					if _online_match:
+						m.online._local_or_rematch(false)
+						_rematch[m.online.slot if m.online.slot >= 0 else 0] = true
+					else:
+						if _spectate:
+							_game_no += 1
+						_start_local()
+				"fighters": _leave_match(Screen.LOBBY)
+				"menu": _leave_match(Screen.MAIN)
+				"leave":
+					m.online.leave_room()
+					_go(Screen.ONLINE)
+		Screen.SETTINGS:
+			_click_settings(id)
+		Screen.HOWTO:
+			match id:
+				"back": _go(_back_to)
+				"page": _page = 1 - _page
+
+
+func _open_page(to: Screen) -> void:
+	_back_to = screen
+	_page = 0
+	_go(to)
+
+
+func _open_pause() -> void:
+	_pause_online = _online_match
+	if not _online_match:
+		get_tree().paused = true
+	_focus[Screen.PAUSE] = "resume"
+	_go(Screen.PAUSE)
+
+
+func _leave_match(to: Screen) -> void:
+	get_tree().paused = false
+	_set_speed(0)
+	m.return_to_menu()
+	if to == Screen.LOBBY:
+		_enter_lobby(_bot.duplicate(), _mode)
+	else:
+		_go(Screen.MAIN)
+
+
+# ---------------------------------------------------------------- fighter select
+
+func _enter_lobby(bots: Array, mode: String) -> void:
+	_mode = mode
+	_bot.assign(bots)
+	for i in 2:
+		_ready[i] = _bot[i]
+	_count = -1.0
+	if mode != "botbot":
+		_series = [0, 0]
+		_game_no = 1
+	_go(Screen.LOBBY)
+
+
+func _input_lobby(event: InputEventKey) -> void:
+	if event.physical_keycode == KEY_ESCAPE and not event.echo:
+		_count = -1.0
+		_go(Screen.MAIN)
+		return
+	for i in 2:
+		var p := "p%d_" % (i + 1)
+		if _is(event, [p + "left"]):
+			_change_pick(i, -1)
+		elif _is(event, [p + "right"]):
+			_change_pick(i, 1)
+		elif not event.echo and _is(event, [p + "up", p + "down"]):
+			_set_bot(i, not _bot[i])
+		elif not event.echo and _is(event, [p + "bang"]):
+			_set_ready(i, true)
+		elif not event.echo and _is(event, [p + "cancel"]):
+			_set_ready(i, false)
+	if event.physical_keycode in [KEY_MINUS, KEY_KP_SUBTRACT]:
+		_set_target(m.target_score - 1)
+	elif event.physical_keycode in [KEY_EQUAL, KEY_KP_ADD]:
+		_set_target(m.target_score + 1)
+
+
+func _click_lobby(id: String) -> void:
+	match id:
+		"back":
+			_count = -1.0
+			_go(Screen.MAIN)
+		"first_dec": _set_target(m.target_score - 1)
+		"first_inc": _set_target(m.target_score + 1)
+		_:
+			var i := int(id.substr(1, 1))
+			match id.substr(3):
+				"prev": _change_pick(i, -1)
+				"next": _change_pick(i, 1)
+				"player": _set_bot(i, false)
+				"bot": _set_bot(i, true)
+				"ready": _set_ready(i, not _ready[i])
+
+
+func _change_pick(i: int, step: int) -> void:
+	m.picks[i] = LobangCharacters.next_kind(m.picks[i], step)
+	m._apply_picks()
+	if not _bot[i]:
+		_ready[i] = false
+	_restart_count()
+	_play("perfect_in", 1.4, -14.0)
+
+
+func _set_bot(i: int, on: bool) -> void:
+	if on and not m.ui.bot_ready:
+		return
+	_bot[i] = on
+	_ready[i] = on
+	_restart_count()
+
+
+func _set_ready(i: int, on: bool) -> void:
+	_ready[i] = on
+	if on:
+		_play("perfect_in", 1.0)
+	_restart_count()
+
+
+func _set_target(n: int) -> void:
+	m.target_score = clampi(n, 1, 20)
+	m.ui.target_score = m.target_score
+	_restart_count()
+
+
+func _restart_count() -> void:
+	_count = -1.0
+
+
+func _step_countdown(delta: float) -> void:
+	if not (_ready[0] and _ready[1]):
+		_count = -1.0
+		return
+	if _count < 0.0:
+		_count = 3.0
+		_play("perfect_in", 1.0)
+		return
+	var before := ceili(_count)
+	_count -= delta
+	if ceili(_count) != before and _count > 0.0:
+		_play("perfect_in", 1.0)
+	if _count <= 0.0:
+		_count = -1.0
+		if not (_bot[0] and _bot[1]):
+			_series = [0, 0]
+		_start_local()
+
+
+func _start_local() -> void:
+	get_tree().paused = false
+	_online_match = false
+	m.bots[0] = _bot[0]
+	m.bots[1] = _bot[1]
+	m.players[0].mouse_controls = not _bot[0] and _bot[1]
+	_spectate = _bot[0] and _bot[1]
+	if not _spectate:
+		_set_speed(0)
+	else:
+		_set_speed(_speed)
+	_reset_stats()
+	m.start_match()
+	for wall in m.arena.walls:
+		_watch_wall(wall)
+	for brain in m._brains:
+		brain.draw_debug = false
+	_last_scores = [0, 0]
+	_go(Screen.PLAY)
+	_show_banner("bang")
+	_play("bang_s", 1.0, -6.0)
+
+
+func _set_speed(at: int) -> void:
+	_speed = at
+	var s: float = SPEEDS[at] if _spectate else 1.0
+	Engine.time_scale = s
+	Engine.physics_ticks_per_second = 60 * int(s)
+	Engine.max_physics_steps_per_frame = 8 * int(s)
+
+
+func _show_banner(name: String) -> void:
+	_banner = {"name": name, "t": 0.0}
+
+
+# ---------------------------------------------------------------- stats
+
+func _reset_stats() -> void:
+	_stats = {"bank": [0, 0], "hits": [0, 0], "loose": [0, 0], "perfect": [0, 0], "walls": [0, 0]}
+	_knocks.clear()
+
+
+func _watch_wall(wall: LobangWall) -> void:
+	if not wall.broken.is_connected(_on_wall_broken):
+		wall.broken.connect(_on_wall_broken)
+
+
+func _on_wall_broken(_wall: LobangWall, _from: Vector2) -> void:
+	if screen == Screen.PLAY and m._breaker != null:
+		_stats.walls[m._breaker.player_number - 1] += 1
+
+
+func _on_detonated(player: LobangPlayer, _power: float, overcharged: bool, perfect: bool, _facing: Vector2) -> void:
+	var i := player.player_number - 1
+	if perfect:
+		_stats.perfect[i] += 1
+	if overcharged:
+		# Blowing yourself up drops your own gold: nobody knocked it loose.
+		for k in _knocks:
+			if k[0] == i and k[2] == Engine.get_physics_frames():
+				k[1] = 0
+
+
+func _on_knocked(player: LobangPlayer, count: int) -> void:
+	_knocks.append([player.player_number - 1, count, Engine.get_physics_frames()])
+	_flush_knocks.call_deferred()
+
+
+func _flush_knocks() -> void:
+	for k in _knocks:
+		if k[1] > 0:
+			_stats.loose[1 - k[0]] += k[1]
+	_knocks.clear()
+
+
+func _on_blast(point: Vector2, _radius: float, _color: Color, caption: String, _facing: Vector2) -> void:
+	if not m.playing:
+		return
+	var near := 0 if m.players[0].position.distance_to(point) <= m.players[1].position.distance_to(point) else 1
+	match caption:
+		"RAM!":
+			_stats.hits[1 - near] += 1
+		"BANG!", "PERFECT!":
+			var v: LobangPlayer = m.players[1 - near]
+			var snap := {"stun": v.stun_left, "kb": v.knockback.length(), "charging": v.charging, "inv": v.inventory.size()}
+			_check_hit.call_deferred(near, snap)
+
+
+func _check_hit(attacker: int, snap: Dictionary) -> void:
+	var v: LobangPlayer = m.players[1 - attacker]
+	if v.stun_left > snap.stun + 0.01 or v.knockback.length() > snap.kb + 1.0 or (snap.charging and not v.charging) or v.inventory.size() < snap.inv:
+		_stats.hits[attacker] += 1
+
+
+# ---------------------------------------------------------------- online
+
+func _input_online(event: InputEventKey) -> void:
+	var s = m.online
+	var ctrl_v := event.physical_keycode == KEY_V and (event.ctrl_pressed or event.meta_pressed)
+	if _addr_edit:
+		if event.physical_keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_ESCAPE, KEY_TAB]:
+			_addr_edit = false
+		elif event.physical_keycode == KEY_BACKSPACE:
+			_addr = _addr.substr(0, _addr.length() - 1)
+		elif ctrl_v:
+			_addr = (_addr + DisplayServer.clipboard_get().strip_edges()).substr(0, 120)
+		elif event.unicode >= 32 and event.unicode < 127 and _addr.length() < 120:
+			_addr += char(event.unicode)
+		return
+	if event.physical_keycode == KEY_ESCAPE and not event.echo:
+		if s.socket != null:
+			s.leave_room()
+		else:
+			_go(Screen.MAIN)
+		return
+	if event.physical_keycode == KEY_TAB or (not event.echo and _is(event, ["p2_up", "p2_down"])):
+		var at := maxi(0, _order.find(_focus.get(Screen.ONLINE, "host")))
+		var step := -1 if (event.shift_pressed or _is(event, ["p2_up"])) else 1
+		_focus[Screen.ONLINE] = _order[posmod(at + step, _order.size())]
+		return
+	if s.socket != null:
+		return
+	if ctrl_v:
+		var pasted := ""
+		for ch in DisplayServer.clipboard_get().to_upper():
+			if ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789":
+				pasted += ch
+		_code = (_code + pasted).substr(0, 6)
+		_focus[Screen.ONLINE] = "join" if _code.length() == 6 else "code"
+		return
+	if event.physical_keycode == KEY_BACKSPACE:
+		_code = _code.substr(0, _code.length() - 1)
+		_focus[Screen.ONLINE] = "code"
+		return
+	if event.physical_keycode in [KEY_ENTER, KEY_KP_ENTER]:
+		var f: String = _focus.get(Screen.ONLINE, "host")
+		if f in ["code", "join"]:
+			_click_online("join")
+		else:
+			_click_online(f)
+		return
+	var ch := char(event.unicode).to_upper() if event.unicode > 0 else ""
+	if ch != "" and ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" and _code.length() < 6:
+		_code += ch
+		_focus[Screen.ONLINE] = "join" if _code.length() == 6 else "code"
+
+
+func _click_online(id: String) -> void:
+	var s = m.online
+	match id:
+		"back":
+			if s.socket != null:
+				s.leave_room()
+			_go(Screen.MAIN)
+		"host":
+			if s.socket == null:
+				_role = "host"
+				s.menu.status.text = ""
+				_online_picks(s)
+				s.connect_room(_addr.strip_edges(), "", true)
+		"copy":
+			var code := _room_code()
+			if code != "":
+				DisplayServer.clipboard_set(code)
+		"code":
+			_focus[Screen.ONLINE] = "code"
+		"join":
+			if s.socket == null and _code.length() == 6:
+				_role = "join"
+				s.menu.status.text = ""
+				_online_picks(s)
+				s.connect_room(_addr.strip_edges(), _code, false)
+		"adv":
+			_adv = not _adv
+		"addr":
+			_adv = true
+			_addr_edit = true
+		"cancel":
+			if s.socket != null:
+				s.leave_room()
+
+
+## The room takes the map on screen (the host's counts) and P1's fighter as yours, where the session supports it.
+func _online_picks(s: Node) -> void:
+	if "selected_level" in s:
+		s.selected_level = m.arena.level_path
+	if "selected_character" in s:
+		s.selected_character = m.picks[0]
+
+
+func _room_code() -> String:
+	var s = m.online
+	if s.menu == null:
+		return ""
+	var text: String = s.menu.status.text
+	if text.begins_with("Room "):
+		return text.substr(5, 6)
+	return ""
+
+
+# ---------------------------------------------------------------- settings
+
+func _make_buses() -> void:
+	for name in ["Music", "SFX"]:
+		if AudioServer.get_bus_index(name) < 0:
+			AudioServer.add_bus()
+			AudioServer.set_bus_name(AudioServer.bus_count - 1, name)
+	_speaker.bus = "SFX"
+	if skin != null:
+		for speaker in skin._speakers:
+			speaker.bus = "SFX"
+
+
+func _load_settings() -> void:
+	var file := ConfigFile.new()
+	if file.load(SETTINGS_FILE) == OK:
+		for key in _cfg:
+			_cfg[key] = file.get_value("settings", key, _cfg[key])
+	_cfg.shake = clampi(int(_cfg.shake), 0, 2)
+	_apply_settings()
+	if _cfg.full:
+		_set_full(true)
+
+
+func _save_settings() -> void:
+	var file := ConfigFile.new()
+	for key in _cfg:
+		file.set_value("settings", key, _cfg[key])
+	file.save(SETTINGS_FILE)
+
+
+func _apply_settings() -> void:
+	AudioServer.set_bus_volume_db(AudioServer.get_bus_index("Music"), linear_to_db(maxf(_cfg.music, 0.0001)))
+	AudioServer.set_bus_volume_db(AudioServer.get_bus_index("SFX"), linear_to_db(maxf(_cfg.sfx, 0.0001)))
+
+
+func _set_full(on: bool) -> void:
+	if OS.has_feature("web") or DisplayServer.get_name() == "headless":
+		_cfg.full = on
+		return
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if on else DisplayServer.WINDOW_MODE_MAXIMIZED)
+	_cfg.full = on
+	_save_settings()
+
+
+func _input_settings(event: InputEventKey) -> void:
+	var ids := ["music", "sfx", "full", "shake", "cards"]
+	var at := maxi(0, ids.find(_focus.get(Screen.SETTINGS, "music")))
+	if event.physical_keycode == KEY_ESCAPE and not event.echo:
+		_go(_back_to)
+	elif _is(event, ["p1_up", "p2_up"]):
+		_focus[Screen.SETTINGS] = ids[posmod(at - 1, ids.size())]
+	elif _is(event, ["p1_down", "p2_down"]):
+		_focus[Screen.SETTINGS] = ids[posmod(at + 1, ids.size())]
+	elif _is(event, ["p1_left", "p2_left"]):
+		_change_setting(ids[at], -1)
+	elif _is(event, ["p1_right", "p2_right"]) or (not event.echo and event.physical_keycode in [KEY_E, KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]):
+		_change_setting(ids[at], 1)
+
+
+func _change_setting(id: String, step: int) -> void:
+	match id:
+		"music", "sfx":
+			_cfg[id] = clampf(snappedf(_cfg[id] + 0.1 * step, 0.1), 0.0, 1.0)
+		"full":
+			_set_full(not _cfg.full)
+		"shake":
+			_cfg.shake = posmod(_cfg.shake + step, 3)
+		"cards":
+			_cfg.cards = not _cfg.cards
+	_apply_settings()
+	_save_settings()
+	_play("perfect_in", 1.4, -14.0)
+
+
+func _click_settings(id: String) -> void:
+	if id == "back":
+		_go(_back_to)
+		return
+	var parts := id.split(":")
+	_focus[Screen.SETTINGS] = parts[0]
+	match parts[0]:
+		"music", "sfx":
+			if parts.size() > 1:
+				_cfg[parts[0]] = clampf(float(parts[1]), 0.0, 1.0)
+				_apply_settings()
+				_save_settings()
+		"full":
+			if parts.size() > 1 and (parts[1] == "0") != _cfg.full:
+				_set_full(parts[1] == "0")
+		"shake":
+			if parts.size() > 1:
+				_cfg.shake = int(parts[1])
+				_save_settings()
+		"cards":
+			if parts.size() > 1:
+				_cfg.cards = parts[1] == "0"
+				_save_settings()
+
+
+func _play(name: String, pitch := 1.0, db := -8.0) -> void:
+	if not _sounds.has(name):
+		return
+	_speaker.stream = _sounds[name]
+	_speaker.pitch_scale = pitch
+	_speaker.volume_db = db
+	_speaker.play()
+
+
+# ================================================================ drawing (art pixels)
+
+func _draw_ui() -> void:
+	_hits.clear()
+	_order = []
+	match screen:
+		Screen.MAIN: _draw_main()
+		Screen.LOBBY: _draw_lobby()
+		Screen.ONLINE: _draw_online()
+		Screen.PLAY: _draw_play()
+		Screen.PAUSE:
+			_draw_play(true)
+			_draw_pause()
+		Screen.RESULTS: _draw_results()
+		Screen.SETTINGS: _draw_settings()
+		Screen.HOWTO: _draw_howto()
+
+
+# ---------------------------------------------------------------- pieces
+
+func _r(x: float, y: float, w: float, h: float, c: Color) -> void:
+	if w > 0 and h > 0:
+		_c.draw_rect(Rect2(roundf(x), roundf(y), roundf(w), roundf(h)), c)
+
+
+func _img(name: String) -> Texture2D:
+	if not _tex.has(name):
+		_tex[name] = load(UI + name + ".png") if ResourceLoader.exists(UI + name + ".png") else null
+	return _tex[name]
+
+
+func _pic(name: String, x: float, y: float, k := 1.0, tint := Color.WHITE) -> Vector2:
+	var t := _img(name)
+	if t == null:
+		return Vector2.ZERO
+	_c.draw_texture_rect(t, Rect2(roundf(x), roundf(y), t.get_width() * k, t.get_height() * k), false, tint)
+	return Vector2(t.get_width(), t.get_height()) * k
+
+
+## A bold title image (art/ui/title_*.png), centred on cx unless align is "left".
+func _title(name: String, cx: float, y: float, k := 2.0, align := "center", tint := Color.WHITE) -> Vector2:
+	var t := _img("title_" + name)
+	if t == null:
+		return Vector2.ZERO
+	var x := cx - floorf(t.get_width() * k / 2.0) if align == "center" else cx
+	return _pic("title_" + name, x, y, k, tint)
+
+
+func _glyph(big: bool, ch: String) -> Vector2i:
+	var f: Dictionary = FONT.F57 if big else FONT.F35
+	return f.get(ch, f.get(ch.to_upper(), f[" "]))
+
+
+func _tw(s: String, big := true, k := 1) -> int:
+	var w := -1
+	for ch in s:
+		w += _glyph(big, ch).y + 1
+	return maxi(0, w) * k
+
+
+## Pixel text. big = 5x7 font, else 3x5. Returns the width.
+func _t(s: String, x: float, y: float, c: Color, big := true, shadow := true, k := 1) -> int:
+	var tex := _f57 if big else _f35
+	var h := 7 if big else 5
+	var cx := roundf(x)
+	y = roundf(y)
+	for ch in s.to_upper():
+		var g := _glyph(big, ch)
+		var src := Rect2(g.x, 0, g.y, h)
+		if shadow:
+			_c.draw_texture_rect_region(tex, Rect2(cx, y + k, g.y * k, h * k), src, K)
+		_c.draw_texture_rect_region(tex, Rect2(cx, y, g.y * k, h * k), src, c)
+		cx += (g.y + 1) * k
+	return int(cx - roundf(x)) - k
+
+
+func _tc(s: String, cx: float, y: float, c: Color, big := true, shadow := true, k := 1) -> void:
+	_t(s, cx - floorf(_tw(s, big, k) / 2.0), y, c, big, shadow, k)
+
+
+func _tr(s: String, rx: float, y: float, c: Color, big := true, shadow := true, k := 1) -> void:
+	_t(s, rx - _tw(s, big, k), y, c, big, shadow, k)
+
+
+func _wrap(s: String, w: int, big := false) -> PackedStringArray:
+	var out := PackedStringArray()
+	var line := ""
+	for word in s.to_upper().split(" "):
+		var t := word if line == "" else line + " " + word
+		if _tw(t, big) > w and line != "":
+			out.append(line)
+			line = word
+		else:
+			line = t
+	if line != "":
+		out.append(line)
+	return out
+
+
+func _para(s: String, x: float, y: float, w: int, c: Color, big := false, lh := 7, center := false) -> int:
+	var lines := _wrap(s, w, big)
+	for i in lines.size():
+		if center:
+			_tc(lines[i], x + w / 2.0, y + i * lh, c, big, false)
+		else:
+			_t(lines[i], x, y + i * lh, c, big, false)
+	return lines.size() * lh
+
+
+func _ellipse(cx: float, cy: float, rx: float, ry: float, c: Color) -> void:
+	for j in range(-int(ceilf(ry)), int(ceilf(ry)) + 1):
+		var f := 1.0 - pow((j + 0.5 - 0.5) / ry, 2.0)
+		if f <= 0.0:
+			continue
+		var half := rx * sqrt(f)
+		_r(cx - half, cy + j, half * 2.0, 1, c)
+
+
+func _panel(x: float, y: float, w: float, h: float, fill := Color("#111925"), edge := Color("#2a3850"), top := Color("#3a4d6a"), corners := Color(0, 0, 0, 0), accent := -1, shadow := true) -> void:
+	if shadow:
+		_r(x + 3, y + 3, w, h, Color(0, 0, 0, 0.45))
+	_r(x + 1, y, w - 2, h, K)
+	_r(x, y + 1, w, h - 2, K)
+	_r(x + 1, y + 1, w - 2, h - 2, edge)
+	_r(x + 2, y + 2, w - 4, h - 4, fill)
+	_r(x + 2, y + 1, w - 4, 1, top)
+	if accent >= 0:
+		_r(x + 2, y + 2, w - 4, 2, TEAM[accent].M)
+		_r(x + 2, y + 4, w - 4, 1, TEAM[accent].D)
+	if corners.a > 0.0:
+		for p in [[x + 4, y + 4, 1, 1], [x + w - 5, y + 4, -1, 1], [x + 4, y + h - 5, 1, -1], [x + w - 5, y + h - 5, -1, -1]]:
+			for i in 6:
+				_r(p[0] + p[2] * i, p[1], 1, 1, corners)
+				_r(p[0], p[1] + p[3] * i, 1, 1, corners)
+
+
+## A key-cap button. Focus = gold rim (or team colour), hover = lighter, disabled = grey. Registers a click region.
+func _button(id: String, x: float, y: float, w: float, h: float, label: String, opts := {}) -> void:
+	var on: bool = opts.get("on", true)
+	var focus := on and _focused(id)
+	var hov := on and Rect2(x, y, w, h).has_point(_mouse)
+	var press := hov and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+	var team: int = opts.get("team", -1)
+	var tc: Dictionary = TEAM[team] if team >= 0 else {}
+	var top: Color = (tc.E if team >= 0 else C.gd) if focus else (Color("#2b3a52") if hov else (Color("#161e2a") if not on else Color("#1f2b3d")))
+	var rim: Color = (tc.M if team >= 0 else C.G) if focus else (Color("#4d6585") if hov else (Color("#222c3a") if not on else C.line2))
+	var front: Color = (tc.D if team >= 0 else C.gm) if focus else Color("#141c28")
+	var sink := 2 if press else 0
+	var fh := 3 - sink
+	_r(x + 1, y + sink, w - 2, h - sink, K)
+	_r(x, y + 1 + sink, w, h - 2 - sink, K)
+	_r(x + 1, y + 1 + sink, w - 2, h - 2 - sink - fh, top)
+	_r(x + 1, y + h - 1 - fh, w - 2, fh, front)
+	_r(x + 2, y + 1 + sink, w - 4, 1, rim)
+	_r(x + 1, y + 2 + sink, 1, h - 4 - sink - fh, rim)
+	if focus:
+		var fc: Color = tc.M if team >= 0 else C.G
+		_r(x - 1, y + sink, 1, h - sink, fc)
+		_r(x + w, y + sink, 1, h - sink, fc)
+		_r(x + 1, y - 1 + sink, w - 2, 1, fc)
+	var big: bool = opts.get("big", true)
+	var lc: Color = opts.get("color", (tc.L if team >= 0 else C.G) if focus else (C.dim if not on else C.ink))
+	var th := 7 if big else 5
+	var face := h - 5
+	var ty := y + 1 + sink + floorf((face - th) / 2.0)
+	var lx := 0.0
+	var icon: String = opts.get("icon", "")
+	var iw := 0.0
+	if icon != "" and _img(icon) != null:
+		iw = _img(icon).get_width() + 4
+	if opts.get("align", "center") == "center":
+		lx = x + floorf((w - _tw(label, big) - iw) / 2.0)
+	else:
+		lx = x + 8
+		if focus:
+			_t("▶", x + 6, ty, lc)
+			lx = x + 14
+	if icon != "":
+		var it := _img(icon)
+		if it != null:
+			_pic(icon, lx, ty + floorf((th - it.get_height()) / 2.0))
+			lx += iw
+	_t(label, lx, ty, lc, big)
+	var sub: String = opts.get("sub", "")
+	if sub != "":
+		_tr(sub, x + w - 7, ty + (th - 5), Color("#c9b98a") if focus else C.mut, false, false)
+	_hit(id, Rect2(x - 1, y - 1, w + 2, h + 2), on)
+	if not _order.has(id) and on and opts.get("focusable", true):
+		_order.append(id)
+
+
+func _keycap(x: float, y: float, label: String, big := false) -> int:
+	var w := _tw(label, big) + 4
+	var h := 11 if big else 8
+	_r(x, y, w, h, K)
+	_r(x + 1, y, w - 2, h - 2, Color("#33435a"))
+	_r(x + 1, y, w - 2, 1, Color("#4a5d78"))
+	_r(x + 1, y + h - 2, w - 2, 1, Color("#18212e"))
+	_t(label, x + 2, y + 1, C.w, big, false)
+	return w
+
+
+## Keys and what they do: [[["W","S","/","↑","↓"], "MOVE"], ...]. "/", "·", "+" are written as plain text.
+func _hints(x: float, y: float, items: Array, big := false, c := Color("#93a4b8"), gap := 10, dry := false) -> int:
+	var cx := x
+	for item in items:
+		for key in item[0]:
+			if key in ["/", "·", "+"]:
+				cx += (_tw(key, false) if dry else _t(key, cx + 1, y + (3 if big else 2), c, false, false)) + 3
+				continue
+			cx += (_tw(key, big) + 4 if dry else _keycap(cx, y, key, big)) + 2
+		if item[1] != "":
+			cx += (_tw(item[1], false) if dry else _t(item[1], cx + 2, y + (3 if big else 2), c, false, false)) + 4
+		cx += gap
+	return int(cx - x)
+
+
+func _toggle(id: String, x: float, y: float, opts: Array, sel: int, team := -1, on := true) -> int:
+	var ws: Array[int] = []
+	var total := 2
+	for o in opts:
+		ws.append(_tw(o, false) + 8)
+		total += ws[-1]
+	_r(x, y, total, 11, K)
+	var cx := x + 1
+	var col: Dictionary = TEAM[team] if team >= 0 else {"M": C.G, "D": C.gm}
+	for i in opts.size():
+		var lit := i == sel
+		_r(cx, y + 1, ws[i], 9, (col.M if on else C.s) if lit else Color("#1f2b3d"))
+		if lit:
+			_r(cx, y + 9, ws[i], 1, col.D if on else C.dim)
+		_t(opts[i], cx + 4, y + 3, K if lit else C.mut, false, false)
+		_hit("%s:%d" % [id, i], Rect2(cx, y, ws[i], 11), on)
+		cx += ws[i]
+	return total
+
+
+func _segbar(x: float, y: float, w: float, h: float, frac: float, color: Color, segs := 10) -> void:
+	_r(x, y, w, h, K)
+	var sw := (w - 2 - (segs - 1)) / segs
+	for i in segs:
+		var sx := roundf(x + 1 + i * (sw + 1))
+		var lit := (i + 0.5) / segs < frac
+		_r(sx, y + 1, roundf(sw), h - 2, color if lit else C.seg)
+		if lit:
+			_r(sx, y + 1, roundf(sw), 1, Color(1, 1, 1, 0.35))
+
+
+func _header(ttl: String, badge := "", badge_col := Color("#ffcd53"), badge_bg := Color("#3a2f12")) -> void:
+	_r(0, 0, 640, 26, C.bar)
+	_r(0, 26, 640, 1, C.line)
+	_r(0, 27, 640, 1, K)
+	var hov := Rect2(6, 3, 80, 20).has_point(_mouse)
+	var x := 12 + _t("← BACK", 12, 10, C.ink if hov else C.mut)
+	_keycap(x + 4, 9, "ESC")
+	_hit("back", Rect2(6, 3, 80, 20))
+	_t(ttl, 96, 10, C.G)
+	if badge != "":
+		var w := _tw(badge, false) + 10
+		_r(628 - w, 8, w, 11, K)
+		_r(629 - w, 9, w - 2, 9, badge_bg)
+		_t(badge, 633 - w, 11, badge_col, false, false)
+
+
+func _footer(items: Array, right := []) -> void:
+	_r(0, 338, 640, 22, C.bar)
+	_r(0, 337, 640, 1, C.line)
+	_hints(16, 345, items)
+	if not right.is_empty():
+		var w := _hints(0, 0, right, false, C.mut, 10, true)
+		_hints(640 - 6 - w, 345, right)
+
+
+func _dim(a: float) -> void:
+	_r(0, 0, 640, 360, Color("#070a10", a))
+
+
+## A character frame from the art sheets (agile/mid/heavyA _ blue/orange _ anim), feet at (cx, foot_y), scaled by s.
+func _person(kind: int, team: int, anim: String, f: int, cx: float, foot_y: float, flip := false, s := 1.0, shadow := true) -> void:
+	if skin == null:
+		return
+	var name := "%s_%s_%s" % [SPRITE[kind], "blue" if team == 0 else "orange", anim]
+	var sh: Dictionary = skin._sheet(name)
+	if sh.is_empty():
+		return
+	if shadow:
+		var rx := {"agile": 5.0, "mid": 7.0, "heavyA": 10.0}[SPRITE[kind]] as float
+		_ellipse(cx, foot_y, rx * s, 1.6 * s, Color(0, 0, 0, 0.4))
+	var i := posmod(f, sh.n)
+	var at := Vector2(roundf(cx - 16 * s), roundf(foot_y - 26 * s))
+	if flip:
+		_c.draw_set_transform(Vector2(at.x + sh.w * s, at.y), 0.0, Vector2(-s, s))
+	else:
+		_c.draw_set_transform(at, 0.0, Vector2(s, s))
+	_c.draw_texture_rect_region(sh.tex, Rect2(0, 0, sh.w, sh.h), Rect2(i * sh.w, 0, sh.w, sh.h))
+	_c.draw_set_transform(Vector2.ZERO)
+
+
+func _level_name() -> String:
+	var name := String(m.arena.level_name).to_upper()
+	return name.get_slice(":", 1).strip_edges() if name.contains(":") else name
+
+
+func _anim(fps: float, n: int, offset := 0.0) -> int:
+	return int((_clock + offset) * fps) % maxi(1, n)
+
+
+# ---------------------------------------------------------------- main menu
+
+func _draw_main() -> void:
+	_pic("menu_bg", 0, 0)
+	var t := _title("lobang", 34, 48, 4, "left")
+	_t("GRAB THE GOLD. BANG YOUR MATE. BRING IT HOME.", 36, 48 + t.y + 6, C.mut)
+	var bots: bool = m.ui.bot_ready
+	var modes := [["local", "LOCAL 2P", "ONE KEYBOARD", true], ["bot", "VS BOT", "YOU + MOUSE AIM", bots], ["botbot", "BOT VS BOT", "WATCH TWO BOTS", bots], ["online", "ONLINE 1V1", "ROOM CODE", m.online.menu != null]]
+	for i in modes.size():
+		var md: Array = modes[i]
+		_button(md[0], 36, 132 + i * 27, 226, 22, md[1], {"align": "left", "icon": "icon_" + md[0], "sub": md[2], "on": md[3]})
+	var small := ["howto", "settings"] if OS.has_feature("web") else ["howto", "settings", "quit"]
+	var labels := {"howto": "HOW TO PLAY", "settings": "SETTINGS", "quit": "QUIT"}
+	var sw := floorf((226 - 4 * (small.size() - 1)) / small.size())
+	for i in small.size():
+		_button(small[i], 36 + i * (sw + 4), 248, sw, 20, labels[small[i]], {"big": false, "color": C.txt if not _focused(small[i]) else C.G})
+	if not _focus.has(Screen.MAIN):
+		_focus[Screen.MAIN] = "local"
+	# Right: the stage you play first.
+	var wx := 290.0
+	var wy := 34.0
+	_panel(wx - 6, wy - 6, 336, 274, Color("#0b1019"))
+	_pic("attract", wx, wy)
+	for y in range(int(wy), int(wy) + 262, 2):
+		_r(wx, y, 324, 1, Color(0, 0, 0, 0.12))
+	_r(wx, wy, 324, 1, Color(1, 1, 1, 0.12))
+	var label := "STAGE 1 · %s" % _level_name()
+	_r(wx + 6, wy + 6, _tw(label, false) + 10, 11, Color("#05080c", 0.85))
+	_t(label, wx + 11, wy + 9, C.ink, false, false)
+	_footer([[["W", "S", "/", "↑", "↓"], "MOVE"], [["E", "/", "ENTER"], "/ CLICK  SELECT"]], [[["F11"], "FULL SCREEN"]])
+
+
+# ---------------------------------------------------------------- fighter select
+
+func _draw_lobby() -> void:
+	_pic("menu_bg", 0, 0)
+	var badge: String = {"local": "LOCAL 2P", "bot": "VS BOT", "botbot": "BOT VS BOT"}.get(_mode, "LOCAL 2P")
+	if _bot[0] and not _bot[1]:
+		badge = "BOT VS P2"
+	elif not _bot[0] and not _bot[1]:
+		badge = "LOCAL 2P"
+	elif not _bot[0] and _bot[1]:
+		badge = "VS BOT"
+	elif _bot[0] and _bot[1]:
+		badge = "BOT VS BOT"
+	_header("PICK YOUR FIGHTERS", badge)
+	_fighter_card(12, 36, 208, 300, 0)
+	_fighter_card(420, 36, 208, 300, 1)
+	var x := 228.0
+	var w := 184.0
+	_panel(x, 36, w, 160, C.card)
+	_t("NO MAP PICK", x + 10, 46, C.G)
+	_para("EVERY MATCH STARTS ON STAGE 1. WHEN THE FIGHT HEATS UP THE ARENA MOVES ON (UP TO 3 STAGES).", x + 10, 60, int(w - 20), C.mut)
+	var mm := _img("minimap")
+	if mm != null:
+		var tx := x + floorf((w - mm.get_width()) / 2.0) - 1
+		_r(tx, 86, mm.get_width() + 2, mm.get_height() + 2, K)
+		_pic("minimap", tx + 1, 87)
+		_t("STAGE 1 · %s" % _level_name(), x + 11, 86 + mm.get_height() + 8, C.ink, false, false)
+		for i in 3:
+			_r(x + w - 35 + i * 8, 86 + mm.get_height() + 8, 6, 5, C.G if i == 0 else C.line2)
+	_panel(x, 204, w, 32, C.card)
+	_t("FIRST TO", x + 10, 216, C.txt)
+	var hd := Rect2(x + w - 60, 210, 14, 18)
+	var hi := Rect2(x + w - 24, 210, 14, 18)
+	_t("◀", x + w - 56, 216, C.G if hd.has_point(_mouse) else C.mut)
+	_tc(str(m.target_score), x + w - 33, 213, C.G, true, true, 2)
+	_t("▶", x + w - 20, 216, C.G if hi.has_point(_mouse) else C.mut)
+	_hit("first_dec", hd)
+	_hit("first_inc", hi)
+	var dy := 286.0
+	var dh := 46.0
+	var dash := C.gm if _count < 0.0 else C.G
+	for i in range(0, int(w), 2):
+		_r(x + i, dy, 1, 1, dash)
+		_r(x + i, dy + dh, 1, 1, dash)
+	for j in range(int(dy), int(dy + dh) + 1, 2):
+		_r(x, j, 1, 1, dash)
+		_r(x + w - 1, j, 1, 1, dash)
+	if _count >= 0.0:
+		var n := clampi(ceili(_count), 1, 3)
+		var pulse := 1.0 + 0.0 * (_count - floorf(_count))
+		_title("n%d" % n, x + w / 2.0, 240, 3 * pulse)
+		_tc("GET READY…", x + w / 2.0, dy + 9, C.G)
+		_tc("3 · 2 · 1 · BANG!", x + w / 2.0, dy + 21, C.txt)
+		_tc("ANYONE UN-READIES → COUNTDOWN STOPS", x + w / 2.0, dy + 34, C.dim, false, false)
+	else:
+		_title("vs", x + w / 2.0, 244, 3)
+		_tc("BOTH READY →", x + w / 2.0, dy + 8, C.txt)
+		_tc("3 · 2 · 1 · BANG!", x + w / 2.0, dy + 20, C.G)
+		_tc("ANYONE UN-READIES → COUNTDOWN STOPS", x + w / 2.0, dy + 33, C.dim, false, false)
+
+
+func _fighter_card(x: float, y: float, w: float, h: float, t: int) -> void:
+	var tm: Dictionary = TEAM[t]
+	var kind: int = m.picks[t]
+	var data: Dictionary = LobangCharacters.DATA[kind]
+	var ready := _ready[t]
+	var p := "p%d" % t
+	_panel(x, y, w, h, C.card, tm.M if ready else tm.D, tm.L, Color(0, 0, 0, 0), t)
+	_t("P%d · %s" % [t + 1, tm.name], x + 10, y + 11, tm.L)
+	var tw := _tw("PLAYER", false) + _tw("BOT", false) + 18
+	_toggle(p + "_tog", x + w - 10 - tw, y + 9, ["PLAYER", "BOT"], 1 if _bot[t] else 0, t, true)
+	# The toggle registers "p0_tog:0" / ":1"; map them to player / bot.
+	for i in range(_hits.size() - 2, _hits.size()):
+		_hits[i].id = p + ("_player" if _hits[i].id.ends_with(":0") else "_bot")
+		_hits[i].on = _hits[i].id.ends_with("_player") or m.ui.bot_ready
+	var sx := x + 8
+	var sy := y + 26
+	var sw := w - 16
+	var sh := 118.0
+	_r(sx, sy, sw, sh, K)
+	_r(sx + 1, sy + 1, sw - 2, sh - 2, Color("#0d141f"))
+	for yy in range(0, int(sh) - 2, 16):
+		for xx in range(0, int(sw) - 2, 16):
+			_r(sx + 1 + xx, sy + 1 + yy, mini(16, int(sw) - 2 - xx), mini(16, int(sh) - 2 - yy), Color("#101826") if ((xx + yy) / 16) % 2 else Color("#0f1622"))
+	var fy := sy + sh - 22
+	_ellipse(sx + sw / 2.0, fy, 30, 6, Color(tm.E, 0.7))
+	_ellipse(sx + sw / 2.0, fy, 26, 4.5, Color(tm.D, 0.35))
+	var idle := "idle" if not ready else "ready"
+	_person(kind, t, idle, _anim(3.0, 2, t * 0.3), sx + floorf(sw / 2.0), fy, t == 1, 2.0, false)
+	if _bot[t] and _img("icon_robot") != null:
+		_pic("icon_robot", sx + sw / 2.0 - 7, sy + 8, 2.0)
+	var prv := Rect2(sx + 2, sy + sh / 2.0 - 12, 20, 24)
+	var nxt := Rect2(sx + sw - 22, sy + sh / 2.0 - 12, 20, 24)
+	_t("◀", sx + 8, sy + sh / 2.0 - 7, tm.L if prv.has_point(_mouse) else tm.M, true, true, 2)
+	_tr("▶", sx + sw - 8, sy + sh / 2.0 - 7, tm.L if nxt.has_point(_mouse) else tm.M, true, true, 2)
+	_hit(p + "_prev", prv)
+	_hit(p + "_next", nxt)
+	var at := LobangCharacters.ORDER.find(kind)
+	for i in 3:
+		_r(sx + sw / 2.0 - 11 + i * 8, sy + sh - 8, 6, 3, tm.M if i == at else C.line)
+	_tc(String(data.name), x + w / 2.0, sy + sh + 8, C.w, true, true, 2)
+	var lines := _wrap(String(BLURB.get(kind, data.blurb)), int(w - 24))
+	for i in mini(lines.size(), 3):
+		_tc(lines[i], x + w / 2.0, sy + sh + 28 + i * 7, C.mut, false, false)
+	var st: Array = STATS[kind]
+	var names := ["SPEED", "CARRY", "POWER"]
+	for i in 3:
+		var yy := sy + sh + 50 + i * 10
+		_t(names[i], x + 12, yy, C.txt, false, false)
+		_segbar(x + 44, yy - 1, w - 56, 7, st[i], tm.M)
+	var by := y + h - 56
+	var rr := Rect2(x + 10, by, w - 20, 20)
+	if ready:
+		_r(x + 10, by, w - 20, 20, K)
+		_r(x + 11, by, w - 22, 17, tm.M)
+		_r(x + 11, by, w - 22, 1, tm.L)
+		_r(x + 11, by + 17, w - 22, 2, tm.D)
+		_tc("BOT READY ✓" if _bot[t] else "READY ✓", x + w / 2.0, by + 5, K, true, false)
+	else:
+		var col: Color = tm.L if rr.has_point(_mouse) else tm.M
+		for i in range(0, int(w) - 20, 2):
+			_r(x + 10 + i, by, 1, 1, col)
+			_r(x + 10 + i, by + 19, 1, 1, col)
+		for j in range(0, 20, 2):
+			_r(x + 10, by + j, 1, 1, col)
+			_r(x + w - 11, by + j, 1, 1, col)
+		var key := "E" if t == 0 else "ENTER"
+		if t == 0 and not _bot[0] and _bot[1]:
+			_tc("PRESS E OR CLICK WHEN READY", x + w / 2.0, by + 6, col)
+		else:
+			_tc("PRESS %s WHEN READY" % key, x + w / 2.0, by + 6, col)
+	_hit(p + "_ready", rr)
+	var l1: Array = [[["A", "D"], "FIGHTER"], [["W", "S"], "PLAYER/BOT"]] if t == 0 else [[["←", "→"], "FIGHTER"], [["↑", "↓"], "PLAYER/BOT"]]
+	var l2: Array = [[["E"], "READY"], [["R"], "UNREADY"]] if t == 0 else [[["ENTER"], "READY"], [["BKSP"], "UNREADY"]]
+	_hints(x + floorf((w - _hints(0, 0, l1, false, C.mut, 6, true)) / 2.0), y + h - 30, l1, false, C.mut, 6)
+	_hints(x + floorf((w - _hints(0, 0, l2, false, C.mut, 6, true)) / 2.0), y + h - 19, l2, false, C.mut, 6)
+
+
+# ---------------------------------------------------------------- online room
+
+func _cells(x: float, y: float, chars: Array, cursor := -1, team := 0, dim_all := false) -> void:
+	for i in chars.size():
+		var cx := x + i * 36
+		var c: String = chars[i]
+		var cur := i == cursor
+		_r(cx, y, 30, 38, K)
+		_r(cx + 1, y + 1, 28, 36, C.G if cur else (C.line2 if c != "" else C.line))
+		_r(cx + 2, y + 2, 26, 34, Color("#0f1724") if c != "" else Color("#0c121b"))
+		_r(cx + 2, y + 33, 26, 2, TEAM[team].D if c != "" else Color("#151e2b"))
+		if c != "" and c != "_":
+			_tc(c, cx + 16, y + 6, C.dim if dim_all else C.G, true, true, 4)
+		if cur and int(_clock * 2.0) % 2 == 0:
+			_r(cx + 7, y + 28, 16, 3, C.G)
+
+
+func _slot(x: float, y: float, w: float, h: float) -> void:
+	for i in range(0, int(w), 3):
+		_r(x + i, y, 1, 1, C.line2)
+		_r(x + i, y + h - 1, 1, 1, C.line2)
+	for j in range(0, int(h), 3):
+		_r(x, y + j, 1, 1, C.line2)
+		_r(x + w - 1, y + j, 1, 1, C.line2)
+	_tc("?", x + w / 2.0 + 1, y + h / 2.0 - 10, C.dim, true, true, 3)
+
+
+func _draw_online() -> void:
+	var s = m.online
+	_pic("menu_bg", 0, 0)
+	_header("ONLINE 1V1")
+	var connected: bool = s.socket != null
+	var status: String = String(s.menu.status.text).to_upper() if s.menu != null else ""
+	var code := _room_code()
+	if not _focus.has(Screen.ONLINE):
+		_focus[Screen.ONLINE] = "host"
+	# Host.
+	var x := 12.0
+	var y := 38.0
+	var w := 304.0
+	var h := 240.0
+	_panel(x, y, w, h, C.card, C.line, C.line2, C.G if _role == "host" else Color(0, 0, 0, 0), 0)
+	_t("HOST A ROOM", x + 12, y + 12, TEAM[0].L, true, true, 2)
+	_t("YOU PLAY BLUE. TELL YOUR FRIEND THE CODE.", x + 12, y + 32, C.mut, false, false)
+	var hosting := connected and _role == "host"
+	var chars := []
+	for i in 6:
+		chars.append(code[i] if code.length() == 6 else "")
+	_cells(x + floorf((w - 210) / 2.0), y + 44, chars)
+	if hosting and code != "":
+		_button("copy", x + 64, y + 92, 130, 20, "COPY CODE")
+		_hints(x + 202, y + 98, [[["CTRL", "+", "C"], ""]])
+		var dots := int(_clock * 3.0) % 3
+		for i in 3:
+			_r(x + 72 + i * 6, y + 128, 4, 4, C.ink if i == dots else C.dim)
+		_t("WAITING FOR OPPONENT…", x + 94, y + 127, C.txt)
+		_tc("WHEN THEY JOIN THE MATCH STARTS", x + w / 2.0, y + 142, C.dim, false, false)
+	elif hosting:
+		_button("cancel", x + 64, y + 92, 176, 20, "CANCEL", {"focusable": false})
+		_tc("CONNECTING…", x + w / 2.0, y + 127, C.txt)
+	else:
+		_button("host", x + floorf((w - 176) / 2.0), y + 92, 176, 20, "CREATE ROOM", {"on": not connected})
+		_tc("THE SERVER GIVES YOU A 6-LETTER CODE", x + w / 2.0, y + 127, C.dim, false, false)
+	var py := y + 202
+	_ellipse(x + 92, py, 22, 5, Color(TEAM[0].E, 0.7))
+	_person(m.picks[0], 0, "idle", _anim(3.0, 2), x + 92, py, false, 2.0, false)
+	_slot(x + 188, py - 44, 48, 50)
+	_tc("VS", x + 152, py - 26, C.dim)
+	# Join.
+	x = 324.0
+	var joining := connected and _role == "join"
+	_panel(x, y, w, h, C.card, C.line, C.line2, C.G if _role == "join" else Color(0, 0, 0, 0), 1)
+	_t("JOIN A ROOM", x + 12, y + 12, TEAM[1].L, true, true, 2)
+	_t("YOU PLAY ORANGE. TYPE THE 6-LETTER CODE.", x + 12, y + 32, C.mut, false, false)
+	var typed := []
+	for i in 6:
+		typed.append(_code[i] if i < _code.length() else "")
+	var cur := _code.length() if (_focused("code") or _focused("join")) and _code.length() < 6 and not connected else -1
+	if cur >= 0:
+		typed[cur] = "_"
+	_cells(x + floorf((w - 210) / 2.0), y + 44, typed, cur, 1, joining)
+	_hit("code", Rect2(x + floorf((w - 210) / 2.0), y + 44, 210, 38))
+	if not _order.has("code"):
+		_order.append("code")
+	var pw := _hints(0, 0, [[["CTRL", "+", "V"], "PASTE WORKS TOO"]], false, C.mut, 10, true)
+	_hints(x + floorf((w - pw) / 2.0), y + 88, [[["CTRL", "+", "V"], "PASTE WORKS TOO"]])
+	if joining:
+		_button("cancel", x + floorf((w - 130) / 2.0), y + 102, 130, 20, "CANCEL", {"focusable": false})
+	else:
+		_button("join", x + floorf((w - 130) / 2.0), y + 102, 130, 20, "JOIN", {"on": _code.length() == 6 and not connected})
+	_tc("LIGHTS UP AT 6 LETTERS", x + w / 2.0, y + 126, C.dim, false, false)
+	_ellipse(x + w - 92, py, 22, 5, Color(TEAM[1].E, 0.7))
+	_person(m.picks[1], 1, "idle", _anim(3.0, 2, 0.3), x + w - 92, py, true, 2.0, false)
+	_slot(x + 68, py - 44, 48, 50)
+	_tc("VS", x + 152, py - 26, C.dim)
+	# Status / error line under whichever side is in use.
+	if status != "" and not status.begins_with("ROOM "):
+		var err := not connected
+		var ex := 12.0 if _role == "host" else 324.0
+		var line := ("× " if err else "") + status
+		var lines := _wrap(line, 280, true)
+		var ly := y + 136 if _role != "host" else y + 148
+		for i in lines.size():
+			var lw := _tw(lines[i]) + 12
+			var lx := ex + floorf((w - lw) / 2.0)
+			_r(lx, ly + i * 13, lw, 13, Color(C.r, 0.18) if err else Color(C.G, 0.12))
+			_r(lx, ly + i * 13, 2, 13, C.r if err else C.G)
+			_t(lines[i], lx + 7, ly + 3 + i * 13, C.R if err else C.G)
+	# Advanced: server address (folded).
+	var ay := 290.0
+	_r(12, ay, 616, 18, C.bar)
+	_r(12, ay, 616, 1, C.line)
+	var ah := Rect2(12, ay, 250 if not _adv else 128, 18)
+	_t("▼" if _adv else "▶", 20, ay + 6, C.dim)
+	_t("ADVANCED: SERVER ADDRESS", 30, ay + 7, C.ink if ah.has_point(_mouse) else C.mut, false, false)
+	_hit("adv", ah)
+	if not _order.has("adv"):
+		_order.append("adv")
+	if _adv:
+		var bw := 300.0
+		_r(140, ay + 4, bw, 11, C.G if _addr_edit else K)
+		_r(141, ay + 5, bw - 2, 9, Color("#0b1019"))
+		var shown := _addr if _tw(_addr, false) < bw - 10 else "…" + _addr.right(int((bw - 20) / 4.0))
+		_t(shown, 145, ay + 7, C.ink if _addr_edit else C.txt, false, false)
+		if _addr_edit and int(_clock * 2.0) % 2 == 0:
+			_r(146 + _tw(shown, false), ay + 6, 1, 7, C.G)
+		_hit("addr", Rect2(140, ay + 4, bw, 11))
+		_t("CLICK TO EDIT, ENTER TO FINISH" if not _addr_edit else "TYPE THE ADDRESS, ENTER TO FINISH", 450, ay + 7, C.dim, false, false)
+	else:
+		_t("FOLDED BY DEFAULT, ONLY FOR TESTING", 282, ay + 7, C.dim, false, false)
+	_footer([[["TAB"], "HOST / JOIN"], [["ENTER"], "CONFIRM"], [["CTRL", "+", "V"], "PASTE"]], [[["ESC"], "BACK"]])
+
+
+# ---------------------------------------------------------------- in-game HUD
+
+func _you() -> int:
+	if _online_match:
+		return m.online.slot
+	if m.players[0].mouse_controls:
+		return 0
+	return -1
+
+
+func _status_chip(i: int) -> Array:
+	var p: LobangPlayer = m.players[i]
+	if p.charging:
+		if p.in_perfect():
+			return ["PERFECT!", K, C.u]
+		if p.charge_time >= p.overcharge_time * 0.8:
+			return ["RELEASE!", K, C.R if int(_clock * 10.0) % 2 == 0 else C.r]
+		return ["CHARGE %d%%" % roundi(clampf(p.charge_fraction(), 0, 1) * 100), K, C.G]
+	if p.cooldown_left > 0.0:
+		return ["BANG %.1fS" % p.cooldown_left, C.mut, Color("#1f2b3d")]
+	return ["BANG READY", K, TEAM[i].M]
+
+
+func _hud_side(i: int) -> void:
+	var tm: Dictionary = TEAM[i]
+	var right := i == 1
+	var label := "P%d %s" % [i + 1, tm.name]
+	if _spectate:
+		label = "BOT %s · %s" % [tm.name, String(LobangCharacters.DATA[m.players[i].kind].name)]
+	elif _you() == i and (_online_match or m.players[0].mouse_controls):
+		label = "YOU · %s" % tm.name
+	elif m.bots[i]:
+		label = "BOT %s" % tm.name
+	var target: int = m.target_score
+	var step := 8 if target <= 8 else maxi(4, int(64.0 / target))
+	if _spectate:
+		# Two lines: who, then score and what the bot is going for.
+		var line2 := "%d / %d  ·  GOING FOR: %s" % [m.scores[i], target, _going_for(i)]
+		if right:
+			_pic("icon_robot", 623, 3)
+			_tr(label, 619, 3, tm.L)
+			_tr(line2, 619, 13, C.mut, false, false)
+		else:
+			_pic("icon_robot", 10, 3)
+			_t(label, 21, 3, tm.L)
+			_t(line2, 21, 13, C.mut, false, false)
+		return
+	var chip := _status_chip(i)
+	var w := 10 + _tw(label) + 6 + step * target + 2 + _tw("%d/%d" % [m.scores[i], target]) + 6 + _tw(chip[0], false) + 8
+	var x := 640.0 - 10 - w if right else 10.0
+	_pic("icon_blob_orange" if i == 1 else "icon_blob_blue", x, 5)
+	x += 10
+	x += _t(label, x, 4, tm.L) + 6
+	for k in target:
+		if k < m.scores[i]:
+			if step >= 8:
+				_pic("icon_coin", x + k * step, 5)
+			else:
+				_r(x + k * step, 6, step - 1, 4, C.G)
+		else:
+			_r(x + k * step + 1, 5, mini(4, step - 2), 1, C.line)
+			_r(x + k * step, 6, 1, 3, C.line)
+			_r(x + k * step + mini(5, step - 1), 6, 1, 3, C.line)
+			_r(x + k * step + 1, 9, mini(4, step - 2), 1, C.line)
+	x += step * target + 2
+	x += _t("%d/%d" % [m.scores[i], target], x, 4, C.w) + 6
+	var cw := _tw(chip[0], false) + 8
+	_r(x, 3, cw, 9, K)
+	_r(x + 1, 4, cw - 2, 7, chip[2])
+	_t(chip[0], x + 4, 5, chip[1], false, false)
+
+
+func _going_for(i: int) -> String:
+	for brain in m._brains:
+		if brain.player == m.players[i]:
+			var intent: String = brain.intent
+			if intent.begins_with("CHASE"):
+				return "CHASING " + TEAM[1 - i].name
+			var what: String = INTENTS.get(intent, intent)
+			if intent in ["GET GOLD", "MORE GOLD"] and brain.goal != Vector2.ZERO:
+				return "GOLD, " + _compass(brain.goal)
+			return what
+	return "…"
+
+
+func _compass(p: Vector2) -> String:
+	var c: Vector2 = m.arena.floor_rect.get_center()
+	var d := p - c
+	var ns := "NORTH" if d.y < -60 else ("SOUTH" if d.y > 60 else "")
+	var ew := "WEST" if d.x < -120 else ("EAST" if d.x > 120 else "")
+	if ns != "" and ew != "":
+		return ns + "-" + ew
+	if ns + ew == "":
+		return "MIDDLE"
+	return ns + ew
+
+
+func _to_art(world: Vector2) -> Vector2:
+	return (m.get_canvas_transform() * world) / 2.0
+
+
+func _draw_play(frozen := false) -> void:
+	# Bot targets (watch mode): a dotted line from each bot to where it's heading.
+	if _spectate and not frozen:
+		for brain in m._brains:
+			if brain.goal == Vector2.ZERO:
+				continue
+			var i: int = brain.player.player_number - 1
+			var a := _to_art(brain.player.position)
+			var b := _to_art(brain.goal)
+			var n := int(a.distance_to(b) / 4.0)
+			for k in range(2, n):
+				var q := a.lerp(b, float(k) / n).round()
+				_r(q.x, q.y, 1, 1, Color(TEAM[i].L, 0.8))
+			for p in [[-5, -5, 1, 1], [5, -5, -1, 1], [-5, 5, 1, -1], [5, 5, -1, -1]]:
+				for k in 3:
+					_r(roundf(b.x) + p[0] + p[2] * k, roundf(b.y) + p[1], 1, 1, TEAM[i].L)
+					_r(roundf(b.x) + p[0], roundf(b.y) + p[1] + p[3] * k, 1, 1, TEAM[i].L)
+	# Top bar.
+	_r(0, 0, 640, 22, C.bar)
+	_r(0, 22, 640, 1, K)
+	_hud_side(0)
+	_hud_side(1)
+	_title("lobang", 320, -1, 1)
+	var sub := "BOT VS BOT · GAME %d" % _game_no if _spectate else ("ONLINE 1V1 · FIRST TO %d" % m.target_score if _online_match else "FIRST TO %d · STAGE 1" % m.target_score)
+	_tc(sub, 320, 13, C.mut, false, false)
+	if not frozen:
+		_button("pause_btn", 372, 3, 15, 16, "II", {"big": false, "focusable": false})
+	# Banner.
+	if _banner.name != "" and not frozen:
+		_draw_banner()
+	# Bottom bar.
+	if _spectate:
+		_draw_watch_bar()
+	elif _cfg.cards:
+		_draw_cards()
+
+
+func _draw_banner() -> void:
+	var t: float = _banner.t
+	var a := clampf(t / 0.12, 0.0, 1.0) * clampf((1.5 - t) / 0.4, 0.0, 1.0)
+	var y := 158.0
+	_r(0, y, 640, 44, Color("#05080c", 0.85 * a))
+	_r(0, y, 640, 1, Color(C.G, 0.5 * a))
+	_r(0, y + 43, 640, 1, Color(C.G, 0.5 * a))
+	var slide := (1.0 - clampf(t / 0.15, 0.0, 1.0)) * 40.0
+	for i in 6:
+		var ca := (0.5 - i * 0.07) * a
+		for j in 9:
+			_r(150 - i * 18 + j - slide, y + 13 + j, 2, 1, Color(C.G, ca))
+			_r(150 - i * 18 + j - slide, y + 30 - j, 2, 1, Color(C.G, ca))
+			_r(490 + i * 18 - j + slide, y + 13 + j, 2, 1, Color(C.G, ca))
+			_r(490 + i * 18 - j + slide, y + 30 - j, 2, 1, Color(C.G, ca))
+	var tint := Color(1, 1, 1, a)
+	match _banner.name:
+		"bang":
+			var pre := "3 · 2 · 1 · "
+			var tw := _tw(pre, true, 2)
+			var ti := _img("title_bang")
+			var total := tw + 4 + (ti.get_width() * 3 if ti else 0)
+			var x0 := 320 - floorf(total / 2.0)
+			_t(pre, x0, y + 15, Color(C.dim, a), true, true, 2)
+			_title("bang", x0 + tw + 4, y + 3, 3, "left", tint)
+		"gold":
+			_title("gold", 320, y + 3, 3, "center", tint)
+			_pic("icon_coin_big", 250, y + 14, 2, tint)
+			_pic("icon_coin_big", 374, y + 14, 2, tint)
+		"match_point":
+			_title("match_point", 320, y + 3, 3, "center", tint)
+
+
+func _draw_cards() -> void:
+	var by := 327.0
+	_r(0, by, 640, 33, C.bar)
+	_r(0, by, 640, 1, C.line)
+	var you := _you()
+	for i in 2:
+		var tm: Dictionary = TEAM[i]
+		var kind_name := String(LobangCharacters.DATA[m.players[i].kind].name)
+		var title := "PLAYER %d · %s" % [i + 1, kind_name]
+		var items: Array = []
+		if _online_match:
+			if i == you:
+				title = "YOU · %s" % kind_name
+				items = [[["W", "A", "S", "D"], "MOVE"], [["MOUSE"], "AIM"], [["CLICK"], "BANG"], [["R"], "CANCEL"]]
+			else:
+				title = "OPPONENT · ONLINE"
+		elif m.bots[i]:
+			title = "BOT · %s" % kind_name
+		elif i == 0 and m.players[0].mouse_controls:
+			title = "YOU · %s" % kind_name
+			items = [[["W", "A", "S", "D"], "MOVE"], [["MOUSE"], "AIM"], [["CLICK"], "BANG"], [["R"], "CANCEL"]]
+		elif i == 0:
+			items = [[["W", "A", "S", "D"], "MOVE & AIM"], [["E"], "BANG"], [["R"], "CANCEL"]]
+		else:
+			items = [[["↑", "←", "↓", "→"], "MOVE & AIM"], [["ENTER"], "BANG"], [["BKSP"], "CANCEL"]]
+		if i == 0:
+			_t(title, 10, by + 6, tm.M)
+			_hints(10, by + 18, items, false, C.mut, 2)
+		else:
+			_tr(title, 630, by + 6, tm.M)
+			_hints(630 - _hints(0, 0, items, false, C.mut, 2, true) + 2, by + 18, items, false, C.mut, 2)
+	var notice: String = m.ui.notice
+	var tip: String = notice.to_upper() if notice != "" else "TIP: " + TIPS[_tip % TIPS.size()]
+	var lines := _wrap(tip, 200)
+	_tc(lines[0], 320, by + 8, C.G if notice != "" else C.mut, false, false)
+	var esc := [[["ESC"], "MENU" if _online_match else "PAUSE"]]
+	_hints(320 - floorf(_hints(0, 0, esc, false, C.mut, 10, true) / 2.0) + 5, by + 18, esc)
+
+
+func _draw_watch_bar() -> void:
+	var by := 327.0
+	_r(0, by, 640, 33, C.bar)
+	_r(0, by, 640, 1, C.line)
+	var x := 12.0
+	var cy := by + 12
+	x += _t("SPEED", x, cy + 2, C.mut, false, false) + 5
+	var ws := _toggle("spd", x, cy - 1, ["1×", "2×", "4×", "8×"], _speed)
+	for i in 4:
+		_hits[_hits.size() - 4 + i].id = "spd%d" % i
+	x += ws + 4
+	x += _keycap(x, cy, "SPACE") + 12
+	_r(x, by + 7, 1, 20, C.line)
+	x += 12
+	x += _t("NEXT GAME", x, cy + 2, C.mut, false, false) + 5
+	var aw := _toggle("auto", x, cy - 1, ["AUTO ✓" if _auto else "AUTO"], 0 if _auto else -1)
+	_hits[-1].id = "auto"
+	x += aw + 12
+	_r(x, by + 7, 1, 20, C.line)
+	x += 12
+	x += _t("SERIES", x, cy + 2, C.mut, false, false) + 6
+	x += _t(str(_series[0]), x, cy + 1, TEAM[0].M) + 1
+	x += _t("–", x, cy + 1, C.dim) + 1
+	x += _t(str(_series[1]), x, cy + 1, TEAM[1].M) + 12
+	_r(x, by + 7, 1, 20, C.line)
+	x += 12
+	_button("change_bots", x, by + 7, 80, 18, "CHANGE BOTS", {"big": false, "color": C.txt, "focusable": false})
+	var esc := [[["ESC"], "PAUSE"]]
+	_hints(628 - _hints(0, 0, esc, false, C.mut, 10, true) + 10, cy, esc)
+
+
+# ---------------------------------------------------------------- pause
+
+func _draw_pause() -> void:
+	_dim(0.72)
+	var x := 220.0
+	var y := 40.0
+	var w := 200.0
+	var h := 278.0
+	_panel(x, y, w, h, C.panel, C.line, C.line2, C.G)
+	_title("paused", 320, y + 12, 3)
+	var parts := [["BLUE %d" % m.scores[0], TEAM[0].M], [" – ", C.dim], ["%d ORANGE" % m.scores[1], TEAM[1].M], ["  ·  FIRST TO %d" % m.target_score, C.mut]]
+	var total := 0
+	for p in parts:
+		total += _tw(p[0]) + 1
+	var px := 320 - floorf(total / 2.0)
+	for p in parts:
+		px += _t(p[0], px, y + 56, p[1]) + 1
+	var items: Array = [["resume", "RESUME"], ["howto", "HOW TO PLAY"], ["settings", "SETTINGS"]]
+	if not _pause_online:
+		items = [["resume", "RESUME"], ["restart", "RESTART MATCH"], ["howto", "HOW TO PLAY"], ["settings", "SETTINGS"], ["fighters", "CHANGE FIGHTERS"]]
+	for i in items.size():
+		_button(items[i][0], x + 16, y + 74 + i * 25, w - 32, 20, items[i][1], {"align": "left"})
+	_r(x + 16, y + 202, w - 32, 1, C.line)
+	if _pause_online:
+		_button("leave", x + 16, y + 210, w - 32, 20, "LEAVE ROOM", {"align": "left", "color": C.R})
+		_tc("THE GAME KEEPS RUNNING ONLINE", 320, y + 242, C.dim, false, false)
+	else:
+		_button("quit", x + 16, y + 210, w - 32, 20, "QUIT TO MAIN MENU", {"align": "left", "color": C.R})
+		_tc("EITHER PLAYER CAN STEER", 320, y + 242, C.dim, false, false)
+	var it := [[["W", "S", "/", "↑", "↓"], ""], [["E", "/", "ENTER"], "PICK"], [["ESC"], "RESUME"]]
+	var hw := _hints(0, 0, it, false, C.mut, 4, true)
+	_hints(320 - floorf(hw / 2.0) + 2, y + 254, it, false, C.mut, 4)
+
+
+# ---------------------------------------------------------------- results
+
+func _draw_results() -> void:
+	_pic("menu_bg", 0, 0)
+	var win := _winner
+	_title("orange_wins" if win == 1 else "blue_wins", 320, 14, 4)
+	var sc := [["BLUE %d" % m.scores[0], TEAM[0].M], [" – ", C.dim], ["%d ORANGE" % m.scores[1], TEAM[1].M]]
+	var total := 0
+	for p in sc:
+		total += _tw(p[0], true, 2) + 2
+	var px := 320 - floorf(total / 2.0)
+	for p in sc:
+		px += _t(p[0], px, 70, p[1], true, true, 2) + 2
+	var py := 94.0
+	var ph := 160.0
+	var lose := 1 - win
+	var lx := 24.0 if lose == 0 else 456.0
+	var wx := 456.0 if win == 1 else 24.0
+	# Loser.
+	_panel(lx, py, 160, ph, C.panel)
+	_tc("LOSER", lx + 80, py + 10, C.dim, false, false)
+	_ellipse(lx + 80, py + 120, 34, 7, Color(TEAM[lose].E, 0.6))
+	var lk: int = m.players[lose].kind
+	_person(lk, lose, "dizzy", _anim(6.0, 4), lx + 80, py + 120, lose == 1, 4.0 if lk == LobangCharacters.Kind.AGILE else 3.0, false)
+	_tc("%s · %s" % [TEAM[lose].name, String(LobangCharacters.DATA[lk].name)], lx + 80, py + 136, TEAM[lose].M)
+	# Winner.
+	_panel(wx, py, 160, ph, Color("#1a1a1c"), TEAM[win].D, TEAM[win].L, C.G, win)
+	_tc("WINNER", wx + 80, py + 10, C.G, false, false)
+	_ellipse(wx + 80, py + 120, 40, 8, Color(TEAM[win].E, 0.7))
+	_ellipse(wx + 80, py + 120, 30, 5, Color(C.G, 0.25))
+	var wk: int = m.players[win].kind
+	var ws := 4.0 if wk == LobangCharacters.Kind.AGILE else 3.0
+	_person(wk, win, "perfect", _anim(6.0, 4), wx + 80, py + 120, win == 1, ws, false)
+	var top := 14 if wk == LobangCharacters.Kind.AGILE else (11 if wk == LobangCharacters.Kind.BALANCED else 8)
+	_pic("icon_crown", wx + 69, py + 120 - 26 * ws + top * ws - 18 + roundf(sin(_clock * 3.0)), 2)
+	for d in [[-46, 0], [-38, 2], [44, 1], [52, -1], [36, 4]]:
+		_pic("icon_coin_big", wx + 80 + d[0] - 4, py + 116 + d[1] - 4)
+	for i in 4:
+		var sp := Vector2([wx + 30, wx + 130, wx + 120, wx + 40][i], [py + 40, py + 50, py + 30, py + 74][i])
+		if int(_clock * 4.0 + i) % 3 != 0:
+			_r(sp.x, sp.y, 1, 1, C.w if i % 2 == 0 else C.G)
+			_r(sp.x - 1, sp.y, 3, 1, Color(C.G, 0.6))
+			_r(sp.x, sp.y - 1, 1, 3, Color(C.G, 0.6))
+	_tc("%s · %s" % [TEAM[win].name, String(LobangCharacters.DATA[wk].name)], wx + 80, py + 136, TEAM[win].M)
+	# Stats.
+	var sx := 196.0
+	var sw := 248.0
+	_panel(sx, py, sw, ph, C.panel)
+	_t("BLUE", sx + 14, py + 10, TEAM[0].M)
+	_tc("STATS", sx + sw / 2.0, py + 10, C.G)
+	_tr("ORANGE", sx + sw - 14, py + 10, TEAM[1].M)
+	_r(sx + 8, py + 21, sw - 16, 1, C.line)
+	if _online_match:
+		_tc("GOLD BANKED", sx + sw / 2.0, py + 35, C.txt, false, false)
+		_t(str(m.scores[0]), sx + 16, py + 31, C.G if m.scores[0] > m.scores[1] else C.dim, true, true, 2)
+		_tr(str(m.scores[1]), sx + sw - 16, py + 31, C.G if m.scores[1] > m.scores[0] else C.dim, true, true, 2)
+		_para("THE OTHER NUMBERS ARE ONLY COUNTED IN LOCAL GAMES FOR NOW.", sx + 24, py + 70, int(sw - 48), C.dim, false, 7, true)
+	else:
+		var rows := [["GOLD BANKED", "bank"], ["BANG HITS", "hits"], ["GOLD KNOCKED LOOSE", "loose"], ["PERFECTS", "perfect"], ["WALLS SMASHED", "walls"]]
+		for i in rows.size():
+			var ry := py + 28 + i * 26
+			if i % 2 == 0:
+				_r(sx + 4, ry - 2, sw - 8, 24, Color("#141e2c"))
+			var a: int = _stats[rows[i][1]][0]
+			var b: int = _stats[rows[i][1]][1]
+			var ca: Color = C.G if a > b else (C.dim if a < b else C.txt)
+			var cb: Color = C.G if b > a else (C.dim if b < a else C.txt)
+			_t(str(a), sx + 16, ry + 3, ca, true, true, 2)
+			_tr(str(b), sx + sw - 16, ry + 3, cb, true, true, 2)
+			_tc(rows[i][0], sx + sw / 2.0, ry + 7, C.txt, false, false)
+			if a > b:
+				_t("◀", sx + 40, ry + 6, C.gm)
+			if b > a:
+				_tr("▶", sx + sw - 40, ry + 6, C.gm)
+	# Buttons.
+	var bw := 128.0
+	var bx := 320 - floorf((bw * 3 + 16) / 2.0)
+	if _online_match:
+		_button("rematch", 320 - bw - 4, 266, bw, 22, "REMATCH", {"on": not _rematch[maxi(0, m.online.slot)]})
+		_button("leave", 324, 266, bw, 22, "LEAVE ROOM", {"color": C.R if not _focused("leave") else C.G})
+	else:
+		_button("rematch", bx, 266, bw, 22, "NEXT GAME" if _spectate else "REMATCH")
+		_button("fighters", bx + bw + 8, 266, bw, 22, "CHANGE BOTS" if _spectate else "CHANGE FIGHTERS")
+		_button("menu", bx + 2 * (bw + 8), 266, bw, 22, "MAIN MENU")
+	if not _focus.has(Screen.RESULTS) or not _order.has(_focus[Screen.RESULTS]):
+		_focus[Screen.RESULTS] = "rematch"
+	# Who still has to press rematch.
+	var line := ""
+	if _online_match:
+		line = "WAITING FOR THE OTHER PLAYER…" if _rematch[maxi(0, m.online.slot)] else "REMATCH NEEDS BOTH PLAYERS"
+	elif _spectate:
+		line = "NEXT GAME IN %d…" % maxi(1, ceili(3.0 - _results_t)) if _auto else "AUTO NEXT GAME IS OFF"
+	if line != "":
+		var lw := _tw(line, false)
+		_r(320 - lw / 2.0 - 10, 300, lw + 20, 16, Color("#05080c", 0.6))
+		_tc(line, 320, 305, C.mut, false, false)
+	elif not (_bot[0] or _bot[1]):
+		var draw_line := func(dry: bool) -> int:
+			var x := 0.0 if dry else _rx
+			var w := 0
+			w += (_tw("REMATCH NEEDS BOTH:", false) if dry else _t("REMATCH NEEDS BOTH:", x + w, 306, C.mut, false, false)) + 8
+			for i in 2:
+				var done := _rematch[i]
+				var s := "%s %s" % [TEAM[i].name, "✓" if done else "…"]
+				w += (_tw(s) if dry else _t(s, x + w, 305, TEAM[i].M)) + 4
+				var s2 := "PRESSED" if done else "PRESS"
+				w += (_tw(s2, false) if dry else _t(s2, x + w, 306, C.dim, false, false)) + 3
+				var key := "E" if i == 0 else "ENTER"
+				w += (_tw(key, false) + 4 if dry else _keycap(x + w, 304, key)) + (8 if i == 0 else 0)
+				if i == 0:
+					w += (_tw("·") if dry else _t("·", x + w, 305, C.dim)) + 8
+			return w
+		var lw: int = draw_line.call(true)
+		_rx = 320 - floorf(lw / 2.0)
+		_r(_rx - 10, 300, lw + 20, 16, Color("#05080c", 0.6))
+		draw_line.call(false)
+	else:
+		var hint := "PRESS E / ENTER OR CLICK"
+		_tc(hint, 320, 305, C.dim, false, false)
+
+
+var _rx := 0.0
+
+
+# ---------------------------------------------------------------- settings
+
+func _draw_settings() -> void:
+	_pic("menu_bg", 0, 0)
+	_header("SETTINGS", "✓ SAVED RIGHT AWAY", C.ok, Color("#12301f"))
+	if not _focus.has(Screen.SETTINGS):
+		_focus[Screen.SETTINGS] = "music"
+	var x := 110.0
+	var w := 420.0
+	var r0 := x + w - 16
+	_panel(x, 36, w, 252, C.card)
+	var sect := func(y: float, s: String) -> void:
+		var tw := _t(s, x + 14, y, C.G, false, false)
+		_r(x + 20 + tw, y + 2, w - 34 - tw, 1, C.line)
+	var row := func(y: float, id: String, label: String) -> void:
+		var f := _focused(id)
+		var hov := Rect2(x + 4, y, w - 8, 22).has_point(_mouse)
+		if f or hov:
+			_r(x + 4, y, w - 8, 22, Color("#1c2a3d") if f else Color("#172231"))
+		if f:
+			_r(x + 4, y, 2, 22, C.G)
+		_t(label, x + 16, y + 8, C.G if f else C.ink)
+		_hit(id, Rect2(x + 4, y, 150, 22))
+	sect.call(46, "SOUND")
+	for e in [[56, "music", "MUSIC"], [80, "sfx", "SOUND EFFECTS"]]:
+		row.call(e[0], e[1], e[2])
+		var v: float = _cfg[e[1]]
+		var f := _focused(e[1])
+		_tr("%d%%" % roundi(v * 100), r0, e[0] + 8, C.G if f else C.txt)
+		var bx := r0 - 162
+		if f:
+			_t("◀", bx - 10, e[0] + 8, C.G)
+			_t("▶", r0 - 34, e[0] + 8, C.G)
+		_segbar(bx, e[0] + 7, 120, 9, v, C.G if f else C.s, 10)
+		for k in 11:
+			_hit("%s:%.1f" % [e[1], k / 10.0], Rect2(bx - 6 + k * 12, e[0] + 3, 12, 16))
+	sect.call(114, "SCREEN")
+	var tog := func(y: float, id: String, opts: Array, sel: int) -> float:
+		var tw := 2
+		for o in opts:
+			tw += _tw(o, false) + 8
+		_toggle(id, r0 - tw, y + 6, opts, sel)
+		return r0 - tw
+	row.call(124, "full", "FULL SCREEN")
+	var lx: float = tog.call(124, "full", ["ON", "OFF"], 0 if _cfg.full else 1)
+	var it := [[["F11"], "ANYTIME"]]
+	_hints(lx - _hints(0, 0, it, false, C.mut, 10, true) - 2, 130, it)
+	row.call(148, "shake", "SCREEN SHAKE")
+	tog.call(148, "shake", ["FULL", "LESS", "OFF"], _cfg.shake)
+	row.call(172, "cards", "SHOW CONTROL CARDS IN GAME")
+	tog.call(172, "cards", ["ON", "OFF"], 0 if _cfg.cards else 1)
+	sect.call(206, "CONTROLS")
+	_t("KEY LAYOUT", x + 16, 224, C.ink)
+	_tr("VIEW ONLY FOR THE JAM", r0, 224, C.dim, false, false)
+	_t("P1", x + 16, 246, TEAM[0].M)
+	_hints(x + 36, 244, [[["W", "A", "S", "D"], "MOVE"], [["E"], "BANG"], [["R"], "CANCEL"]], true, C.mut, 6)
+	_t("P2", x + 16, 266, TEAM[1].M)
+	_hints(x + 36, 264, [[["↑", "←", "↓", "→"], "MOVE"], [["ENTER"], "BANG"], [["BKSP"], "CANCEL"]], true, C.mut, 6)
+	_footer([[["W", "S", "/", "↑", "↓"], "ROW"], [["A", "D", "/", "←", "→"], "CHANGE VALUE"]], [[["ESC"], "BACK"]])
+
+
+# ---------------------------------------------------------------- how to play
+
+func _draw_howto() -> void:
+	if _back_to == Screen.PAUSE:
+		_dim(1.0)
+	_pic("howto1" if _page == 0 else "howto2", 0, 0)
+	_hit("back", Rect2(6, 3, 80, 20))
+	_hit("page", Rect2(0, 30, 640, 300))
+	if Rect2(6, 3, 80, 20).has_point(_mouse):
+		_t("← BACK", 12, 10, C.ink)
