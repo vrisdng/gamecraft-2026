@@ -15,6 +15,10 @@ var radius := 14.0
 ## Cell -> the LobangWall that sits there (only breakable walls this bot can break).
 var wall_at: Dictionary = {}
 var signature := ""
+## Cells that never change during a match (floor edges, speed strips, pits), per map and body radius. They used to be
+## worked out again on every wall change, about 60 ms per grid with up to four grids at once: a visible hitch right
+## after a BANG broke or chipped a wall (user 12-09). The result is the same.
+static var _static_cells := {}
 
 
 func setup(arena: LobangArena, body_radius: float) -> void:
@@ -53,17 +57,12 @@ func refresh(arena: LobangArena, player: LobangPlayer) -> bool:
 	astar.fill_solid_region(astar.region, false)
 	astar.fill_weight_scale_region(astar.region, 1.0)
 	wall_at.clear()
-	var f := arena.floor_rect
 	var shrink := radius - 2.0
-	# Edges of the floor.
-	for x in range(size.x):
-		for y in range(size.y):
-			var c := cell_center(Vector2i(x, y))
-			if c.x - f.position.x < shrink or f.end.x - c.x < shrink or c.y - f.position.y < shrink or f.end.y - c.y < shrink:
-				astar.set_point_solid(Vector2i(x, y), true)
-	# Speed strips: a little cheaper (the grid can't tell direction, so this is a mild pull).
-	for strip in arena.strips:
-		_fill(strip.rect, func(cell: Vector2i) -> void: astar.set_point_weight_scale(cell, 0.8))
+	var fixed := _fixed_cells(arena)
+	for cell: Vector2i in fixed.solid:
+		astar.set_point_solid(cell, true)
+	for cell: Vector2i in fixed.strip:
+		astar.set_point_weight_scale(cell, 0.8)
 	for wall in arena.walls:
 		if not wall.blocks():
 			continue
@@ -83,6 +82,25 @@ func refresh(arena: LobangArena, player: LobangPlayer) -> bool:
 	if arena.has_method("low_rects"):
 		for rect in arena.low_rects():
 			_fill((rect as Rect2).grow(shrink), func(cell: Vector2i) -> void: astar.set_point_solid(cell, true))
+	return true
+
+
+## Floor edges and pits (solid) and speed strips (cheaper) for this map and radius, worked out once.
+func _fixed_cells(arena: LobangArena) -> Dictionary:
+	var key := "%s|%s|%s|%d|%d|%.1f" % [arena.level_path, arena.floor_rect, size, arena.pits.size(), arena.strips.size(), radius]
+	if _static_cells.has(key):
+		return _static_cells[key]
+	var solid: Array[Vector2i] = []
+	var strip: Array[Vector2i] = []
+	var f := arena.floor_rect
+	var shrink := radius - 2.0
+	for x in range(size.x):
+		for y in range(size.y):
+			var c := cell_center(Vector2i(x, y))
+			if c.x - f.position.x < shrink or f.end.x - c.x < shrink or c.y - f.position.y < shrink or f.end.y - c.y < shrink:
+				solid.append(Vector2i(x, y))
+	for s in arena.strips:
+		_fill(s.rect, func(cell: Vector2i) -> void: strip.append(cell))
 	# Pits: ask the arena itself (works for any pit shape), at the cell centre and a ring around it.
 	var margin := maxf(10.0, radius * 0.8)
 	var ring: Array[Vector2] = [Vector2.ZERO]
@@ -99,9 +117,11 @@ func refresh(arena: LobangArena, player: LobangPlayer) -> bool:
 				var c := cell_center(Vector2i(x, y))
 				for offset in ring:
 					if arena.pit_at(c + offset):
-						astar.set_point_solid(Vector2i(x, y), true)
+						solid.append(Vector2i(x, y))
 						break
-	return true
+	var result := {"solid": solid, "strip": strip}
+	_static_cells[key] = result
+	return result
 
 
 ## Seconds this player needs to get through the wall, or -1 if it can't.
