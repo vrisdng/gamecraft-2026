@@ -2,6 +2,8 @@
 
 A quick summary of where the art and the first map stand. Read this page first (about 2 minutes). Each section links to a page with more detail if you want it.
 
+> **New:** [What's next and how you can help test](plans/README.md) · [Hit-feel lab](hitlab/index.html) (open in a browser)
+
 > Every number here is a **starting point**. Most come from scripts or the graybox, not from real playtests. Anything marked *proposal* has not been agreed or tested yet.
 
 ## The game in one line
@@ -63,6 +65,8 @@ Time to the gold and back home, on map v3 (script estimate checked against the g
 | `art/sprites/` | The actual sprite sheets (default characters, walls, FX, UI) |
 | `art/sprites/variants/` | Alternative character looks, not chosen yet |
 | `art/sfx/` | Placeholder 8-bit sound effects |
+| `hitlab/` | Hit-feel lab: a browser page to try BANG settings against a dummy |
+| `plans/` | Planned changes not in the game yet, and what to test |
 
 ## Still open
 
