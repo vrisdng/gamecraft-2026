@@ -15,6 +15,15 @@ const WET := {"top": Color("#7b8a90"), "main": Color("#4c4843"), "front": Color(
 const DRY := {"top": Color("#d2cfc6"), "main": Color("#aaa79e"), "front": Color("#716e67"), "seam": Color("#8e8b83")}
 const HARD := {"top": Color("#a39f94"), "main": Color("#7e7a71"), "front": Color("#504d47"), "seam": Color("#67635b")}
 const IRON := {"main": Color("#54697e"), "top": Color("#8aa0b8"), "front": Color("#33445a"), "rivet": Color("#c9d6e4"), "snap": Color("#8a5a3c")}
+## Readability redo (12-09 feedback: "walls are hard to read"). look 0 = the first cement art; 1 = A, colour code
+## (breakable walls warm, steel cold, hard cement with rust-orange hoops you can count); 2 = B, A plus height (a
+## taller front face and a shadow on the floor); 3 = C, B plus hit lamps (one lamp per hit a wall can still take).
+static var look := 0
+const DRY_A := {"top": Color("#ece4d2"), "main": Color("#c3b8a2"), "front": Color("#7f7464"), "seam": Color("#a39883")}
+const HARD_A := {"top": Color("#bfb19a"), "main": Color("#8c7f6b"), "front": Color("#544a3d"), "seam": Color("#73685a")}
+const IRON_A := {"main": Color("#c8642c"), "top": Color("#f4a868"), "front": Color("#7a3414"), "rivet": Color("#ffe0b0"), "snap": Color("#4a2818")}
+const LAMP := {"on": Color("#fff4cf"), "glow": Color("#ffb347"), "off": Color("#2a2620")}
+const SHADOW := Color(0.01, 0.02, 0.04, 0.6)
 const GLOSS := Color("#d8eef7")
 const SHEEN := Color("#86a7b8")
 const MUD := Color("#38342f")
@@ -40,7 +49,55 @@ static func _h(i: int, s: int) -> float:
 
 
 static func front_height(r: Rect2) -> float:
+	if look >= 2:
+		return clampf(floorf(r.size.y / 2.4), 3.0, 6.0)
 	return clampf(floorf(r.size.y / 3.0), 2.0, 4.0)
+
+
+static func dry() -> Dictionary:
+	return DRY_A if look >= 1 else DRY
+
+
+static func hard() -> Dictionary:
+	return HARD_A if look >= 1 else HARD
+
+
+static func iron() -> Dictionary:
+	return IRON_A if look >= 1 else IRON
+
+
+## B and C: a wall stands up off the floor. Light comes from the top left, so the shadow falls to the south and east.
+static func shadow(ci: CanvasItem, r: Rect2, depth := 4.0) -> void:
+	if look < 2:
+		return
+	_r(ci, r.position.x + 3, r.end.y, r.size.x, depth, SHADOW)
+	_r(ci, r.end.x, r.position.y + 3, 3, r.size.y - 3, SHADOW)
+	# A darker contact line right at the foot of the wall.
+	_r(ci, r.position.x + 1, r.end.y, r.size.x, 1, Color(SHADOW, 0.8))
+
+
+## C: one lamp per hit the wall can still take, on its front face (a long wall repeats them every 48 pixels).
+static func lamps(ci: CanvasItem, r: Rect2, hits: int, total: int) -> void:
+	if look < 3 or total <= 0:
+		return
+	var fh := front_height(r)
+	var y := r.end.y - 1 - fh + floorf((fh - 2.0) / 2.0) + 1
+	var span := total * 3 - 1
+	var horiz := r.size.x >= r.size.y
+	var groups: Array[float] = []
+	if horiz:
+		var n := maxi(1, int(r.size.x / 48.0))
+		for g in n:
+			groups.append(r.position.x + roundf(r.size.x * (g + 0.5) / n - span / 2.0))
+	else:
+		groups.append(r.position.x + roundf((r.size.x - span) / 2.0))
+	for gx: float in groups:
+		_r(ci, gx - 1, y - 1, span + 2, 4, K)
+		for k in total:
+			var on := k < hits
+			_r(ci, gx + k * 3, y, 2, 2, LAMP.on if on else LAMP.off)
+			if on:
+				_r(ci, gx + k * 3, y + 1, 2, 1, LAMP.glow)
 
 
 ## How dry one slice of a wet wall is (0 wet .. 1 dry): it dries in patches, not all at once.
@@ -63,13 +120,16 @@ static func draw(ci: CanvasItem, r: Rect2, stage: int, progress: float, hp: int,
 	match stage:
 		0:
 			_wet(ci, r, clampf(progress, 0.0, 1.0), t, seed)
+			lamps(ci, r, 1, 1)
 		1:
-			_solid(ci, r, DRY, seed)
+			_solid(ci, r, dry(), seed)
 			if soon:
 				_ghost_hoops(ci, r, t)
+			lamps(ci, r, 1, 1)
 		_:
-			_solid(ci, r, HARD, seed)
+			_solid(ci, r, hard(), seed)
 			_hoops(ci, r, hp)
+			lamps(ci, r, hp, _slots(r).size())
 
 
 static func _solid(ci: CanvasItem, r: Rect2, p: Dictionary, seed: int) -> void:
@@ -116,31 +176,32 @@ static func _slots(r: Rect2) -> Array:
 
 static func _hoop(ci: CanvasItem, r: Rect2, slot: float, intact: bool) -> void:
 	var fh := front_height(r)
+	var ir := iron()
 	if r.size.x >= r.size.y:
 		var x := r.position.x + roundf(r.size.x * slot) - 1
 		var y := r.position.y
 		var h := r.size.y
 		if intact:
-			_r(ci, x, y + 1, 2, h - 2 - fh, IRON.main)
-			_r(ci, x, y + 1, 2, 1, IRON.top)
-			_r(ci, x, y + h - 1 - fh, 2, fh, IRON.front)
-			_r(ci, x, y + 2, 1, 1, IRON.rivet)
+			_r(ci, x, y + 1, 2, h - 2 - fh, ir.main)
+			_r(ci, x, y + 1, 2, 1, ir.top)
+			_r(ci, x, y + h - 1 - fh, 2, fh, ir.front)
+			_r(ci, x, y + 2, 1, 1, ir.rivet)
 		else:
 			# Snapped: two rusty stubs and a gap.
-			_r(ci, x, y + 1, 2, 2, IRON.snap)
-			_r(ci, x, y + h - 1 - fh, 2, fh, IRON.snap.darkened(0.35))
+			_r(ci, x, y + 1, 2, 2, ir.snap)
+			_r(ci, x, y + h - 1 - fh, 2, fh, ir.snap.darkened(0.35))
 			_r(ci, x + 1, y + 3, 1, 1, K)
 	else:
 		var x := r.position.x
 		var y := r.position.y + roundf((r.size.y - fh) * slot) - 1
 		var w := r.size.x
 		if intact:
-			_r(ci, x + 1, y, w - 2, 2, IRON.main)
-			_r(ci, x + 1, y, w - 2, 1, IRON.top)
-			_r(ci, x + 2, y, 1, 1, IRON.rivet)
+			_r(ci, x + 1, y, w - 2, 2, ir.main)
+			_r(ci, x + 1, y, w - 2, 1, ir.top)
+			_r(ci, x + 2, y, 1, 1, ir.rivet)
 		else:
-			_r(ci, x + 1, y, 2, 2, IRON.snap)
-			_r(ci, x + w - 3, y, 2, 2, IRON.snap)
+			_r(ci, x + 1, y, 2, 2, ir.snap)
+			_r(ci, x + w - 3, y, 2, 2, ir.snap)
 
 
 static func _hoops(ci: CanvasItem, r: Rect2, hp: int) -> void:
@@ -154,8 +215,8 @@ static func _ghost_hoops(ci: CanvasItem, r: Rect2, t: float) -> void:
 	var on := int(t * 6.0) % 2 == 0
 	var fh := front_height(r)
 	if on:
-		_r(ci, r.position.x + 1, r.position.y + 1, r.size.x - 2, r.size.y - 2, Color(HARD.main, 0.35))
-	var c := Color(1, 1, 1, 0.9) if on else Color(IRON.top, 0.35)
+		_r(ci, r.position.x + 1, r.position.y + 1, r.size.x - 2, r.size.y - 2, Color(hard().main, 0.35))
+	var c := Color(1, 1, 1, 0.9) if on else Color(iron().top, 0.35)
 	for slot: float in _slots(r):
 		if r.size.x >= r.size.y:
 			_r(ci, r.position.x + roundf(r.size.x * slot) - 1, r.position.y + 1, 2, r.size.y - 2, c)
@@ -184,12 +245,12 @@ static func _wet(ci: CanvasItem, r: Rect2, progress: float, t: float, seed: int)
 			_r(ci, x + i, y + sag, 1, h - sag, K)
 			if end:
 				continue
-			_r(ci, x + i, y + 1 + sag, 1, h - 2 - fh - sag, _mix(WET, DRY, "main", k))
-			_r(ci, x + i, y + 1 + sag, 1, 1, _mix(WET, DRY, "top", k))
-			_r(ci, x + i, y + h - 1 - fh, 1, fh, _mix(WET, DRY, "front", k))
-			_r(ci, x + i, y + h - 1 - fh, 1, 1, _mix(WET, DRY, "seam", k))
+			_r(ci, x + i, y + 1 + sag, 1, h - 2 - fh - sag, _mix(WET, dry(), "main", k))
+			_r(ci, x + i, y + 1 + sag, 1, 1, _mix(WET, dry(), "top", k))
+			_r(ci, x + i, y + h - 1 - fh, 1, fh, _mix(WET, dry(), "front", k))
+			_r(ci, x + i, y + h - 1 - fh, 1, 1, _mix(WET, dry(), "seam", k))
 			if k > 0.7 and i % JOINT == JOINT / 2:
-				_r(ci, x + i, y + 2 + sag, 1, h - 3 - fh - sag, Color(DRY.seam, k))
+				_r(ci, x + i, y + 2 + sag, 1, h - 3 - fh - sag, Color(dry().seam, k))
 			# Gloss that glints, and drips that run down the front and onto the floor.
 			if _h(i, seed) < 0.18 * wet and h - fh - 3 - sag > 1:
 				var row := y + 2 + sag + floorf(_h(i, seed + 1) * (h - fh - 4 - sag))
@@ -212,11 +273,11 @@ static func _wet(ci: CanvasItem, r: Rect2, progress: float, t: float, seed: int)
 			_r(ci, x + a, y + j, w - a - b, 1, K)
 			if end:
 				continue
-			_r(ci, x + a + 1, y + j, w - a - b - 2, 1, _mix(WET, DRY, "main", k))
+			_r(ci, x + a + 1, y + j, w - a - b - 2, 1, _mix(WET, dry(), "main", k))
 			if j == 1:
-				_r(ci, x + a + 1, y + j, w - a - b - 2, 1, _mix(WET, DRY, "top", k))
+				_r(ci, x + a + 1, y + j, w - a - b - 2, 1, _mix(WET, dry(), "top", k))
 			if k > 0.7 and j % JOINT == JOINT / 2:
-				_r(ci, x + 2, y + j, w - 4, 1, Color(DRY.seam, k))
+				_r(ci, x + 2, y + j, w - 4, 1, Color(dry().seam, k))
 			if _h(j, seed) < 0.25 * wet:
 				var col := x + a + 1 + floorf(_h(j, seed + 1) * maxf(1.0, w - a - b - 2))
 				_r(ci, col, y + j, 1, 1, Color(GLOSS if sin(t * 3.1 + j * 1.7) > 0.3 else SHEEN, wet))
@@ -224,8 +285,8 @@ static func _wet(ci: CanvasItem, r: Rect2, progress: float, t: float, seed: int)
 		var kf := _dryness(body, progress, seed)
 		var wf := 1.0 - kf
 		_r(ci, x, y + body, w, fh + 1, K)
-		_r(ci, x + 1, y + body, w - 2, fh, _mix(WET, DRY, "front", kf))
-		_r(ci, x + 1, y + body, w - 2, 1, _mix(WET, DRY, "seam", kf))
+		_r(ci, x + 1, y + body, w - 2, fh, _mix(WET, dry(), "front", kf))
+		_r(ci, x + 1, y + body, w - 2, 1, _mix(WET, dry(), "seam", kf))
 		_r(ci, x, y + h, w, 1, Color(MUD, 0.8 * wf))
 		if wf > 0.25:
 			for i in range(2, int(w) - 2, 4):

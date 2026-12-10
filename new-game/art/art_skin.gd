@@ -7,6 +7,7 @@ extends Node2D
 ## Pieces the art thread has not drawn yet (items, the old map's gate and switch) get simple pixel stand-ins.
 
 const Cement := preload("res://art/art_cement.gd")
+const Walls := preload("res://art/art_walls.gd")
 const IMG := "res://art/img/"
 const SND := "res://art/snd/"
 const M := 12
@@ -20,6 +21,11 @@ const COL := {
 	"sTop": Color("#8aa0b8"), "sMain": Color("#54697e"), "sFront": Color("#33445a"), "sSeam": Color("#475b70"), "rivet": Color("#c9d6e4"),
 	"pitIn": Color("#04060a"), "pitRim": Color("#3d4f66"),
 }
+## Readability redo (12-09): steel goes a clear cold blue and crates a saturated wood, so the walls you can break
+## (warm) and the ones you can't (cold) part at a glance. Used when Cement.look >= 1.
+const STEEL_A := {"sTop": Color("#9fd0f5"), "sMain": Color("#4a6e94"), "sFront": Color("#2a4262"), "sSeam": Color("#3b5c80"), "rivet": Color("#f0f8ff")}
+const CRATE_A := {"c": Color("#b8763f"), "Cc": Color("#8a4f26"), "top": Color("#e8a868"), "n": Color("#4a2a14")}
+const LOW_A := {"rail": Color("#d9e2ec"), "rail2": Color("#8d9eb2"), "post": Color("#7c8ea4")}
 const TEAMS := [
 	{"L": Color("#bfe6ff"), "M": Color("#61bfff"), "D": Color("#2f7bc0"), "E": Color("#1b4a7a")},
 	{"L": Color("#ffd6b8"), "M": Color("#ff9759"), "D": Color("#c75a2a"), "E": Color("#7a3415")},
@@ -79,6 +85,22 @@ const PUFF_LIFE := 0.32
 const SPARK_LIFE := 0.14
 var _puffs: Array[Dictionary] = []
 var _sparks: Array[Dictionary] = []
+## Items (user 12-09: "the items that drop out of crates need art too"). Each kind has its own colour, weak ones a silver
+## rim, strong ones gold. On the floor: hops out of the crate, then bobs and glints; blinks faster and faster in its last
+## 3 s. Taken: a ring bursts in its colour and its icon and name rise over the taker. In effect: shoes leave green
+## streaks, the magnet sends red ripples in to its owner, the shield is a violet bubble that shatters on a block, a full
+## BANG crackles amber. Tags under a player show the icon and the seconds left.
+const ITEM_NAMES := ["shoes", "magnet", "full", "shield"]
+const ITEM_COL := [Color("#7de36b"), Color("#ff5a4f"), Color("#ffb347"), Color("#a98bff")]
+const ITEM_WORD := ["SPEED!", "MAGNET!", "FULL BANG!", "SHIELD!"]
+const ITEM_HOP := 10.0
+const GET_LIFE := 0.8
+const SHATTER_LIFE := 0.45
+const STREAK_LIFE := 0.25
+var _items_seen := {}
+var _gets: Array[Dictionary] = []
+var _shatters: Array[Dictionary] = []
+var _streaks: Array[Dictionary] = []
 
 
 func setup(game: Node2D) -> void:
@@ -102,7 +124,8 @@ func setup(game: Node2D) -> void:
 	_top.scale = Vector2(2, 2)
 	_top.draw.connect(_draw_top)
 	add_child(_top)
-	for name in ["bang_s", "bang_m", "bang_l", "bonk", "clash", "crumble", "fall", "gold", "hit", "perfect_go", "perfect_in", "respawn", "splat"]:
+	Walls.floor_col = COL.floor
+	for name in ["bang_s", "bang_m", "bang_l", "bonk", "clash", "crumble", "fall", "gold", "hit", "perfect_go", "perfect_in", "respawn", "splat", "glass", "item_pop", "item_get", "item_get_big", "shield_break"]:
 		if ResourceLoader.exists(SND + name + ".wav"):
 			_sounds[name] = load(SND + name + ".wav")
 	for i in 8:
@@ -120,6 +143,8 @@ func setup(game: Node2D) -> void:
 			player.slammed.connect(_on_slammed.bind(i))
 		if player.has_signal("rammed"):
 			player.rammed.connect(_on_rammed.bind(i))
+		if player.has_signal("shield_blocked"):
+			player.shield_blocked.connect(_on_shield_blocked.bind(i))
 
 
 func _process(delta: float) -> void:
@@ -163,8 +188,10 @@ func _watch_events(delta: float) -> void:
 				_play("bang_l", 0.8)
 			"RAM!":
 				_play("hit")
-			"MISFIRE!", "BLOCK!":
+			"MISFIRE!":
 				_play("bonk")
+			"BLOCK!":
+				_play("shield_break" if _sounds.has("shield_break") else "bonk")
 			"OPEN", "SHUT", "":
 				# A caption-less blast is a wet wall going down: the splat sound comes with the splash.
 				pass
@@ -180,6 +207,10 @@ func _watch_events(delta: float) -> void:
 		_splashes.clear()
 		_puffs.clear()
 		_sparks.clear()
+		_items_seen.clear()
+		_gets.clear()
+		_shatters.clear()
+		_streaks.clear()
 	_just_broken = _just_broken.filter(func(b: Dictionary) -> bool: return _clock - b.t < 0.3)
 	var alive := {}
 	for wall in arena.walls:
@@ -195,10 +226,11 @@ func _watch_events(delta: float) -> void:
 				for piece in wall.pieces:
 					_splashes.append({"rect": _a(piece), "t": _clock, "wall": id, "seed": _seed(piece)})
 			else:
-				_play("crumble")
+				_play("glass" if _is_glass(wall) else "crumble")
 				_leave_rubble(wall)
 	_alive_walls = alive
 	_track_fragments()
+	_track_items()
 	for i in 2:
 		var player: LobangPlayer = m.players[i]
 		var st: Dictionary = _state[i]
@@ -216,6 +248,15 @@ func _watch_events(delta: float) -> void:
 		if player.perfect_cues != st.cues:
 			st.cues = player.perfect_cues
 			_play("perfect_in")
+		# Shoes: green streaks off alternate sides while moving.
+		if player.shoes_left > 0.0 and moved.length() > 0.5:
+			st.streak_t = st.get("streak_t", 0.0) - delta
+			if st.streak_t <= 0.0:
+				st.streak_t = 0.035
+				st.streak_side = -st.get("streak_side", 1.0)
+				var sk: String = SPRITE[player.kind]
+				var at := (player.position * 0.5).round() + Vector2(st.streak_side * (SHADOW[sk] - 3), 26 - CENTER_ROW[sk] - 3 - (int(_clock * 40.0) % 3) * 2)
+				_streaks.append({"at": at, "dir": -moved.normalized(), "t": _clock})
 		# Staggering after a smash: a puff of dust from alternate feet.
 		if _staggering(player) and player.lunge_left == 0.0:
 			st.puff_t -= delta
@@ -228,10 +269,286 @@ func _watch_events(delta: float) -> void:
 		else:
 			st.puff_t = 0.0
 	_puffs = _puffs.filter(func(f: Dictionary) -> bool: return _clock - f.t < PUFF_LIFE)
+	_gets = _gets.filter(func(g: Dictionary) -> bool: return _clock - g.t < GET_LIFE)
+	_shatters = _shatters.filter(func(g: Dictionary) -> bool: return _clock - g.t < SHATTER_LIFE)
+	_streaks = _streaks.filter(func(g: Dictionary) -> bool: return _clock - g.t < STREAK_LIFE)
 	_sparks = _sparks.filter(func(f: Dictionary) -> bool: return _clock - f.t < SPARK_LIFE)
 	for fall in _falls:
 		fall.t += delta
 	_falls = _falls.filter(func(f: Dictionary) -> bool: return f.t < 0.6)
+
+
+## Standing walls hide whoever is behind them, so the hidden part of a player shows through as a flat silhouette in
+## their team colour (glass is see-through and needs none).
+func _xray(ci: CanvasItem, i: int) -> void:
+	var sp: Dictionary = _state[i].get("sprite", {})
+	if sp.is_empty():
+		return
+	var s := _sheet(sp.name)
+	if s.is_empty():
+		return
+	var top: Vector2 = sp.top
+	var body := Rect2(top, Vector2(s.w, s.h))
+	var boxes: Array[Rect2] = []
+	for wall: LobangWall in arena.walls:
+		if not (wall.alive and wall.blocks()) or _is_glass(wall) or wall.kind == LobangWall.Kind.GATE:
+			continue
+		var hgt := Walls.height("crate" if wall.kind == LobangWall.Kind.CRATE else "wall")
+		for piece in wall.pieces:
+			if piece.end.y > sp.key:
+				boxes.append(Walls.box(_a(piece), hgt))
+		var grates = wall.get("grates")
+		if grates != null:
+			for grate: Rect2 in grates:
+				if grate.end.y > sp.key:
+					boxes.append(Walls.box(_a(grate), Walls.H_WALL))
+	for rect: Rect2 in arena.low_walls:
+		if rect.end.y > sp.key:
+			boxes.append(Walls.box(_a(rect), Walls.H_HATCH))
+	var tex := _white(sp.name)
+	var c: Color = TEAMS[i].M
+	c.a = 0.6
+	var f := clampi(int(sp.index), 0, s.n - 1)
+	for b in boxes:
+		var clip := body.intersection(b)
+		if clip.size.x <= 0.0 or clip.size.y <= 0.0:
+			continue
+		if sp.flip:
+			ci.draw_set_transform(Vector2(top.x + s.w, top.y), 0.0, Vector2(-1, 1))
+			var lx: float = top.x + s.w - clip.end.x
+			ci.draw_texture_rect_region(tex, Rect2(lx, clip.position.y - top.y, clip.size.x, clip.size.y),
+					Rect2(f * s.w + lx, clip.position.y - top.y, clip.size.x, clip.size.y), c)
+			ci.draw_set_transform(Vector2.ZERO)
+		else:
+			ci.draw_texture_rect_region(tex, clip, Rect2(f * s.w + clip.position.x - top.x, clip.position.y - top.y, clip.size.x, clip.size.y), c)
+
+
+var _whites := {}
+
+
+## A sheet with every drawn pixel turned white (for silhouettes).
+func _white(name: String) -> Texture2D:
+	if _whites.has(name):
+		return _whites[name]
+	var img: Image = (_sheet(name).tex as Texture2D).get_image()
+	img.convert(Image.FORMAT_RGBA8)
+	for y in img.get_height():
+		for x in img.get_width():
+			if img.get_pixel(x, y).a > 0.0:
+				img.set_pixel(x, y, Color.WHITE)
+	var tex := ImageTexture.create_from_image(img)
+	_whites[name] = tex
+	return tex
+
+
+## BANG aim (user 12-10, after a reference picture: a glowing strip, not the old fan; the BANG is a straight line now).
+## A see-through strip as wide as the fighter's line, from where the lunge starts to where it stops, brighter towards the
+## front, with cut corners and a small V point at the farthest reach (lunge end + own radius), a thin inner line, and a
+## faint circle at the farthest a full charge reaches. It grows with the charge. Colours follow the charge bar: team
+## colour, PERFECT cyan flashing white, full amber, red flashing before a misfire. Numbers are the hit lab's (12-10):
+## width 40 / 56 / 80, full-charge reach 350 / 280 / 230, a tap 80. With the line BANG in the game (graybox v9: it has
+## strip_reach), the player's own numbers are used: lunge_distance(f * full_charge_time), strip_reach(f), bang_width.
+const AIM := {"agile": {"width": 40.0, "dash": 220.0}, "mid": {"width": 56.0, "dash": 150.0}, "heavyA": {"width": 80.0, "dash": 100.0}}
+const AIM_BASE := 30.0
+const AIM_TIP := Vector2(50.0, 130.0)
+const AIM_BANDS := 8
+
+
+## How far the lunge goes (world px) at charge fraction f, from where it starts to where it stops.
+func _aim_reach(player: LobangPlayer, f: float) -> float:
+	if player.has_method("strip_reach"):
+		return player.lunge_distance(f * player.full_charge_time)
+	var k: Dictionary = AIM[SPRITE[player.kind]]
+	return AIM_BASE + (k.dash - AIM_BASE) * f * f + AIM_TIP.x + (AIM_TIP.y - AIM_TIP.x) * f
+
+
+## How far past the lunge's end the hit still reaches (the V point).
+func _aim_tip(player: LobangPlayer, f: float) -> float:
+	if player.has_method("strip_reach"):
+		return player.strip_reach(f)
+	return player.body_radius + 1.0
+
+
+func _aim_width(player: LobangPlayer) -> float:
+	var w = player.get("bang_width")
+	return w if w != null else AIM[SPRITE[player.kind]].width
+
+
+func _draw_aim(ci: CanvasItem, player: LobangPlayer, i: int) -> void:
+	var o := (player.position * 0.5).round() + Vector2(0.5, 0.5)
+	var d := player.facing.normalized() if player.facing.length() > 0.01 else Vector2.RIGHT
+	var n := d.orthogonal()
+	var f := player.charge_fraction()
+	var body := _aim_tip(player, f) * 0.5
+	var length := _aim_reach(player, f) * 0.5
+	var full := _aim_reach(player, 1.0) * 0.5 + _aim_tip(player, 1.0) * 0.5 - body
+	var hw := _aim_width(player) * 0.25
+	var c: Color = TEAMS[i].M
+	var flash := false
+	if player.charge_time >= player.overcharge_time * 0.9:
+		c = COL.r
+		flash = int(_clock * 12.0) % 2 == 0
+	elif player.in_perfect():
+		c = COL.u
+		flash = int(_clock * 16.0) % 2 == 0
+	elif player.charge_time >= player.full_charge_time:
+		c = COL.G
+	var lit: Color = COL.W if flash else c.lightened(0.55)
+	# The farthest a full charge reaches: a faint ring, a little brighter where you aim.
+	_ring(ci, o, full + body, Color(c, 0.13))
+	_ring(ci, o, full + body, Color(c, 0.45), d.angle() - 0.22, 0.44)
+	# The strip: bands brighter towards the front, and a glow running up it.
+	var cut := minf(hw * 0.6, 5.0)
+	var a := o - n * hw
+	var b := o + n * hw
+	var poly := PackedVector2Array([a, b, b + d * (length - cut), o + d * length + n * (hw - cut), o + d * length - n * (hw - cut), a + d * (length - cut)])
+	var sweep := fmod(_clock * 1.6, 1.0) * length
+	_fill_strip(ci, poly, o, d, length, c, sweep)
+	# Its edges: the sides (from the body out), the cut corners, and the end with its V point.
+	var tip := o + d * (length + body)
+	var v1 := o + d * length + n * minf(3.0, hw - cut)
+	var v2 := o + d * length - n * minf(3.0, hw - cut)
+	var outline := [a + d * body, a + d * (length - cut), o + d * length - n * (hw - cut), v2, tip, v1, o + d * length + n * (hw - cut), b + d * (length - cut), b + d * body]
+	for k in outline.size() - 1:
+		_line(ci, (outline[k] as Vector2).floor(), (outline[k + 1] as Vector2).floor(), Color(lit, 0.95))
+	_fill_poly(ci, PackedVector2Array([v1, tip, v2]), Color(lit, 0.9))
+	# A thin line inside the end, like the reference's trim.
+	if hw >= 7.0 and length > cut + 8.0:
+		var inner := [o + d * (length - cut - 4.0) - n * (hw - 3.0), o + d * (length - 4.0) - n * (hw - cut - 2.0), o + d * (length - 3.0),
+				o + d * (length - 4.0) + n * (hw - cut - 2.0), o + d * (length - cut - 4.0) + n * (hw - 3.0)]
+		for k in inner.size() - 1:
+			_line(ci, (inner[k] as Vector2).floor(), (inner[k + 1] as Vector2).floor(), Color(lit, 0.45))
+
+
+## Fills a convex polygon on whole art pixels in bands along `d` from `o` (brighter towards `length`), plus a brighter
+## band where `sweep` is. One rect per run of a row, so it stays cheap.
+func _fill_strip(ci: CanvasItem, poly: PackedVector2Array, o: Vector2, d: Vector2, length: float, c: Color, sweep: float) -> void:
+	var band_len := maxf(length / AIM_BANDS, 1.0)
+	var ymin := INF
+	var ymax := -INF
+	for q in poly:
+		ymin = minf(ymin, q.y)
+		ymax = maxf(ymax, q.y)
+	for y in range(floori(ymin), ceili(ymax)):
+		var span := _row_span(poly, y + 0.5)
+		if span.x >= span.y:
+			continue
+		var x := span.x
+		while x < span.y:
+			var along := (x + 0.5 - o.x) * d.x + (y + 0.5 - o.y) * d.y
+			var band := clampi(int(along / band_len), 0, AIM_BANDS - 1)
+			var nx := span.y
+			if absf(d.x) > 0.001:
+				var edge := (band + (1 if d.x > 0.0 else 0)) * band_len
+				nx = clampf(ceilf((edge - (y + 0.5 - o.y) * d.y) / d.x + o.x - 0.5), x + 1.0, span.y)
+			var t := (band + 0.5) / AIM_BANDS
+			var alpha := 0.07 + 0.24 * t * t
+			if absf((band + 0.5) * band_len - sweep) < band_len:
+				alpha += 0.1
+			ci.draw_rect(Rect2(x, y, nx - x, 1), Color(c, alpha))
+			x = nx
+
+
+func _fill_poly(ci: CanvasItem, poly: PackedVector2Array, c: Color) -> void:
+	var ymin := INF
+	var ymax := -INF
+	for q in poly:
+		ymin = minf(ymin, q.y)
+		ymax = maxf(ymax, q.y)
+	for y in range(floori(ymin), ceili(ymax)):
+		var span := _row_span(poly, y + 0.5)
+		if span.x < span.y:
+			ci.draw_rect(Rect2(span.x, y, span.y - span.x, 1), c)
+
+
+## Where row `cy` crosses a convex polygon, rounded to whole pixels: Vector2(from, to).
+static func _row_span(poly: PackedVector2Array, cy: float) -> Vector2:
+	var lo := INF
+	var hi := -INF
+	for k in poly.size():
+		var a := poly[k]
+		var b := poly[(k + 1) % poly.size()]
+		if (a.y <= cy and b.y > cy) or (b.y <= cy and a.y > cy):
+			var x := a.x + (cy - a.y) / (b.y - a.y) * (b.x - a.x)
+			lo = minf(lo, x)
+			hi = maxf(hi, x)
+	if lo == INF:
+		return Vector2(0, 0)
+	return Vector2(roundf(lo), roundf(hi))
+
+
+## MAGNET: a dashed ring at its reach and red ripples running in to the player (blinks when about to run out).
+func _draw_magnet_field(ci: CanvasItem, player: LobangPlayer) -> void:
+	var p := (player.position * 0.5).round()
+	var reach := player.magnet_radius * 0.5
+	var c: Color = ITEM_COL[1]
+	var fade := 1.0 if player.magnet_left > 1.5 or int(player.magnet_left * 8.0) % 2 == 0 else 0.3
+	_ring(ci, p, reach, Color(c, 0.3 * fade), _clock * 0.5, TAU, 3)
+	for k in 2:
+		var u := fmod(_clock * 0.9 + k * 0.5, 1.0)
+		_ring(ci, p, lerpf(reach, player.body_radius * 0.5 + 4.0, u), Color(c, 0.45 * u * fade), 0.0, TAU, 4)
+
+
+## FULL ready: two little amber sparks jump around the body.
+func _crackle(ci: CanvasItem, player: LobangPlayer) -> void:
+	var p := (player.position * 0.5).round()
+	var r := player.body_radius * 0.5 + 3.0
+	var tick := int(_clock * 14.0)
+	var c: Color = ITEM_COL[2]
+	for k in 2:
+		var a := fposmod(sin((tick * 2 + k) * 12.9898) * 43758.5453, 1.0) * TAU
+		var d := Vector2.from_angle(a)
+		var n := Vector2(-d.y, d.x)
+		var q := p + d * r
+		var pts := [q, q + d * 2.0 + n, q + d * 3.0 - n, q + d * 5.0]
+		for j in 3:
+			_line(ci, (pts[j] as Vector2).round(), (pts[j + 1] as Vector2).round(), COL.W if j == 1 else c)
+
+
+## Taken: a ring bursts in the item's colour and its icon and name rise over the taker's head.
+func _draw_gets(ci: CanvasItem) -> void:
+	for g in _gets:
+		var u: float = (_clock - g.t) / GET_LIFE
+		var i: int = g.player
+		var player: LobangPlayer = m.players[i]
+		var p := (player.position * 0.5).round()
+		var c: Color = ITEM_COL[g.kind]
+		if u < 0.45:
+			var ur := u / 0.45
+			_ring(ci, p, 6.0 + ur * 14.0, Color(c, 1.0 - ur))
+			_ring(ci, p, 4.0 + ur * 9.0, Color(COL.W, 0.8 * (1.0 - ur)), 0.0, TAU, 2)
+		var fade := 1.0 if u < 0.7 else 1.0 - (u - 0.7) / 0.3
+		var over: Vector2 = _state[i].get("over", p)
+		var rise := roundf(minf(u * 2.0, 1.0) * 8.0)
+		_frame(ci, "item_icons", g.kind, Vector2(p.x - 5, over.y - 10 - rise), false, Color(1, 1, 1, fade))
+		var word: String = ITEM_WORD[g.kind]
+		var wx := roundf(p.x - _text_w(word) / 2.0)
+		var wy := over.y - 18 - rise
+		_text(ci, word, wx + 1, wy + 1, Color(K, fade))
+		_text(ci, word, wx, wy, Color(c, fade))
+
+
+## The shield takes a hit: a white flash and the bubble flies apart in violet and white shards.
+func _draw_shatters(ci: CanvasItem) -> void:
+	for sh in _shatters:
+		var u: float = (_clock - sh.t) / SHATTER_LIFE
+		var player: LobangPlayer = m.players[sh.player]
+		var p := (player.position * 0.5).round()
+		var r0 := player.body_radius * 0.5 + 5.0
+		if u < 0.3:
+			_ring(ci, p, r0 + u * 10.0, Color(COL.W, 1.0 - u / 0.3))
+		for k in 10:
+			var a := k * TAU / 10.0 + 0.3
+			var q := (p + Vector2.from_angle(a) * (r0 + u * 16.0) + Vector2(0, u * u * 10.0)).round()
+			_r(ci, q.x, q.y, 2, 1, Color(ITEM_COL[3] if k % 2 else COL.W, 1.0 - u))
+
+
+## A one-pixel line between two art-pixel points.
+func _line(ci: CanvasItem, a: Vector2, b: Vector2, c: Color) -> void:
+	var n := maxi(1, int(maxf(absf(b.x - a.x), absf(b.y - a.y))))
+	for s in n + 1:
+		var q := a.lerp(b, float(s) / n).round()
+		ci.draw_rect(Rect2(q, Vector2.ONE), c)
 
 
 ## Over the head: three stars circling after a slam into a wall; a turning grey swirl while the big one staggers.
@@ -269,6 +586,48 @@ func _on_slammed(_player: Object, _collider: Object, point: Vector2, normal: Vec
 		_puffs.append({"at": (at + along * 5.0 * side + Vector2(0, 4)).round(), "t": _clock, "flip": side < 0.0})
 
 
+func _on_shield_blocked(_player: Object, i: int) -> void:
+	_shatters.append({"player": i, "t": _clock})
+
+
+## Items come and go: a new one pops (sound), lands with a puff; one that vanishes with time left next to a player was
+## taken (burst, icon, word, sound), one that ran out goes with a puff.
+func _track_items() -> void:
+	var seen := {}
+	for item: LobangItem in m.items.get_children():
+		if item.is_queued_for_deletion():
+			continue
+		var id := item.get_instance_id()
+		var old: Dictionary = _items_seen.get(id, {})
+		if old.is_empty() and item.reveal_left > 0.0:
+			_play("item_pop")
+		var landed: bool = old.get("landed", item.reveal_left <= 0.0)
+		var at := (item.position * 0.5).round()
+		if not landed and item.reveal_left <= 0.0:
+			landed = true
+			for side in [-1.0, 1.0]:
+				_puffs.append({"at": at + Vector2(side * 5.0, 9.0), "t": _clock, "flip": side < 0.0})
+		seen[id] = {"at": at, "pos": item.position, "kind": item.kind, "life": item.life_left, "landed": landed}
+	for id in _items_seen:
+		if seen.has(id):
+			continue
+		var gone: Dictionary = _items_seen[id]
+		var taker := -1
+		var best := INF
+		for i in 2:
+			var player: LobangPlayer = m.players[i]
+			var d := player.position.distance_to(gone.pos)
+			if d < player.body_radius + LobangItem.REACH and d < best:
+				best = d
+				taker = i
+		if gone.life > 0.15 and taker >= 0:
+			_gets.append({"kind": gone.kind, "player": taker, "t": _clock})
+			_play("item_get_big" if LobangItem.is_strong(gone.kind) else "item_get")
+		elif gone.life <= 0.15:
+			_puffs.append({"at": gone.at + Vector2(0, 7), "t": _clock, "flip": false})
+	_items_seen = seen
+
+
 ## The big one's helmet sparks as it rams a wall (once per ram).
 func _on_rammed(player: LobangPlayer, _wall: Object, i: int) -> void:
 	var st: Dictionary = _state[i]
@@ -290,7 +649,7 @@ func _leave_rubble(wall: LobangWall) -> void:
 	var kind := ""
 	match wall.kind:
 		LobangWall.Kind.BRICK:
-			kind = "cement"
+			kind = "glass" if _is_glass(wall) else "cement"
 		LobangWall.Kind.THICK:
 			kind = "hard"
 	if kind == "":
@@ -305,6 +664,13 @@ func _leave_rubble(wall: LobangWall) -> void:
 			var along := 0.0 if n == 1 else (length - 16.0) * i / (n - 1.0) if length > 16 else (length - 16.0) / 2.0
 			var at := Vector2(r.position.x + along, r.end.y - 14.0) if horiz else Vector2(r.get_center().x - 8.0, r.position.y + along)
 			_rubble.append({"kind": kind, "at": at.round(), "v": (_rubble.size() * 7 + i) % 3, "wall": wall.get_instance_id()})
+
+
+## Brick walls are glass in the standing-wall art (user 12-10). A wet cement wall (rules prototype) stays cement.
+static func _is_glass(wall: LobangWall) -> bool:
+	if Walls.style != 1 or wall.kind != LobangWall.Kind.BRICK:
+		return false
+	return not (wall.has_method("cement") and wall.cement() and wall.cure_stage() == 0)
 
 
 ## A wall that grows back covers its own rubble, splash and any bricks lying where it stands.
@@ -634,37 +1000,48 @@ func _img_text(img: Image, text: String, x: int, y: int, c: Color) -> void:
 		cx += 4
 
 
+static func _sp() -> Dictionary:
+	return STEEL_A if Cement.look >= 1 else COL
+
+
 func _img_steel(img: Image, x: int, y: int, w: int, h: int) -> void:
+	var P := _sp()
 	img.fill_rect(Rect2i(x, y, w, h), K)
-	img.fill_rect(Rect2i(x + 1, y + 1, w - 2, h - 2), COL.sMain)
+	img.fill_rect(Rect2i(x + 1, y + 1, w - 2, h - 2), P.sMain)
 	if w >= h:
-		img.fill_rect(Rect2i(x + 1, y + 1, w - 2, 1), COL.sTop)
+		img.fill_rect(Rect2i(x + 1, y + 1, w - 2, 1), P.sTop)
 		for i in range(16, w - 2, 16):
-			img.fill_rect(Rect2i(x + i, y + 2, 1, h - 3), COL.sSeam)
+			img.fill_rect(Rect2i(x + i, y + 2, 1, h - 3), P.sSeam)
 	else:
-		img.fill_rect(Rect2i(x + 1, y + 1, 1, h - 2), COL.sTop)
+		img.fill_rect(Rect2i(x + 1, y + 1, 1, h - 2), P.sTop)
 		for i in range(16, h - 2, 16):
-			img.fill_rect(Rect2i(x + 2, y + i, w - 3, 1), COL.sSeam)
+			img.fill_rect(Rect2i(x + 2, y + i, w - 3, 1), P.sSeam)
 
 
 # ---------------------------------------------------------------- walls and pieces (art pixels, drawn every frame)
 
 func _steel(ci: CanvasItem, x: float, y: float, w: float, h: float) -> void:
+	var P := _sp()
 	_r(ci, x, y, w, h, K)
 	var fh := clampf(floorf(h / 3.0), 2.0, 5.0)
-	_r(ci, x + 1, y + 1, w - 2, h - 2 - fh, COL.sMain)
-	_r(ci, x + 1, y + 1, w - 2, 1, COL.sTop)
-	_r(ci, x + 1, y + h - 1 - fh, w - 2, fh, COL.sFront)
-	_r(ci, x + 1, y + h - 1 - fh, w - 2, 1, COL.sSeam)
+	if Cement.look >= 2:
+		fh = Cement.front_height(Rect2(x, y, w, h))
+	_r(ci, x + 1, y + 1, w - 2, h - 2 - fh, P.sMain)
+	_r(ci, x + 1, y + 1, w - 2, 1, P.sTop)
+	_r(ci, x + 1, y + h - 1 - fh, w - 2, fh, P.sFront)
+	_r(ci, x + 1, y + h - 1 - fh, w - 2, 1, P.sSeam)
 	if w >= h:
 		for i in range(16, int(w) - 2, 16):
-			_r(ci, x + i, y + 2, 1, maxf(1.0, h - 3 - fh), COL.sSeam)
+			_r(ci, x + i, y + 2, 1, maxf(1.0, h - 3 - fh), P.sSeam)
 	else:
 		for i in range(16, int(h - fh) - 2, 16):
-			_r(ci, x + 2, y + i, w - 4, 1, COL.sSeam)
+			_r(ci, x + 2, y + i, w - 4, 1, P.sSeam)
 	if w >= 6 and h >= 6:
-		_r(ci, x + 2, y + 2, 1, 1, COL.rivet)
-		_r(ci, x + w - 3, y + 2, 1, 1, COL.rivet)
+		_r(ci, x + 2, y + 2, 1, 1, P.rivet)
+		_r(ci, x + w - 3, y + 2, 1, 1, P.rivet)
+		if Cement.look >= 1 and h - fh >= 7:
+			_r(ci, x + 2, y + h - 3 - fh, 1, 1, P.rivet)
+			_r(ci, x + w - 3, y + h - 3 - fh, 1, 1, P.rivet)
 
 
 ## Every breakable wall is cement (user 12-09). With the cement rules in the game the wall says its stage; without them
@@ -702,6 +1079,9 @@ func _draw_grate(ci: CanvasItem, wall: LobangWall, r: Rect2) -> void:
 	for player: LobangPlayer in m.players:
 		if player.get("squeezes") == true and r.grow(2.0).has_point(player.position * 0.5):
 			spread = 1.0
+	if Walls.style == 1:
+		Walls.grate(ci, r, spread)
+		return
 	_r(ci, x, y, w, h, K)
 	_r(ci, x + 1, y + 1, w - 2, h - 2 - fh, GRATE.frame)
 	_r(ci, x + 1, y + 1, w - 2, 1, GRATE.top)
@@ -750,22 +1130,28 @@ static func _pouring(wall: LobangWall) -> bool:
 
 
 func _crate(ci: CanvasItem, x: float, y: float, w: float, h: float) -> void:
+	var P: Dictionary = CRATE_A if Cement.look >= 1 else COL
+	var fh := 3.0 if Cement.look < 2 else Cement.front_height(Rect2(x, y, w, h))
 	_r(ci, x, y, w, h, K)
-	_r(ci, x + 1, y + 1, w - 2, h - 2, COL.c)
-	_r(ci, x + 1, y + h - 4, w - 2, 3, COL.Cc)
-	_r(ci, x + 1, y + 1, w - 2, 1, Color("#d6c3a6"))
-	_r(ci, x + 1, y + floorf((h - 3) / 2.0), w - 2, 1, COL.n)
+	_r(ci, x + 1, y + 1, w - 2, h - 2, P.c)
+	_r(ci, x + 1, y + h - 1 - fh, w - 2, fh, P.Cc)
+	_r(ci, x + 1, y + 1, w - 2, 1, P.get("top", Color("#d6c3a6")))
+	_r(ci, x + 1, y + floorf((h - 3) / 2.0), w - 2, 1, P.n)
 	for i in int(w) - 4:
 		var yy := roundf(i / maxf(1.0, w - 5) * (h - 7))
-		_r(ci, x + 2 + i, y + 2 + yy, 1, 1, COL.Cc)
-		_r(ci, x + w - 3 - i, y + 2 + yy, 1, 1, COL.Cc)
+		_r(ci, x + 2 + i, y + 2 + yy, 1, 1, P.Cc)
+		_r(ci, x + w - 3 - i, y + 2 + yy, 1, 1, P.Cc)
 	for c in [[2, 2], [w - 3, 2], [2, h - 5], [w - 3, h - 5]]:
-		_r(ci, x + c[0], y + c[1], 1, 1, COL.n)
+		_r(ci, x + c[0], y + c[1], 1, 1, P.n)
+	Cement.lamps(ci, Rect2(x, y, w, h), 1, 1)
 
 
 ## Low wall (serving hatch): posts and a rail, so you can see the floor behind it.
 func _low(ci: CanvasItem, x: float, y: float, w: float, h: float) -> void:
 	_r(ci, x + 1, y + h, w, 1, Color(0, 0, 0, 0.35))
+	if Cement.look >= 1:
+		_low_a(ci, x, y, w, h)
+		return
 	if w >= h:
 		var ry := y + floorf(h / 2.0) - 2
 		var xx := x
@@ -784,6 +1170,32 @@ func _low(ci: CanvasItem, x: float, y: float, w: float, h: float) -> void:
 		var rx := x + floorf(w / 2.0) - 1
 		_r(ci, rx - 1, y, 3, h, K)
 		_r(ci, rx, y, 1, h, Color("#c3cfdc"))
+
+
+## A and later: a railing you see the floor through, with a thick bright top rail and stubby posts, so it doesn't read
+## as a thin steel wall.
+func _low_a(ci: CanvasItem, x: float, y: float, w: float, h: float) -> void:
+	if w >= h:
+		var ry := y + floorf(h / 2.0) - 3
+		var xx := x + 1
+		while xx < x + w - 2:
+			_r(ci, xx, ry, 4, 7, K)
+			_r(ci, xx + 1, ry + 1, 2, 5, LOW_A.post)
+			_r(ci, xx + 1, ry + 5, 2, 1, Color(LOW_A.post).darkened(0.35))
+			xx += 8
+		_r(ci, x + 1, ry - 1, w - 2, 4, K)
+		_r(ci, x + 2, ry, w - 4, 2, LOW_A.rail2)
+		_r(ci, x + 2, ry, w - 4, 1, LOW_A.rail)
+	else:
+		var rx := x + floorf(w / 2.0) - 2
+		var yy := y + 1
+		while yy < y + h - 2:
+			_r(ci, rx - 2, yy, 8, 4, K)
+			_r(ci, rx - 1, yy + 1, 6, 2, LOW_A.post)
+			yy += 8
+		_r(ci, rx - 1, y + 1, 4, h - 2, K)
+		_r(ci, rx, y + 2, 2, h - 4, LOW_A.rail2)
+		_r(ci, rx, y + 2, 1, h - 4, LOW_A.rail)
 
 
 func _barrel(ci: CanvasItem, cx: float, cy: float) -> void:
@@ -808,12 +1220,13 @@ func _barrel(ci: CanvasItem, cx: float, cy: float) -> void:
 
 ## Corner door panel: steel with yellow-black ends.
 func _door(ci: CanvasItem, r: Rect2) -> void:
+	var P := _merged_steel()
 	_r(ci, r.position.x, r.position.y, r.size.x, r.size.y, K)
-	_r(ci, r.position.x + 1, r.position.y + 1, r.size.x - 2, r.size.y - 2, Color("#5f7590"))
-	_r(ci, r.position.x + 1, r.position.y + 1, r.size.x - 2, 1, COL.sTop)
+	_r(ci, r.position.x + 1, r.position.y + 1, r.size.x - 2, r.size.y - 2, Color("#5f7590") if Cement.look < 1 else Color(P.sMain).lightened(0.12))
+	_r(ci, r.position.x + 1, r.position.y + 1, r.size.x - 2, 1, P.sTop)
 	var horiz := r.size.x >= r.size.y
 	for i in 6:
-		var c: Color = COL.h if (i >> 1) % 2 == 0 else K
+		var c: Color = P.h if (i >> 1) % 2 == 0 else K
 		if horiz:
 			_r(ci, r.position.x + 1 + i, r.position.y + 1, 1, r.size.y - 2, c)
 			_r(ci, r.end.x - 2 - i, r.position.y + 1, 1, r.size.y - 2, c)
@@ -821,9 +1234,16 @@ func _door(ci: CanvasItem, r: Rect2) -> void:
 			_r(ci, r.position.x + 1, r.position.y + 1 + i, r.size.x - 2, 1, c)
 			_r(ci, r.position.x + 1, r.end.y - 2 - i, r.size.x - 2, 1, c)
 	if horiz:
-		_r(ci, r.position.x + 8, r.position.y + floorf(r.size.y / 2.0), r.size.x - 16, 1, COL.sFront)
+		_r(ci, r.position.x + 8, r.position.y + floorf(r.size.y / 2.0), r.size.x - 16, 1, P.sFront)
 	else:
-		_r(ci, r.position.x + floorf(r.size.x / 2.0), r.position.y + 8, 1, r.size.y - 16, COL.sFront)
+		_r(ci, r.position.x + floorf(r.size.x / 2.0), r.position.y + 8, 1, r.size.y - 16, P.sFront)
+
+
+static func _merged_steel() -> Dictionary:
+	var d := COL.duplicate()
+	if Cement.look >= 1:
+		d.merge(STEEL_A, true)
+	return d
 
 
 func _dashed(ci: CanvasItem, r: Rect2, c: Color) -> void:
@@ -833,6 +1253,26 @@ func _dashed(ci: CanvasItem, r: Rect2, c: Color) -> void:
 	for i in range(0, int(r.size.y), 2):
 		_r(ci, r.position.x, r.position.y + i, 1, 1, c)
 		_r(ci, r.end.x - 1, r.position.y + i, 1, 1, c)
+
+
+## Standing-wall art (user 12-10). Returns false for what it leaves to the old art (a wet cement wall, the old gate).
+func _draw_standing(ci: CanvasItem, wall: LobangWall, r: Rect2) -> bool:
+	match wall.kind:
+		LobangWall.Kind.STEEL:
+			Walls.steel(ci, r)
+		LobangWall.Kind.BRICK:
+			if not _is_glass(wall):
+				return false
+			Walls.glass(ci, r, _clock, _seed(r))
+		LobangWall.Kind.THICK:
+			Walls.thick(ci, r, wall.hp, _seed(r))
+		LobangWall.Kind.CRATE:
+			Walls.crate(ci, r)
+		LobangWall.Kind.SWING:
+			Walls.door(ci, r)
+		_:
+			return false
+	return true
 
 
 func _draw_wall(ci: CanvasItem, wall: LobangWall) -> void:
@@ -847,6 +1287,8 @@ func _draw_wall(ci: CanvasItem, wall: LobangWall) -> void:
 ## One piece of a wall. The actors pass sorts piece by piece, so a wall made of many pieces (the ring round a home)
 ## no longer covers the heads of people standing just south of its northern pieces (seen on a slam, 12-09).
 func _draw_piece(ci: CanvasItem, wall: LobangWall, index: int) -> void:
+	if index < wall.pieces.size() and Walls.style == 1 and _draw_standing(ci, wall, _a(wall.pieces[index])):
+		return
 	if index < wall.pieces.size():
 		var r := _a(wall.pieces[index])
 		match wall.kind:
@@ -930,11 +1372,16 @@ func _draw_player(ci: CanvasItem, i: int) -> void:
 		top.x += roundf(sin(_clock * TAU * 3.0) * 1.5)
 	var tint := Color(1.6, 1.6, 1.6) if player.stun_left > 0.0 and int(_clock * 20.0) % 2 == 0 else Color.WHITE
 	_frame(ci, name, anim[1], top, flip, tint)
-	# Shield: a gold ring; magnet: a faint dashed ring showing its reach.
-	if player.shield_left > 0.0:
-		_ring(ci, p, player.body_radius * 0.5 + 4.0, Color(COL.G, 0.6 + 0.4 * sin(_clock * 8.0)))
-	if player.magnet_left > 0.0:
-		_ring(ci, p, player.magnet_radius * 0.5, Color(COL.s, 0.35), 0.0, TAU, 3)
+	st.sprite = {"name": name, "index": anim[1], "top": top, "flip": flip, "key": player.position.y + player.body_radius}
+	# Shield: a violet bubble (it blinks when about to run out). The magnet's field is drawn on the floor.
+	if player.shield_left > 0.0 and (player.shield_left > 2.0 or int(player.shield_left * 8.0) % 2 == 0):
+		var c: Color = ITEM_COL[3]
+		var br := player.body_radius * 0.5 + 5.0
+		_ring(ci, p, br, Color(c, 0.8))
+		_ring(ci, p, br - 1.0, Color(c, 0.25))
+		_ring(ci, p, br - 2.0, Color(COL.W, 0.8), PI * 1.1, PI * 0.35)
+		var gl := (p + Vector2.from_angle(_clock * 3.0) * br).round()
+		_r(ci, gl.x, gl.y, 1, 1, COL.W)
 	# Carried gold above the head.
 	var head: float = p.y - CENTER_ROW[kind] + _top_row(name, anim[1])
 	var gold_count := player.inventory.size() if player.replica_gold < 0 else player.replica_gold
@@ -986,8 +1433,44 @@ func _draw_gold(ci: CanvasItem, loot: LobangLoot) -> void:
 		_ring(ci, p, 8.0, Color(COL.W, 0.5), _clock * 2.0, PI, 2)
 
 
-## Items: no art yet. A dark disc with a grey (weak) or gold (strong) pixel ring and the short label.
+## An item on the floor: the token (icon on a silver or gold rimmed disc) hops out, then bobs and glints.
 func _draw_item(ci: CanvasItem, item: LobangItem) -> void:
+	var name: String = "item_" + ITEM_NAMES[item.kind]
+	var s := _sheet(name)
+	if s.is_empty():
+		_draw_item_plain(ci, item)
+		return
+	var p := (item.position * 0.5).round()
+	var phase := float(item.get_instance_id() % 97) * 0.13
+	var k := clampf(1.0 - item.reveal_left / 0.35, 0.0, 1.0)
+	var hop := roundf(sin(k * PI) * ITEM_HOP) if item.reveal_left > 0.0 else (1.0 if fmod(_clock + phase, 1.2) < 0.6 else 0.0)
+	var tint := Color.WHITE
+	if item.life_left < 3.0:
+		# Running out: blinks, faster and faster.
+		var period := lerpf(0.12, 0.45, clampf(item.life_left / 3.0, 0.0, 1.0))
+		if fmod(item.life_left, period) < period * 0.45:
+			tint = Color(1, 1, 1, 0.25)
+	var strong := LobangItem.is_strong(item.kind)
+	_ellipse(ci, p.x + 0.5, p.y + 8.5, 6.0 - minf(hop, 6.0) * 0.4, 1.4, Color(0, 0, 0, 0.35 * tint.a))
+	if strong and item.reveal_left <= 0.0:
+		_ring(ci, p + Vector2(0.5, 0.5 - hop), 9.0, Color(COL.G, (0.25 + 0.15 * sin((_clock + phase) * 5.0)) * tint.a))
+	var g := int(fmod(_clock + phase, 1.8) / 0.07)
+	_frame(ci, name, g if g < s.n else 0, Vector2(p.x - 8, p.y - 8 - hop), false, tint)
+	if item.reveal_left > 0.0 and k < 0.4:
+		# Out it pops, with a white flash.
+		var r := 3.0 + k * 20.0
+		for a in 4:
+			var d := Vector2.from_angle(a * PI / 2.0 + PI / 4.0)
+			_r(ci, p.x + d.x * r, p.y - 4 + d.y * r, 1, 1, Color(COL.W, 1.0 - k * 2.5))
+	elif strong and int((_clock + phase) * 3.0) % 4 == 0:
+		var a2 := floorf((_clock + phase) * 3.0) * 2.1
+		var tw := (p + Vector2.from_angle(a2) * 7.0 - Vector2(0, hop)).round()
+		_r(ci, tw.x - 1, tw.y, 3, 1, Color(COL.W, 0.9 * tint.a))
+		_r(ci, tw.x, tw.y - 1, 1, 3, Color(COL.W, 0.9 * tint.a))
+
+
+## Fallback when the item images are missing: a dark disc with a grey (weak) or gold (strong) ring and the short label.
+func _draw_item_plain(ci: CanvasItem, item: LobangItem) -> void:
 	if item.life_left < 3.0 and fmod(item.life_left, 0.4) < 0.2:
 		return
 	var p := (item.position * 0.5).round()
@@ -1020,10 +1503,18 @@ func _draw_actors() -> void:
 		Cement.draw_splash_floor(ci, sp.rect, _clock - sp.t, sp.seed)
 	for puff in _puffs:
 		_frame(ci, "fx_dust", int((_clock - puff.t) / PUFF_LIFE * 3.99), puff.at - Vector2(5, 8), puff.flip)
+	for sk in _streaks:
+		var u: float = (_clock - sk.t) / STREAK_LIFE
+		var tail: Vector2 = (sk.at + sk.dir * (6.0 + 6.0 * u)).round()
+		_line(ci, sk.at, tail, Color(ITEM_COL[0], 0.9 * (1.0 - u)))
+		_line(ci, sk.at + Vector2(0, 1), tail + Vector2(0, 1), Color(ITEM_COL[0].darkened(0.4), 0.6 * (1.0 - u)))
+	for player: LobangPlayer in m.players:
+		if player.magnet_left > 0.0:
+			_draw_magnet_field(ci, player)
 	if not m.ui.overlay.visible:
-		for player: LobangPlayer in m.players:
-			if player.charging:
-				player.draw_bang_preview(ci, player.position * 0.5, 0.5)
+		for i in 2:
+			if m.players[i].charging:
+				_draw_aim(ci, m.players[i], i)
 	# Floor-level marks first: the other frame of each corner door, slot warnings.
 	for door in arena.corner_doors:
 		var other: Rect2 = door.frames[1 - int(door.index)]
@@ -1039,6 +1530,10 @@ func _draw_actors() -> void:
 	var list: Array = []
 	var snapshot = m.online.snapshot
 	var walls: Array = snapshot.wall_view.get_children() if snapshot.active else arena.walls
+	if Walls.style == 1:
+		_draw_standing_shadows(ci, walls)
+	elif Cement.look >= 2:
+		_draw_shadows(ci, walls)
 	for wall: LobangWall in walls:
 		var standing := wall.alive and (wall.blocks() or wall.kind == LobangWall.Kind.GATE)
 		if standing:
@@ -1075,6 +1570,37 @@ func _draw_actors() -> void:
 	list.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
 	for entry in list:
 		(entry[1] as Callable).call()
+
+
+## B and C: every standing wall casts a shadow on the floor, drawn before anything stands up so nothing sits under it.
+func _draw_shadows(ci: CanvasItem, walls: Array) -> void:
+	for wall: LobangWall in walls:
+		if wall.alive and wall.blocks():
+			for piece in wall.pieces:
+				Cement.shadow(ci, _a(piece))
+			var grates = wall.get("grates")
+			if grates != null:
+				for grate: Rect2 in grates:
+					Cement.shadow(ci, _a(grate))
+	for rect: Rect2 in arena.low_walls:
+		var r := _a(rect)
+		if r.size.x >= r.size.y:
+			Cement.shadow(ci, Rect2(r.position.x, r.position.y + floorf(r.size.y / 2.0) - 4, r.size.x, 8), 2.0)
+		else:
+			Cement.shadow(ci, Rect2(r.position.x + floorf(r.size.x / 2.0) - 4, r.position.y, 8, r.size.y), 2.0)
+
+
+func _draw_standing_shadows(ci: CanvasItem, walls: Array) -> void:
+	for wall: LobangWall in walls:
+		if wall.alive and wall.blocks():
+			for piece in wall.pieces:
+				Walls.shadow(ci, _a(piece))
+			var grates = wall.get("grates")
+			if grates != null:
+				for grate: Rect2 in grates:
+					Walls.shadow(ci, _a(grate))
+	for rect: Rect2 in arena.low_walls:
+		Walls.shadow(ci, _a(rect), 2.0)
 
 
 ## A conveyor belt: steel rails, a drum at each end, and a dark belt with gold arrows that runs at the belt's real speed.
@@ -1116,6 +1642,9 @@ func _draw_belt(ci: CanvasItem, strip: Dictionary) -> void:
 
 func _draw_low_wall(ci: CanvasItem, rect: Rect2) -> void:
 	var r := _a(rect)
+	if Walls.style == 1:
+		Walls.hatch(ci, r, _clock)
+		return
 	_low(ci, r.position.x, r.position.y, r.size.x, r.size.y)
 
 
@@ -1152,7 +1681,8 @@ func _draw_top() -> void:
 	for frag in m.debris.fragments:
 		var p: Vector2 = (frag.pos as Vector2) * 0.5
 		var age := 1.0 - clampf(frag.left / maxf(m.debris.life, 0.01), 0.0, 1.0)
-		_frame(ci, "hard_chunk" if frag.get("art_kind", "cement") == "hard" else "cement_chunk", int(age * 3.99), p - Vector2(3, 3))
+		var chunk_kind: String = frag.get("art_kind", "cement")
+		_frame(ci, chunk_kind + "_chunk" if chunk_kind in ["hard", "glass"] else "cement_chunk", int(age * 3.99), p - Vector2(3, 3))
 	for spark in _sparks:
 		_frame(ci, "fx_spark", int((_clock - spark.t) / SPARK_LIFE * 1.99), spark.at - Vector2(5, 5))
 	# Blasts: a pixel ring (fan or full circle) and the pixel word.
@@ -1192,22 +1722,40 @@ func _draw_top() -> void:
 	for player: LobangPlayer in m.players:
 		var kind: String = SPRITE[player.kind]
 		var p := (player.position * 0.5).round()
-		if not m.ui.overlay.visible:
+		if not m.ui.overlay.visible and not player.charging:
 			player.draw_facing_arrow(ci, player.position * 0.5, 0.5)
 		if player.charging:
 			_frame(ci, "chargebar", int(player.charge_time / 0.05), Vector2(p.x - 22, p.y - CENTER_ROW[kind] - 6))
-		var tags: Array[String] = []
-		if player.shoes_left > 0.0:
-			tags.append("SPD %d" % ceili(player.shoes_left))
-		if player.magnet_left > 0.0:
-			tags.append("MAG %d" % ceili(player.magnet_left))
 		if player.full_ready:
-			tags.append("FULL")
+			_crackle(ci, player)
+		# Items in effect: icon and seconds left under the body.
+		var tags: Array = []
+		if player.shoes_left > 0.0:
+			tags.append([0, str(ceili(player.shoes_left))])
+		if player.magnet_left > 0.0:
+			tags.append([1, str(ceili(player.magnet_left))])
+		if player.full_ready:
+			tags.append([2, ""])
 		if player.shield_left > 0.0:
-			tags.append("SHLD %d" % ceili(player.shield_left))
+			tags.append([3, str(ceili(player.shield_left))])
 		if not tags.is_empty():
-			var line := "  ".join(tags)
-			_r(ci, p.x - _text_w(line) / 2.0 - 2, p.y + 10, _text_w(line) + 4, 9, Color(K, 0.7))
-			_text(ci, line, p.x - _text_w(line) / 2.0, p.y + 12, COL.w)
+			var tw := -2
+			for tag in tags:
+				tw += 10 + (_text_w(tag[1]) + 1 if tag[1] != "" else 0) + 2
+			var tx := roundf(p.x - tw / 2.0)
+			var ty := p.y + 10
+			_r(ci, tx - 2, ty - 1, tw + 4, 12, Color(K, 0.7))
+			for tag in tags:
+				_frame(ci, "item_icons", tag[0], Vector2(tx, ty))
+				tx += 10
+				if tag[1] != "":
+					_text(ci, tag[1], tx, ty + 3, COL.w)
+					tx += _text_w(tag[1]) + 1
+				tx += 2
+	_draw_gets(ci)
+	_draw_shatters(ci)
+	if Walls.style == 1:
+		for i in 2:
+			_xray(ci, i)
 	for i in 2:
 		_draw_daze(ci, i)
