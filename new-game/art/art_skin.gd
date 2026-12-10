@@ -10,6 +10,7 @@ const Cement := preload("res://art/art_cement.gd")
 const Walls := preload("res://art/art_walls.gd")
 const SpaceCast := preload("res://art/art_cast.gd")
 const Lava := preload("res://art/art_lava.gd")
+const Aim := preload("res://art/art_aim.gd")
 const Planet := preload("res://art/art_planet.gd")
 const IMG := "res://art/img/"
 const SND := "res://art/snd/"
@@ -58,6 +59,9 @@ var arena: LobangArena
 var _floor_sprite: Sprite2D
 var _lava_sprite: Sprite2D
 var _lava_bubbles: Array = []
+## Floor-level effects (belts, rubble, puffs, aim rings...), then the two aim strips (shader, art_aim.gd), then actors.
+var _floor_fx: Node2D
+var _aims: Array[Node2D] = []
 var _actors: Node2D
 var _top: Node2D
 var _floor_key := ""
@@ -130,6 +134,17 @@ func setup(game: Node2D) -> void:
 	_lava_sprite.material = Lava.make_material()
 	_lava_sprite.visible = false
 	add_child(_lava_sprite)
+	_floor_fx = Node2D.new()
+	_floor_fx.scale = Vector2(2, 2)
+	_floor_fx.draw.connect(_draw_floor_fx)
+	add_child(_floor_fx)
+	for i in 2:
+		var aim := Node2D.new()
+		aim.scale = Vector2(2, 2)
+		aim.material = Aim.make_material()
+		aim.draw.connect(_draw_aim_strip.bind(i))
+		add_child(aim)
+		_aims.append(aim)
 	_actors = Node2D.new()
 	_actors.scale = Vector2(2, 2)
 	_actors.draw.connect(_draw_actors)
@@ -183,6 +198,9 @@ func _process(delta: float) -> void:
 	_watch_events(delta)
 	if _lava_sprite.visible:
 		(_lava_sprite.material as ShaderMaterial).set_shader_parameter("t", Lava.phase(_clock))
+	_floor_fx.queue_redraw()
+	for aim in _aims:
+		aim.queue_redraw()
 	_actors.queue_redraw()
 	_top.queue_redraw()
 
@@ -392,19 +410,27 @@ func _white(name: String) -> Texture2D:
 
 
 ## BANG aim (user 12-10, after a reference picture: a glowing strip, not the old fan; the BANG is a straight line now).
-## A see-through strip as wide as the fighter's line, from where the lunge starts to where it stops, brighter towards the
-## front, with cut corners and a small V point at the farthest reach (lunge end + own radius), a thin inner line, and a
-## faint circle at the farthest a full charge reaches. It grows with the charge. Colours follow the charge bar: team
-## colour, PERFECT cyan flashing white, full amber, red flashing before a misfire. Numbers are the hit lab's (12-10):
-## width 40 / 56 / 80, full-charge reach 350 / 280 / 230, a tap 80. With the line BANG in the game (graybox v9: it has
-## strip_reach), the player's own numbers are used: lunge_distance(f * full_charge_time), strip_reach(f), bang_width.
+## The aim strip, solid pixels only (12-11: the user picked the dither strip with warning-stripe edge bands from the
+## pixel mockups). It is as wide as the fighter's line, from where the lunge starts to where it stops, with cut corners
+## and an arrowhead at the farthest reach (lunge end + own radius); a dotted ring with a brighter arc shows the farthest a
+## full charge reaches. Each tier has a four-tone ramp (E dark, D, M, L light), the same tiers as the charge bar: team
+## colour, PERFECT cyan flashing white, full amber, red flashing before a misfire. The strip's pixels (dither, rim,
+## arrowhead, warning-stripe edge bands) come from a shader, art_aim.gd; the ring is drawn here.
+## Numbers are the hit lab's (12-10): width 40 / 56 / 80, full-charge reach 350 / 280 / 230, a tap 80. With the line
+## BANG in the game (graybox v9: it has strip_reach), the player's own numbers are used: lunge_distance(f *
+## full_charge_time), strip_reach(f), bang_width.
 const AIM := {"agile": {"width": 40.0, "dash": 220.0}, "mid": {"width": 56.0, "dash": 150.0}, "heavyA": {"width": 80.0, "dash": 100.0}}
 const AIM_BASE := 30.0
 const AIM_TIP := Vector2(50.0, 130.0)
-const AIM_BANDS := 8
-## The light running up the aim strip: seconds per run, and how long its glow is (art px).
+## The light running up the aim strip: seconds per run, and how far past the tip it runs on (art px).
 const AIM_SWEEP_TIME := 0.7
 const AIM_SWEEP_LEN := 12.0
+## Four-tone ramps (E, D, M, L) for the tiers that are not the team colour (TEAMS has the team ramps).
+const AIM_RAMPS := {
+	"full": [Color("#4a2e0c"), Color("#c98a2b"), Color("#ffcd53"), Color("#ffe48a")],
+	"perfect": [Color("#1b4f5e"), Color("#2fa3b8"), Color("#80edff"), Color("#e6fdff")],
+	"red": [Color("#4a1210"), Color("#8a2a22"), Color("#e0483f"), Color("#ff7a6e")],
+}
 ## Line BANG (gameplay v9): white flash for the first part of the blast, how far the front pushes on (art px), speed
 ## lines and sparks. The loot lock blink speed matches the graybox.
 const BEAM_FLASH := 0.12
@@ -443,104 +469,65 @@ func _aim_width(player: LobangPlayer) -> float:
 	return w if w != null else AIM[SPRITE[player.kind]].width
 
 
-func _draw_aim(ci: CanvasItem, player: LobangPlayer, i: int) -> void:
+func _aim_shows(i: int) -> bool:
+	return m.players[i].charging and not m.ui.overlay.visible
+
+
+## Player i's aim strip this frame, in art px: where it starts (o, a pixel centre) and points (d), how far the body,
+## the lunge (length) and the tip (tipl) reach, half its width (hw), the cut corners, the arrowhead's half width, where
+## the dither starts, where the running light is, the edge band width (em, 0 while no edge struggle can start), how far
+## the stripes have rolled, the tier's ramp [E, D, M, L], the farthest a full charge reaches (full) and a rect that
+## holds it all.
+func _aim_params(player: LobangPlayer, i: int) -> Dictionary:
 	var o := (player.position * 0.5).round() + Vector2(0.5, 0.5)
 	var d := player.facing.normalized() if player.facing.length() > 0.01 else Vector2.RIGHT
 	var n := d.orthogonal()
 	var f := player.charge_fraction()
 	var body := _aim_tip(player, f) * 0.5
 	var length := _aim_reach(player, f) * 0.5
-	var full := _aim_reach(player, 1.0) * 0.5 + _aim_tip(player, 1.0) * 0.5 - body
 	var hw := _aim_width(player) * 0.25
-	var c: Color = TEAMS[i].M
+	var team: Dictionary = TEAMS[i]
+	var ramp: Array = [team.E, team.D, team.M, team.L]
 	var flash := false
 	if player.charge_time >= player.overcharge_time * 0.9:
-		c = COL.r
+		ramp = AIM_RAMPS.red.duplicate()
 		flash = int(_clock * 12.0) % 2 == 0
 	elif player.in_perfect():
-		c = COL.u
+		ramp = AIM_RAMPS.perfect.duplicate()
 		flash = int(_clock * 16.0) % 2 == 0
 	elif player.charge_time >= player.full_charge_time:
-		c = COL.G
-	var lit: Color = COL.W if flash else c.lightened(0.55)
-	# The farthest a full charge reaches: a faint ring, a little brighter where you aim.
-	_ring(ci, o, full + body, Color(c, 0.13))
-	_ring(ci, o, full + body, Color(c, 0.45), d.angle() - 0.22, 0.44)
-	# The strip: bands brighter towards the front, and a glow running up it.
-	var cut := minf(hw * 0.6, 5.0)
-	var a := o - n * hw
-	var b := o + n * hw
-	var poly := PackedVector2Array([a, b, b + d * (length - cut), o + d * length + n * (hw - cut), o + d * length - n * (hw - cut), a + d * (length - cut)])
-	_fill_strip(ci, poly, o, d, length, c, -INF)
-	var tip := o + d * (length + body)
-	var v1 := o + d * length + n * minf(3.0, hw - cut)
-	var v2 := o + d * length - n * minf(3.0, hw - cut)
-	# A light runs up the strip all the way into the V point (12-10: it used to stop short of it), the same speed
-	# whatever the length; the point lights up as it arrives.
-	var reach := length + body
-	var run := fmod(_clock / AIM_SWEEP_TIME, 1.0) * (reach + AIM_SWEEP_LEN)
-	var whole := PackedVector2Array([a, b, b + d * (length - cut), o + d * length + n * (hw - cut), v1, tip, v2, o + d * length - n * (hw - cut), a + d * (length - cut)])
-	for k in 3:
-		var from := run - AIM_SWEEP_LEN * (3 - k) / 3.0
-		var part := _clip_slab(whole, o, d, from, from + AIM_SWEEP_LEN / 3.0)
-		if part.size() >= 3:
-			_fill_poly(ci, part, Color(lit, 0.10 + 0.14 * k))
-	var arrived := run >= length - 1.0 and run <= reach + AIM_SWEEP_LEN
-	# Its edges: the sides (from the body out), the cut corners, and the end with its V point.
-	var outline := [a + d * body, a + d * (length - cut), o + d * length - n * (hw - cut), v2, tip, v1, o + d * length + n * (hw - cut), b + d * (length - cut), b + d * body]
-	for k in outline.size() - 1:
-		_line(ci, (outline[k] as Vector2).floor(), (outline[k + 1] as Vector2).floor(), Color(lit, 0.95))
-	_fill_poly(ci, PackedVector2Array([v1, tip, v2]), Color(COL.W if arrived else lit, 1.0 if arrived else 0.9))
-	# v3.4: the edge band (gameplay edge_margin each side): a dashed line along each side, once the charge is strong
-	# enough for an edge hit to start a struggle.
+		ramp = AIM_RAMPS.full.duplicate()
+	if flash:
+		ramp[3] = COL.W
+	var em := 0.0
 	var margin = m.get("edge_margin")
 	if margin != null and m.get("edge_struggles") and (player.in_perfect() or f >= player.medium_power):
-		var em: float = float(margin) * 0.5
-		for sgn in [-1.0, 1.0]:
-			var side: Vector2 = n * (hw + em) * sgn
-			var steps := int((length - body) / 3.0)
-			for k in steps:
-				if (k + int(_clock * 10.0)) % 2 == 0:
-					var q := (o + side + d * (body + k * 3.0)).floor()
-					ci.draw_rect(Rect2(q, Vector2(2, 1) if absf(d.x) > absf(d.y) else Vector2(1, 2)), Color(lit, 0.55))
-	if arrived:
-		var spark := (tip + d * (1.0 + 3.0 * clampf((run - length) / maxf(body + AIM_SWEEP_LEN, 1.0), 0.0, 1.0))).floor()
-		ci.draw_rect(Rect2(spark, Vector2.ONE), Color(COL.W, 0.9))
-	# A thin line inside the end, like the reference's trim.
-	if hw >= 7.0 and length > cut + 8.0:
-		var inner := [o + d * (length - cut - 4.0) - n * (hw - 3.0), o + d * (length - 4.0) - n * (hw - cut - 2.0), o + d * (length - 3.0),
-				o + d * (length - 4.0) + n * (hw - cut - 2.0), o + d * (length - cut - 4.0) + n * (hw - 3.0)]
-		for k in inner.size() - 1:
-			_line(ci, (inner[k] as Vector2).floor(), (inner[k + 1] as Vector2).floor(), Color(lit, 0.45))
+		em = float(margin) * 0.5
+	var tipl := length + body
+	var side := hw + em + 2.0
+	var box := Rect2(o, Vector2.ZERO)
+	for corner in [o - d * 2.0 - n * side, o - d * 2.0 + n * side, o + d * (tipl + 2.0) - n * side, o + d * (tipl + 2.0) + n * side]:
+		box = box.expand(corner)
+	return {"o": o, "d": d, "body": body, "length": length, "tipl": tipl, "hw": hw, "cut": minf(hw * 0.6, 5.0), "head": minf(hw - 1.0, 6.0),
+			"start": body * 0.6, "run": fmod(_clock / AIM_SWEEP_TIME, 1.0) * (tipl + AIM_SWEEP_LEN) - AIM_SWEEP_LEN * 0.5,
+			"em": em, "roll": _clock * Aim.STRIPE_SPEED, "ramp": ramp,
+			"full": _aim_reach(player, 1.0) * 0.5 + _aim_tip(player, 1.0) * 0.5 - body,
+			"rect": Rect2(box.position.floor() - Vector2.ONE, box.size.ceil() + Vector2(3, 3))}
 
 
-## Fills a convex polygon on whole art pixels in bands along `d` from `o` (brighter towards `length`), plus a brighter
-## band where `sweep` is. One rect per run of a row, so it stays cheap.
-func _fill_strip(ci: CanvasItem, poly: PackedVector2Array, o: Vector2, d: Vector2, length: float, c: Color, sweep: float) -> void:
-	var band_len := maxf(length / AIM_BANDS, 1.0)
-	var ymin := INF
-	var ymax := -INF
-	for q in poly:
-		ymin = minf(ymin, q.y)
-		ymax = maxf(ymax, q.y)
-	for y in range(floori(ymin), ceili(ymax)):
-		var span := _row_span(poly, y + 0.5)
-		if span.x >= span.y:
-			continue
-		var x := span.x
-		while x < span.y:
-			var along := (x + 0.5 - o.x) * d.x + (y + 0.5 - o.y) * d.y
-			var band := clampi(int(along / band_len), 0, AIM_BANDS - 1)
-			var nx := span.y
-			if absf(d.x) > 0.001:
-				var edge := (band + (1 if d.x > 0.0 else 0)) * band_len
-				nx = clampf(ceilf((edge - (y + 0.5 - o.y) * d.y) / d.x + o.x - 0.5), x + 1.0, span.y)
-			var t := (band + 0.5) / AIM_BANDS
-			var alpha := 0.07 + 0.24 * t * t
-			if absf((band + 0.5) * band_len - sweep) < band_len:
-				alpha += 0.1
-			ci.draw_rect(Rect2(x, y, nx - x, 1), Color(c, alpha))
-			x = nx
+## The farthest a full charge reaches: a dotted ring, a brighter arc where you aim.
+func _draw_aim_ring(ci: CanvasItem, a: Dictionary) -> void:
+	_ring(ci, a.o, a.full + a.body, a.ramp[1], 0.0, TAU, 2)
+	_ring(ci, a.o, a.full + a.body, a.ramp[2], (a.d as Vector2).angle() - 0.22, 0.44)
+
+
+## The strip itself: one rect over it, the shader (art_aim.gd) picks every pixel.
+func _draw_aim_strip(i: int) -> void:
+	if m == null or not _aim_shows(i):
+		return
+	var a := _aim_params(m.players[i], i)
+	Aim.apply(_aims[i].material as ShaderMaterial, a)
+	_aims[i].draw_rect(a.rect, Color.WHITE)
 
 
 ## Fills a convex polygon with a 4×4 ordered dither: `level` 0 draws nothing, 0.5 every other pixel, 1 all of them.
@@ -561,26 +548,6 @@ func _fill_dither(ci: CanvasItem, poly: PackedVector2Array, c: Color, level: flo
 				here *= 0.35 + 0.65 * clampf(((x + 0.5 - o.x) * d.x + (y + 0.5 - o.y) * d.y) / length, 0.0, 1.0)
 			if BAYER[(y & 3) * 4 + (x & 3)] < roundi(here * 16.0):
 				ci.draw_rect(Rect2(x, y, 1, 1), c)
-
-
-## The part of a convex polygon between `from` and `to` along `d` from `o` (Sutherland-Hodgman, two cuts).
-static func _clip_slab(poly: PackedVector2Array, o: Vector2, d: Vector2, from: float, to: float) -> PackedVector2Array:
-	var out := poly
-	for cut in [[from, 1.0], [to, -1.0]]:
-		var src := out
-		out = PackedVector2Array()
-		for k in src.size():
-			var a := src[k]
-			var b := src[(k + 1) % src.size()]
-			var da: float = ((a - o).dot(d) - cut[0]) * cut[1]
-			var db: float = ((b - o).dot(d) - cut[0]) * cut[1]
-			if da >= 0.0:
-				out.append(a)
-			if (da >= 0.0) != (db >= 0.0):
-				out.append(a.lerp(b, da / (da - db)))
-		if out.size() < 3:
-			return PackedVector2Array()
-	return out
 
 
 func _fill_poly(ci: CanvasItem, poly: PackedVector2Array, c: Color) -> void:
@@ -2069,10 +2036,11 @@ func _draw_item_plain(ci: CanvasItem, item: LobangItem) -> void:
 
 # ---------------------------------------------------------------- the two layers
 
-func _draw_actors() -> void:
-	var ci := _actors
+## Floor level, under the aim strips: moving belts, then rubble and fallen bricks, dust, streaks, magnet fields and the
+## aim rings. (Redrawn before the aims and _actors each frame, in that order.)
+func _draw_floor_fx() -> void:
+	var ci := _floor_fx
 	_track_loose()
-	# Floor level: moving belts, then rubble and fallen bricks.
 	for strip in arena.strips:
 		if strip.get("belt", false):
 			_draw_belt(ci, strip)
@@ -2096,10 +2064,13 @@ func _draw_actors() -> void:
 	for player: LobangPlayer in m.players:
 		if player.magnet_left > 0.0:
 			_draw_magnet_field(ci, player)
-	if not m.ui.overlay.visible:
-		for i in 2:
-			if m.players[i].charging:
-				_draw_aim(ci, m.players[i], i)
+	for i in 2:
+		if _aim_shows(i):
+			_draw_aim_ring(ci, _aim_params(m.players[i], i))
+
+
+func _draw_actors() -> void:
+	var ci := _actors
 	for blast in m.effects.get_children():
 		if _is_beam(blast):
 			_draw_beam(ci, blast, (blast.position * 0.5).round(), clampf(blast.age / LobangBang.DURATION, 0.0, 1.0), true)

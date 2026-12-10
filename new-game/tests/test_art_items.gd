@@ -37,6 +37,7 @@ func _initialize() -> void:
 	await frames(5)
 	await _items()
 	_aim()
+	await _aim_bands()
 	await _walls()
 	await _beam_and_locks()
 	print("art items test: %d failure(s)" % failures)
@@ -81,6 +82,41 @@ func _aim() -> void:
 		check(is_equal_approx(w, want[kind][0]), "aim width %d for %s" % [w, kind])
 		check(absf(full - want[kind][1]) < 1.0, "full-charge reach %d for %s" % [full, kind])
 		check(absf(tap - 80.0) < 1.0, "tap reach 80 for %s" % kind)
+
+
+## 12-11: the aim strip is a shader (art_aim.gd), one rect per player; the warning-stripe edge bands show from a
+## medium charge on, and the strip takes the charge bar's tier colours.
+func _aim_bands() -> void:
+	var p1: LobangPlayer = m.players[0]
+	p1.apply_kind(LobangCharacters.Kind.BALANCED)
+	p1.facing = Vector2(1, -0.4).normalized()
+	p1.charging = true
+	p1.charge_time = 0.05
+	await frames(3)
+	check(skin._aims.size() == 2 and skin._aims[0].material is ShaderMaterial, "each player has an aim layer with the strip shader")
+	check(skin._aims[0].get_index() > skin._floor_fx.get_index() and skin._aims[1].get_index() < skin._actors.get_index(), "aim strips sit between the floor effects and the actors")
+	var a: Dictionary = skin._aim_params(p1, 0)
+	check(a.em == 0.0, "a tap shows no edge bands")
+	check(a.ramp[2] == skin.TEAMS[0].M, "a tap uses the team colours")
+	var mat: ShaderMaterial = skin._aims[0].material
+	check(mat.get_shader_parameter("len") == a.length and mat.get_shader_parameter("em") == 0.0, "the shader gets the strip's numbers")
+	for at in [0.6, 1.0]:
+		p1.charge_time = p1.full_charge_time * at
+		await frames(3)
+		a = skin._aim_params(p1, 0)
+		check(is_equal_approx(a.em, m.edge_margin * 0.5), "edge bands %d art px at %d%% charge" % [a.em, at * 100])
+		var n: Vector2 = (a.d as Vector2).orthogonal()
+		var reach: float = a.hw + a.em
+		var holds := true
+		for corner in [a.o + a.d * a.body + n * reach, a.o + a.d * a.body - n * reach, a.o + a.d * (a.length - a.cut) + n * reach, a.o + a.d * a.tipl]:
+			holds = holds and (a.rect as Rect2).has_point(corner)
+		check(holds, "the shader rect holds the strip, its arrowhead and both bands")
+		check(is_equal_approx(mat.get_shader_parameter("em"), a.em), "the shader gets the band width")
+	p1.charge_time = p1.full_charge_time
+	check(skin._aim_params(p1, 0).ramp[2] == skin.AIM_RAMPS.full[2] or p1.in_perfect(), "full charge turns the strip amber")
+	p1.charge_time = p1.overcharge_time * 0.95
+	check(skin._aim_params(p1, 0).ramp[0] == skin.AIM_RAMPS.red[0], "about to misfire turns it red")
+	p1.charging = false
 
 
 func _walls() -> void:
