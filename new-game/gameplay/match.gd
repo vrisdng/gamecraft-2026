@@ -6,6 +6,8 @@ const BANG := preload("res://gameplay/bang.tscn")
 ## Contract: extends Node, func setup(match, player), func think(delta) called every physics frame before players move.
 const BOT_BRAIN := "res://bot/bot_brain.gd"
 
+## Lava or a falling pod hit someone (cause "lava" / "cargo").
+signal player_hurt(player: LobangPlayer, cause: String)
 ## beam: (how far the strip runs back from point, how far it runs on, its width); all zero for a round blast.
 signal blast_shown(point: Vector2, radius: float, color: Color, caption: String, facing: Vector2, beam: Vector3)
 
@@ -42,6 +44,10 @@ signal struggle_ended(attacker: LobangPlayer, victim: LobangPlayer, attacker_won
 ## own BANG and the two strips meet with no wall between, or a Heavy's ram meets the other's dash: both mash it out
 ## the same way. Both BANGs have to be medium or stronger (taps keep the old CLASH: both knocked apart). Whoever wins
 ## lands their own BANG on the other (struggle_knock, struggle_stun, every part drops); a draw is the old CLASH.
+## The restless planet (user 12-10, gameplay/hazards.gd): lava pits erupt now and then and throw lava onto the floor,
+## and cargo pods fall from orbit instead of the level's fixed item crates. Numbers on the Hazards node.
+@export var lava_eruptions := true
+@export var cargo_drops := true
 @export var clash_struggles := true
 @export var clash_gap := 18.0
 ## The struggle going on, or empty: attacker, victim, area, power, perfect, force, t (from -struggle_intro), tug
@@ -50,6 +56,7 @@ signal struggle_ended(attacker: LobangPlayer, victim: LobangPlayer, attacker_won
 var struggle := {}
 ## The last struggle, kept after it ends (the art reads clash and the winner from it).
 var struggle_last := {}
+var hazards: LobangHazards
 var _struggle_label: Label
 
 ## Rocket parts to build (12-09: the gold is now spaceship wreckage). Every part banked adds a piece to the rocket in
@@ -131,6 +138,10 @@ var items: Node2D
 func _ready() -> void:
 	debris = LobangDebris.new()
 	$World.add_child(debris)
+	hazards = LobangHazards.new()
+	hazards.name = "Hazards"
+	hazards.setup(self)
+	$World.add_child(hazards)
 	items = Node2D.new()
 	items.name = "Items"
 	$World.add_child(items)
@@ -271,6 +282,7 @@ func _physics_process(delta: float) -> void:
 	_separate_players(before)
 
 	_resolve_pending(delta)
+	hazards.step(delta)
 	var blocked: Array[Vector3] = []
 	for player in players:
 		blocked.append(Vector3(player.position.x, player.position.y, player.body_radius))
@@ -383,6 +395,7 @@ func start_match() -> void:
 			container.remove_child(child)
 			child.queue_free()
 	arena.reset()
+	hazards.reset()
 	for wall in arena.walls:
 		wall.broken.connect(_on_wall_broken)
 	debris.clear()

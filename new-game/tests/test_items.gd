@@ -43,6 +43,8 @@ func item_at(m, kind: int, at: Vector2):
 
 func _initialize() -> void:
 	var m = load("res://main.tscn").instantiate()
+	m.cargo_drops = false  # v3.5: tests the level as built (fixed crates, no lava bursts)
+	m.lava_eruptions = false
 	root.add_child(m)
 	await process_frame
 	var A = m.arena

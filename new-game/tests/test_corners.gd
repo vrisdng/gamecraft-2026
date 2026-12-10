@@ -125,6 +125,8 @@ func walk(kind: int, start: Vector2, key: String, n: int) -> Dictionary:
 	return {"at": p.position, "fell": home}
 func _initialize() -> void:
 	m = load("res://main.tscn").instantiate()
+	m.cargo_drops = false  # v3.5: this test checks the level as built (its fixed crates, no lava bursts)
+	m.lava_eruptions = false
 	root.add_child(m)
 	await frames(3)
 	m.arena.level_path = LEVEL

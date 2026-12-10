@@ -34,6 +34,8 @@ func gold(m) -> Array:
 
 func _initialize() -> void:
 	var m = load("res://main.tscn").instantiate()
+	m.cargo_drops = false  # v3.5: tests the level as built (fixed crates, no lava bursts)
+	m.lava_eruptions = false
 	root.add_child.call_deferred(m)
 	await process_frame
 	await process_frame

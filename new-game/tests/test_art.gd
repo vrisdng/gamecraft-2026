@@ -27,7 +27,7 @@ func _initialize() -> void:
 		check(skin._falls.is_empty(), "%s: starting a match doesn't leave a fall ghost" % path.get_file())
 		for i in 900:
 			await physics_frame
-		check(skin._floor_sprite.texture != null and skin._floor_sprite.texture.get_width() == int(m.arena.floor_rect.size.x / 2) + 24, "%s: floor art built (%d px wide)" % [path.get_file(), skin._floor_sprite.texture.get_width()])
+		check(skin._floor_sprite.texture != null and skin._floor_sprite.texture.get_width() == int(m.arena.floor_rect.size.x / 2) + 2 * (skin.Planet.MARGIN if skin._planet() else skin.M), "%s: floor art built (%d px wide)" % [path.get_file(), skin._floor_sprite.texture.get_width()])
 	# A pit fall.
 	m.arena.level_path = LobangLevels.LIST[0]
 	m.arena.build()

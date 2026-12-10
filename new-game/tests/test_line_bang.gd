@@ -39,6 +39,8 @@ func shot(p, power: float) -> Dictionary:
 func _initialize() -> void:
 	var K := LobangCharacters.Kind
 	var m = load("res://main.tscn").instantiate()
+	m.cargo_drops = false  # v3.5: tests the level as built (fixed crates, no lava bursts)
+	m.lava_eruptions = false
 	root.add_child(m)
 	await process_frame
 	m.arena.level_path = "res://levels/level_1.gd"

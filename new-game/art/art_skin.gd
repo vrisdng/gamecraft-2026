@@ -10,6 +10,7 @@ const Cement := preload("res://art/art_cement.gd")
 const Walls := preload("res://art/art_walls.gd")
 const SpaceCast := preload("res://art/art_cast.gd")
 const Lava := preload("res://art/art_lava.gd")
+const Planet := preload("res://art/art_planet.gd")
 const IMG := "res://art/img/"
 const SND := "res://art/snd/"
 const M := 12
@@ -113,6 +114,8 @@ func setup(game: Node2D) -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	for node in [arena, m.resources, m.items, m.effects, m.get_node("World/Players"), m.debris]:
 		node.visible = false
+	if m.get("hazards") != null:
+		m.hazards.visible = false
 	m.blast_sound.volume_db = -80.0
 	for player in m.players:
 		player._perfect_sound.volume_db = -80.0
@@ -136,7 +139,8 @@ func setup(game: Node2D) -> void:
 	_top.draw.connect(_draw_top)
 	add_child(_top)
 	Walls.floor_col = COL.floor
-	for name in ["bang_s", "bang_m", "bang_l", "bonk", "clash", "crumble", "fall", "gold", "hit", "perfect_go", "perfect_in", "respawn", "splat", "glass", "item_pop", "item_get", "item_get_big", "shield_break", "rocket_part", "rocket_full"]:
+	for name in ["bang_s", "bang_m", "bang_l", "bonk", "clash", "crumble", "fall", "gold", "hit", "perfect_go", "perfect_in", "respawn", "splat", "glass", "item_pop", "item_get", "item_get_big", "shield_break", "rocket_part", "rocket_full",
+			"rumble", "erupt", "lava_splat", "pod_fall", "pod_land", "pod_break"]:
 		if ResourceLoader.exists(SND + name + ".wav"):
 			_sounds[name] = load(SND + name + ".wav")
 	for i in 8:
@@ -148,6 +152,13 @@ func setup(game: Node2D) -> void:
 	m.gold_knocked_loose.connect(func(_p, _n) -> void: _play("hit"))
 	if m.has_signal("struggle_ended"):
 		m.struggle_ended.connect(_on_struggle_ended)
+	if m.get("hazards") != null:
+		var hz = m.hazards
+		hz.rumbled.connect(func(_pit: Rect2) -> void: _play("rumble", 1.0, -4.0))
+		hz.erupted.connect(_on_erupted)
+		hz.lava_landed.connect(_on_lava_landed)
+		hz.cargo_falling.connect(func(_r: Rect2) -> void: _play("pod_fall", 1.0, -8.0))
+		hz.cargo_landed.connect(_on_cargo_landed)
 	for i in 2:
 		_state[i] = {"phase": 0.0, "idle": 0.0, "last": m.players[i].position, "cues": m.players[i].perfect_cues, "anim": "", "anim_t": 0.0,
 				"slam_t": -9.0, "slam_n": Vector2.ZERO, "puff_t": 0.0, "puff_side": 1.0, "ram_t": -9.0, "over": Vector2.ZERO, "dazed": ""}
@@ -177,13 +188,14 @@ func _process(delta: float) -> void:
 
 # ---------------------------------------------------------------- sounds and events
 
-func _play(name: String, pitch := 1.0) -> void:
+func _play(name: String, pitch := 1.0, db := -6.0) -> void:
 	if not _sounds.has(name):
 		return
 	for speaker in _speakers:
 		if not speaker.playing:
 			speaker.stream = _sounds[name]
 			speaker.pitch_scale = pitch
+			speaker.volume_db = db
 			speaker.play()
 			return
 
@@ -242,7 +254,7 @@ func _watch_events(delta: float) -> void:
 				for piece in wall.pieces:
 					_splashes.append({"rect": _a(piece), "t": _clock, "wall": id, "seed": _seed(piece)})
 			else:
-				_play("glass" if _is_glass(wall) else "crumble")
+				_play("glass" if _is_glass(wall) else ("pod_break" if wall.kind == LobangWall.Kind.CRATE and _planet() else "crumble"))
 				_leave_rubble(wall)
 	_alive_walls = alive
 	_track_fragments()
@@ -805,6 +817,8 @@ func _leave_rubble(wall: LobangWall) -> void:
 			kind = "glass" if _is_glass(wall) else "cement"
 		LobangWall.Kind.THICK:
 			kind = "hard"
+		LobangWall.Kind.CRATE:
+			kind = "pod" if _planet() else ""
 	if kind == "":
 		return
 	for piece in wall.pieces:
@@ -1012,18 +1026,24 @@ static func _a(r: Rect2) -> Rect2:
 
 func _build_floor() -> void:
 	var fl := _a(arena.floor_rect)
-	var w := int(fl.size.x) + 2 * M
-	var h := int(fl.size.y) + 2 * M
-	var ox := int(fl.position.x) - M
-	var oy := int(fl.position.y) - M
+	# The restless planet (v3.5): alien soil in a rock frame, wide enough to fill the screen round the map.
+	var planet := _planet()
+	var mg := Planet.MARGIN if planet else M
+	var w := int(fl.size.x) + 2 * mg
+	var h := int(fl.size.y) + 2 * mg
+	var ox := int(fl.position.x) - mg
+	var oy := int(fl.position.y) - mg
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
 	img.fill(COL.bg)
-	# Floor: 16-pixel tiles in two shades, a faint dot at each corner.
-	for ty in range(0, int(fl.size.y), 16):
-		for tx in range(0, int(fl.size.x), 16):
-			var c: Color = COL.floor if ((tx + ty) / 16) % 2 else COL.floor2
-			img.fill_rect(Rect2i(M + tx, M + ty, mini(16, int(fl.size.x) - tx), mini(16, int(fl.size.y) - ty)), c)
-			img.set_pixel(M + tx, M + ty, COL.dot)
+	if planet:
+		Planet.paint_ground(img, Rect2i(mg, mg, int(fl.size.x), int(fl.size.y)))
+	else:
+		# Floor: 16-pixel tiles in two shades, a faint dot at each corner.
+		for ty in range(0, int(fl.size.y), 16):
+			for tx in range(0, int(fl.size.x), 16):
+				var c: Color = COL.floor if ((tx + ty) / 16) % 2 else COL.floor2
+				img.fill_rect(Rect2i(mg + tx, mg + ty, mini(16, int(fl.size.x) - tx), mini(16, int(fl.size.y) - ty)), c)
+				img.set_pixel(mg + tx, mg + ty, COL.dot)
 	var to_img := func(r: Rect2) -> Rect2i:
 		var a := _a(r)
 		return Rect2i(int(a.position.x) - ox, int(a.position.y) - oy, int(a.size.x), int(a.size.y))
@@ -1031,6 +1051,11 @@ func _build_floor() -> void:
 	var k := 0
 	for court: Rect2 in arena.courts:
 		var r: Rect2i = to_img.call(court)
+		if planet:
+			# A crash site (the space comic's scene): the wreck skidded in from the nearer side of the map.
+			Planet.crash_site(img, r, 1 if court.get_center().x > arena.center.x else -1, k * 17 + 3)
+			k += 1
+			continue
 		for yy in range(0, r.size.y, 8):
 			for xx in range(0, r.size.x, 8):
 				img.fill_rect(Rect2i(r.position.x + xx, r.position.y + yy, mini(8, r.size.x - xx), mini(8, r.size.y - yy)), Color("#211d14") if ((xx + yy) / 8) % 2 else Color("#1d1a12"))
@@ -1156,13 +1181,110 @@ func _build_floor() -> void:
 			var q: Vector2i = p + n
 			if not pit_mask.has(q):
 				_put(img, q.x, q.y, COL.pitRim)
-	# Outer steel frame.
+	# Outer steel frame (the planet has a cliff instead, painted with the ground).
+	if planet:
+		_floor_sprite.texture = ImageTexture.create_from_image(img)
+		_floor_sprite.position = Vector2(ox, oy) * 2.0
+		return
 	_img_steel(img, M - 8, M - 8, w - 2 * M + 16, 8)
 	_img_steel(img, M - 8, h - M, w - 2 * M + 16, 8)
 	_img_steel(img, M - 8, M - 8, 8, h - 2 * M + 16)
 	_img_steel(img, w - M, M - 8, 8, h - 2 * M + 16)
 	_floor_sprite.texture = ImageTexture.create_from_image(img)
 	_floor_sprite.position = Vector2(ox, oy) * 2.0
+
+
+# ---------------------------------------------------------------- the restless planet (v3.5)
+## Lava eruptions and cargo pods (gameplay/hazards.gd) drawn with art_planet.gd.
+const GEYSER_LIFE := 0.55
+const LAVA_SPLASH_LIFE := 0.45
+const IMPACT_LIFE := 0.6
+const POD_HOT := 1.6
+const POD_SCORCH := 8.0
+var _geysers: Array[Dictionary] = []
+var _lava_splashes: Array[Dictionary] = []
+var _impacts: Array[Dictionary] = []
+## Pods that came down this match: wall id -> {t, rect (art px)}.
+var _pod_landed := {}
+
+
+func _on_erupted(_group: Rect2) -> void:
+	_play("erupt", 1.0, -3.0)
+	for b in m.hazards.blobs:
+		if b.t < 0.05:
+			_geysers.append({"at": ((b.from as Vector2) * 0.5).round(), "t": _clock, "seed": randi() % 997})
+
+
+func _on_lava_landed(at: Vector2) -> void:
+	_lava_splashes.append({"at": (at * 0.5).round(), "t": _clock, "seed": randi() % 997})
+	_play("lava_splat", randf_range(0.9, 1.1), -6.0)
+
+
+func _on_cargo_landed(wall: LobangWall) -> void:
+	var r := _a(wall.pieces[0])
+	_pod_landed[wall.get_instance_id()] = {"t": _clock, "rect": r}
+	_impacts.append({"rect": r, "t": _clock, "seed": randi() % 997})
+	_play("pod_land", 1.0, -3.0)
+
+
+## Floor level (under walls and people): puddles, a rumbling pit, scorch round fresh pods, shadows and landing marks.
+func _draw_planet_floor(ci: CanvasItem) -> void:
+	var hz = m.get("hazards")
+	if hz == null or not _planet():
+		return
+	if not m.playing and hz.clock == 0.0:
+		_pod_landed.clear()
+	for sp in hz.splats:
+		Planet.puddle(ci, ((sp.at as Vector2) * 0.5).round(), hz.blob_radius * 0.5, sp.age / sp.life, int(sp.seed) % 997)
+	for r in hz.rumbles:
+		var pieces := []
+		for pr: Rect2 in hz._pit_pieces(r.pit):
+			pieces.append(_a(pr))
+		if not pieces.is_empty():
+			Planet.rumble(ci, pieces, 1.0 - r.left / r.total, _clock, int(r.pit.position.x))
+	for id in _pod_landed.keys():
+		var landed: Dictionary = _pod_landed[id]
+		var k := (_clock - float(landed.t)) / POD_SCORCH
+		if k >= 1.0:
+			continue
+		Planet.scorch(ci, landed.rect, k)
+	for f in hz.falling:
+		Planet.pod_warning(ci, _a(f.rect), f.t / f.total, _clock)
+	for b in hz.blobs:
+		Planet.target(ci, ((b.to as Vector2) * 0.5).round(), hz.blob_radius * 0.5, b.t / b.total, _clock)
+	_impacts = _impacts.filter(func(e: Dictionary) -> bool: return _clock - e.t < IMPACT_LIFE)
+	for e in _impacts:
+		Planet.pod_impact(ci, e.rect, (_clock - e.t) / IMPACT_LIFE, e.seed)
+
+
+## Above everything: lava columns, blobs in the air, pods coming down, splashes.
+func _draw_planet_top(ci: CanvasItem) -> void:
+	var hz = m.get("hazards")
+	if hz == null or not _planet():
+		return
+	_geysers = _geysers.filter(func(e: Dictionary) -> bool: return _clock - e.t < GEYSER_LIFE)
+	for g in _geysers:
+		Planet.geyser(ci, g.at, (_clock - g.t) / GEYSER_LIFE, g.seed)
+	for b in hz.blobs:
+		var now: Array = LobangHazards.blob_at(b)
+		var trail := []
+		for i in range(1, 7):
+			var past: Dictionary = b.duplicate()
+			past.t = maxf(0.0, b.t - i * 0.03)
+			var at: Array = LobangHazards.blob_at(past)
+			trail.append(((at[0] as Vector2) * 0.5 - Vector2(0, float(at[1]) * 0.5)).round())
+		Planet.blob(ci, ((now[0] as Vector2) * 0.5).round(), float(now[1]) * 0.5, trail, _clock)
+	for f in hz.falling:
+		var k: float = f.t / f.total
+		Planet.pod_falling(ci, _a(f.rect), pow(1.0 - k, 2.0) * 230.0, _clock)
+	_lava_splashes = _lava_splashes.filter(func(e: Dictionary) -> bool: return _clock - e.t < LAVA_SPLASH_LIFE)
+	for sp in _lava_splashes:
+		Planet.splash(ci, sp.at, (_clock - sp.t) / LAVA_SPLASH_LIFE, sp.seed)
+
+
+## The planet look (v3.5) comes with the space cast.
+static func _planet() -> bool:
+	return Planet.on and SpaceCast.on
 
 
 func _put(img: Image, x: int, y: int, c: Color) -> void:
@@ -1454,7 +1576,12 @@ func _draw_standing(ci: CanvasItem, wall: LobangWall, r: Rect2) -> bool:
 		LobangWall.Kind.THICK:
 			Walls.thick(ci, r, wall.hp, _seed(r))
 		LobangWall.Kind.CRATE:
-			Walls.crate(ci, r)
+			if _planet():
+				var landed: Dictionary = _pod_landed.get(wall.get_instance_id(), {})
+				var heat := 0.0 if landed.is_empty() else clampf(1.0 - (_clock - float(landed.t)) / POD_HOT, 0.0, 1.0)
+				Planet.pod(ci, r, heat, int(_clock * 2.0 + _seed(r) * 0.1) % 2 == 0)
+			else:
+				Walls.crate(ci, r)
 		LobangWall.Kind.SWING:
 			Walls.door(ci, r)
 		_:
@@ -1911,6 +2038,7 @@ func _draw_actors() -> void:
 		if strip.get("belt", false):
 			_draw_belt(ci, strip)
 	_draw_bubbles(ci)
+	_draw_planet_floor(ci)
 	if SpaceCast.on:
 		_draw_rockets(ci)
 	for r in _rubble:
@@ -2103,6 +2231,7 @@ func _draw_fall(ci: CanvasItem, fall: Dictionary) -> void:
 
 func _draw_top() -> void:
 	var ci := _top
+	_draw_planet_top(ci)
 	# Mud flying out of a wet wall, then flying bricks.
 	for sp in _splashes:
 		Cement.draw_splash_blobs(ci, sp.rect, _clock - sp.t, sp.seed)
@@ -2110,7 +2239,7 @@ func _draw_top() -> void:
 		var p: Vector2 = (frag.pos as Vector2) * 0.5
 		var age := 1.0 - clampf(frag.left / maxf(m.debris.life, 0.01), 0.0, 1.0)
 		var chunk_kind: String = frag.get("art_kind", "cement")
-		_frame(ci, chunk_kind + "_chunk" if chunk_kind in ["hard", "glass"] else "cement_chunk", int(age * 3.99), p - Vector2(3, 3))
+		_frame(ci, chunk_kind + "_chunk" if chunk_kind in ["hard", "glass", "pod"] else "cement_chunk", int(age * 3.99), p - Vector2(3, 3))
 	for spark in _sparks:
 		_frame(ci, "fx_spark", int((_clock - spark.t) / SPARK_LIFE * 1.99), spark.at - Vector2(5, 5))
 	# Blasts: a pixel ring (fan or full circle) and the pixel word.
