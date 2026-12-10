@@ -42,7 +42,9 @@ func _initialize() -> void:
 		var up: Dictionary = skin._sheet("rocket_up_" + team)
 		check(not lying.is_empty() and lying.w == 90 and lying.h == 30 and lying.n == 6, "%s lying rocket: 90x30, stages 0-5" % team)
 		check(not up.is_empty() and up.w == 30 and up.h == 90 and up.n == 6, "%s standing rocket: 30x90, stages 0-5" % team)
-	check(skin._sheet("rocket_lying_seg").get("n", 0) == 5 and skin._sheet("rocket_up_seg").get("n", 0) == 5, "a flash silhouette for each of the 5 pieces")
+		var stand: Dictionary = skin._sheet("rocket_stand_" + team)
+		check(not stand.is_empty() and stand.w == 30 and stand.h == 44 and stand.n == 6 and not skin._sheet("rocket_pad_" + team).is_empty(), "%s upright rocket (v3.5): 30x44, stages 0-5, and its pad" % team)
+	check(skin._sheet("rocket_lying_seg").get("n", 0) == 5 and skin._sheet("rocket_up_seg").get("n", 0) == 5 and skin._sheet("rocket_stand_seg").get("n", 0) == 5, "a flash silhouette for each of the 5 pieces")
 	check(skin._sounds.has("rocket_part") and skin._sounds.has("rocket_full"), "piece and lift-off sounds load")
 	var stages := []
 	for pair in [[0, 5], [1, 5], [2, 5], [4, 5], [5, 5], [1, 3], [2, 3], [3, 3], [6, 7], [7, 7], [1, 1], [9, 5]]:
@@ -71,6 +73,21 @@ func _initialize() -> void:
 	# The full rocket fires: a few frames draw without errors and the flame flickers.
 	await frames(10)
 	check(skin._rocket_seen[0] == 5, "the finished rocket stays finished")
+	# v3.5: it stands on the deck and lifts off in a smoke cloud; the results wait for it.
+	var base: Vector2 = skin._stand_base(0)
+	check(skin.ROCKET_STANDS and base == skin._a(m.arena.homes[0]).get_center().round(), "the rocket stands in the middle of the deck")
+	check(skin.liftoff_rise(0.3) == 0.0 and skin.liftoff_rise(1.5) > 60.0 and skin.liftoff_rise(2.6) > 250.0, "it shakes in place, then speeds up and away (%.0f px at 1.5 s)" % skin.liftoff_rise(1.5))
+	var cloud: Array = skin._liftoff_puffs(1.0, base)
+	var left := 0
+	var right := 0
+	for pf in cloud:
+		if pf[0] < base.x - 8.0:
+			left += 1
+		elif pf[0] > base.x + 8.0:
+			right += 1
+	check(left >= 5 and right >= 5 and cloud.size() > 20, "a second in: smoke rolls out both ways along the deck and trails behind (%d puffs)" % cloud.size())
+	check(skin._liftoff_puffs(5.0, base).is_empty(), "and it's all gone after a few seconds")
+	check(art.get_node("ArtUI").LIFTOFF_HOLD >= 2.5, "the results wait %.1f s for the lift-off" % art.get_node("ArtUI").LIFTOFF_HOLD)
 	# A new match empties both rockets again.
 	m.start_match()
 	await frames(3)

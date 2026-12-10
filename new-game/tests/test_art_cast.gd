@@ -50,6 +50,22 @@ func _initialize() -> void:
 			for i in s.n:
 				worst = maxi(worst, _height(_pixels(_frame_image(skin, "%s_blue_%s" % [kind, a], i), is_team)))
 		check(worst <= idle_h + 3, "%s charge/hold/ready stay on model (body %d px tall vs idle %d)" % [kind, worst, idle_h])
+	# v3.5 (user 12-11 "做角色的过岩浆动作"): a 4-frame hot-foot hop for each, played on hot lava instead of walk/idle.
+	for kind in ["zip", "puff", "robot"]:
+		var ok := true
+		for team in ["blue", "orange"]:
+			var s: Dictionary = skin._sheet("%s_%s_hot" % [kind, team])
+			ok = ok and not s.is_empty() and s.w == 32 and s.h == 32 and s.n == 4
+		check(ok, "%s has a hot-foot hop (4 frames, both teams)" % kind)
+	var m = art.get_child(0)
+	var pl = m.players[0]
+	var st: Dictionary = {"phase": 0.0, "idle": 0.0}
+	check(skin._anim(pl, st)[0] == "walk", "walking normally: the walk")
+	pl.floor_slow = 0.55
+	check(skin._anim(pl, st)[0] == "hot", "on hot lava: the hot-foot hop")
+	st.idle = 3.0
+	check(skin._anim(pl, st)[0] == "hot", "standing on hot lava: still hopping")
+	pl.floor_slow = 1.0
 	SpaceCast.on = false
 	check(SpaceCast.sheet("agile") == "agile", "switching the cast off brings the old sprites back")
 	SpaceCast.on = true

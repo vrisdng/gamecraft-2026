@@ -109,6 +109,8 @@ var lunge_velocity := Vector2.ZERO
 var _rammed_someone := false
 ## Items in effect. full_ready: the next BANG press fires a full BANG at once (kept until used).
 var shoes_left := 0.0
+## Hot lava underfoot slows you (set every frame by the hazards; 1 = normal).
+var floor_slow := 1.0
 var magnet_left := 0.0
 var shield_left := 0.0
 var full_ready := false
@@ -255,6 +257,7 @@ func reset_at(spawn_position: Vector2) -> void:
 	_actions.clear()
 	_was_perfect = false
 	shoes_left = 0.0
+	floor_slow = 1.0
 	magnet_left = 0.0
 	shield_left = 0.0
 	full_ready = false
@@ -405,6 +408,7 @@ func step(delta: float) -> void:
 	speed *= maxf(1.35 if boost_left > 0.0 else 1.0, shoes_speed if shoes_left > 0.0 else 1.0)
 	if strip_dir != Vector2.ZERO and movement != Vector2.ZERO and movement.normalized().dot(strip_dir) > 0.5:
 		speed *= strip_boost
+	speed *= floor_slow
 	velocity = knockback
 	var lunging := lunge_left > 0.0
 	if lunging:

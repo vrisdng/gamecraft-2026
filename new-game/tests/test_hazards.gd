@@ -95,19 +95,26 @@ func _initialize() -> void:
 	# 3. A pit rumbles, then erupts: lava blobs fly out to open floor and splash.
 	hz.clock = 0.0
 	hz._next_erupt = 0.0
-	hz.blob_count = Vector2i(5, 5)
+	hz.blob_count = Vector2i(6, 6)
 	await frames(2)
 	check(hz.rumbles.size() == 1, "a pit starts to rumble")
 	await frames(int(hz.rumble_time * 60.0) + 2)
-	check(hz.rumbles.is_empty() and hz.blobs.size() >= 3, "then erupts: %d blobs in the air" % hz.blobs.size())
+	check(hz.rumbles.is_empty() and hz.eruptions.size() == 1 and hz.blobs.size() >= 1, "then erupts: the first blob is out")
+	# It keeps erupting for erupt_time, throwing the rest one after another.
+	var thrown := [1]
+	hz.lava_thrown.connect(func(_from: Vector2) -> void: thrown[0] += 1)
 	var targets_ok := true
-	for b in hz.blobs:
-		if m.arena.pit_at(b.to) or not m.arena.floor_rect.has_point(b.to):
-			targets_ok = false
+	var most := 0
+	for i in int(hz.erupt_time * 60.0) + 4:
+		await process_frame
+		for b in hz.blobs:
+			if m.arena.pit_at(b.to) or not m.arena.floor_rect.has_point(b.to):
+				targets_ok = false
+		most = maxi(most, hz.blobs.size())
+	check(hz.eruptions.is_empty() and thrown[0] >= 4 and most < thrown[0], "it erupts for %.0f s, %d blobs one after another (at most %d in the air at once)" % [hz.erupt_time, thrown[0], most])
 	check(targets_ok, "every blob lands on the floor, not in a pit")
-	var n_blobs: int = hz.blobs.size()
 	await frames(int(hz.blob_flight * 1.2 * 60.0) + 4)
-	check(hz.blobs.is_empty() and hz.splats.size() == n_blobs, "they land and leave %d splashes" % hz.splats.size())
+	check(hz.blobs.is_empty() and hz.splats.size() == thrown[0], "they land and leave %d splashes" % hz.splats.size())
 	await frames(int(hz.splat_life * 60.0) + 4)
 	check(hz.splats.is_empty(), "the splashes cool off after %.1f s" % hz.splat_life)
 
@@ -117,6 +124,19 @@ func _initialize() -> void:
 	give(m, p1, 3)
 	hz._land_lava(at)
 	check(p1.stun_left >= hz.blob_stun - 0.01 and p1.inventory.size() == 2 and p1.knockback.x > 100.0, "lava on someone: knocked away, stunned, one part off")
+	park(m)
+
+	# 4b. Hot lava on the floor slows you down (user 12-11); once it has cooled it doesn't.
+	hz.splats.clear()
+	var lp: Vector2 = m.arena.floor_rect.get_center() + Vector2(-330, 120)
+	p1.reset_at(lp)
+	hz.splats.append({"at": lp, "age": 0.0, "life": hz.splat_life, "seed": 1})
+	await frames(2)
+	check(is_equal_approx(p1.floor_slow, hz.lava_slow), "standing in hot lava slows you (speed x%.2f)" % p1.floor_slow)
+	hz.splats[0].age = hz.lava_hot + 0.1
+	await frames(2)
+	check(is_equal_approx(p1.floor_slow, 1.0), "after %.0f s it has cooled and doesn't" % hz.lava_hot)
+	hz.splats.clear()
 	park(m)
 
 	# 5. The struggle holds the world: blobs hang in the air.

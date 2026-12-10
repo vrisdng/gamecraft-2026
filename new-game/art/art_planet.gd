@@ -276,9 +276,9 @@ static func rumble(ci: CanvasItem, pieces: Array, k: float, clock: float, seed: 
 
 
 ## A lava column shooting out of the pit at p (u 0..1 of its life).
-static func geyser(ci: CanvasItem, p: Vector2, u: float, seed: int) -> void:
-	var hgt := 46.0 * sin(minf(u * 1.3, 1.0) * PI)
-	var wid := 9.0 * (1.0 - u * 0.4)
+static func geyser(ci: CanvasItem, p: Vector2, u: float, seed: int, size := 1.0) -> void:
+	var hgt := 46.0 * size * sin(minf(u * 1.3, 1.0) * PI)
+	var wid := maxf(3.0, 9.0 * size * (1.0 - u * 0.4))
 	# A boiling ring where it comes out.
 	_ellipse(ci, p, 7.0 * (1.0 - u * 0.5), 3.0, Color(LAVA.bright, 0.8 * (1.0 - u)))
 	_ellipse(ci, p, 4.0 * (1.0 - u * 0.5), 1.5, Color(LAVA.glow, 0.8 * (1.0 - u)))
@@ -292,8 +292,8 @@ static func geyser(ci: CanvasItem, p: Vector2, u: float, seed: int) -> void:
 	# Droplets thrown off the crown.
 	for i in 10:
 		var a := -PI * 0.5 + (_h(i, seed) - 0.5) * 2.4
-		var d := 6.0 + 18.0 * u * (0.6 + 0.6 * _h(i + 11, seed))
-		var q := p + Vector2(0, -hgt) + Vector2.from_angle(a) * d + Vector2(0, 30.0 * u * u)
+		var d := (6.0 + 18.0 * u * (0.6 + 0.6 * _h(i + 11, seed))) * size
+		var q := p + Vector2(0, -hgt) + Vector2.from_angle(a) * d + Vector2(0, 30.0 * size * u * u)
 		_r(ci, q.x, q.y, 2, 2, LAVA.bright if u < 0.6 else LAVA.deep)
 
 
@@ -349,10 +349,34 @@ static func splash(ci: CanvasItem, at: Vector2, u: float, seed: int) -> void:
 			_r(ci, at.x + cos(a) * r, at.y + sin(a) * r * 0.6, 1, 1, Color(LAVA.glow, 1.0 - u / 0.25))
 
 
+## Feet in hot lava (at = the feet, art px). The glow goes on the floor under them (sizzle_glow); this draws, over
+## them, wisps of steam curling up beside the legs (not across the body) and embers popping at the feet.
+static func sizzle_glow(ci: CanvasItem, at: Vector2, clock: float) -> void:
+	_ellipse(ci, at + Vector2(0, 1), 9.0, 3.5, Color(LAVA.glow, 0.45 + 0.2 * sin(clock * 18.0)))
+	_ellipse(ci, at + Vector2(0, 1), 5.0, 2.0, Color(LAVA.core, 0.35))
+
+
+static func sizzle(ci: CanvasItem, at: Vector2, clock: float, seed: int) -> void:
+	for i in 4:
+		var life := 0.7
+		var u := fposmod(clock + _h(i, seed) * life, life) / life
+		var side := -1.0 if i % 2 else 1.0
+		var x := at.x + side * (7.0 + 2.0 * sin(u * 6.0 + i))
+		var y := at.y - 1.0 - u * 12.0
+		_r(ci, x, y, 2 if u < 0.5 else 1, 1, Color(LAVA.smoke.lightened(0.45), 0.6 * (1.0 - u)))
+	for i in 3:
+		var life := 0.4
+		var u := fposmod(clock + _h(i + 9, seed) * life, life) / life
+		var x := at.x + (_h(i + 4, seed + int((clock + _h(i + 9, seed) * life) / life)) - 0.5) * 14.0
+		_r(ci, x, at.y + 1 - sin(u * PI) * 4.0, 1, 1, Color(LAVA.glow if u < 0.5 else LAVA.bright, 1.0 - u))
+
+
 ## The puddle a blob leaves (age k 0..1 of its life): hot and red, then darkening to a crust with fading cracks.
 static func puddle(ci: CanvasItem, at: Vector2, radius: float, k: float, seed: int) -> void:
-	var fade := clampf((1.0 - k) / 0.25, 0.0, 1.0)
-	var heat := clampf(1.0 - k / 0.55, 0.0, 1.0)
+	# v3.5 (user 12-11, "lasts about five seconds"): red-hot for the first 60% of its life, cooling over the next 20%,
+	# then a dark crust that fades out.
+	var fade := clampf((1.0 - k) / 0.15, 0.0, 1.0)
+	var heat := clampf(1.0 - (k - 0.6) / 0.2, 0.0, 1.0)
 	var body: Color = LAVA.crust.lerp(LAVA.body, heat)
 	var rim: Color = K
 	var n := 14

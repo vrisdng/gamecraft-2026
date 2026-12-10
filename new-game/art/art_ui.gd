@@ -231,7 +231,8 @@ func _step_match(_delta: float) -> void:
 
 ## Space cast (12-10): the last part finishes the rocket at home and its engine fires; hold on that for a moment
 ## before the results cover the map.
-const LIFTOFF_HOLD := 1.4
+## v3.5: 2.6 s, so the standing rocket clears the deck in its smoke cloud before the results.
+const LIFTOFF_HOLD := 2.6
 var _liftoff_wait := 0.0
 
 

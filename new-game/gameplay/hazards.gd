@@ -10,22 +10,26 @@ extends Node2D
 
 signal rumbled(pit: Rect2)
 signal erupted(pit: Rect2)
+signal lava_thrown(from: Vector2)   ## one blob leaves the pit (the eruption throws them one after another)
 signal lava_landed(at: Vector2)
 signal cargo_falling(rect: Rect2)
 signal cargo_landed(wall: LobangWall)
 
 # --- Lava eruptions
 var erupt_first := 8.0                  ## first eruption after the start (s)
-var erupt_every := Vector2(10.0, 16.0)  ## then one every this many seconds (random between)
+var erupt_every := Vector2(14.0, 20.0)  ## then one every this many seconds (random between)
 var rumble_time := 1.3                  ## the pit glows and bubbles before it goes
-var blob_count := Vector2i(3, 5)
+var erupt_time := 5.0                   ## user 12-11: a pit keeps erupting this long, throwing blobs one after another
+var blob_count := Vector2i(6, 8)        ## blobs over the whole eruption
 var blob_flight := 1.1                  ## seconds in the air (its landing spot is marked the whole time)
 var blob_reach := Vector2(50.0, 190.0)  ## how far past the pit's edge they land
 var blob_radius := 26.0                 ## splash size (world px)
 var blob_knock := 380.0
 var blob_stun := 0.45
 var blob_drop := 1                      ## parts burnt off the one hit (0 = all)
-var splat_life := 4.5                   ## the splash cools on the floor (looks only)
+var splat_life := 7.0                   ## the splash stays red-hot about 5 s, then crusts over and fades
+var lava_hot := 5.0                     ## user 12-11: while a splash is this young, walking on it slows you
+var lava_slow := 0.55                   ## speed while on hot lava
 
 # --- Cargo pods
 var cargo_first := 2.5
@@ -41,6 +45,8 @@ var m: Node2D
 var clock := 0.0
 ## Pits about to go: {pit: Rect2, left, total}.
 var rumbles: Array[Dictionary] = []
+## Pits erupting now: {pit: Rect2, left, total, count, thrown, next}.
+var eruptions: Array[Dictionary] = []
 ## Lava blobs in the air: {from: Vector2, to: Vector2, t, total, height}.
 var blobs: Array[Dictionary] = []
 ## Cooling splashes: {at: Vector2, age, life, seed}.
@@ -69,6 +75,7 @@ func enabled_cargo() -> bool:
 func reset() -> void:
 	clock = 0.0
 	rumbles.clear()
+	eruptions.clear()
 	blobs.clear()
 	splats.clear()
 	falling.clear()
@@ -103,6 +110,15 @@ func step(delta: float) -> void:
 			if r.left <= 0.0:
 				rumbles.erase(r)
 				_erupt(r.pit)
+	for e in eruptions.duplicate():
+		e.left -= delta
+		e.next -= delta
+		if e.next <= 0.0 and e.thrown < e.count:
+			_throw_blob(e.pit)
+			e.thrown += 1
+			e.next = e.total / e.count * randf_range(0.6, 1.3)
+		if e.left <= 0.0:
+			eruptions.erase(e)
 	for b in blobs.duplicate():
 		b.t += delta
 		if b.t >= b.total:
@@ -112,6 +128,8 @@ func step(delta: float) -> void:
 		s.age += delta
 		if s.age >= s.life:
 			splats.erase(s)
+	for player: LobangPlayer in m.players:
+		player.floor_slow = lava_slow if on_hot_lava(player.position) else 1.0
 	if enabled_cargo():
 		pods.assign(pods.filter(func(w: LobangWall) -> bool: return is_instance_valid(w) and w.alive))
 		if clock >= _next_cargo:
@@ -140,20 +158,37 @@ func _pit_pieces(group: Rect2) -> Array[Rect2]:
 
 
 func _erupt(group: Rect2) -> void:
+	var n := randi_range(blob_count.x, blob_count.y)
+	eruptions.append({"pit": group, "left": erupt_time, "total": erupt_time, "count": n, "thrown": 0, "next": 0.0})
+	erupted.emit(group)
+	m.shake = maxf(m.shake, 5.0)
+
+
+## One blob out of an erupting pit group, to open floor past its edge.
+func _throw_blob(group: Rect2) -> void:
 	var pieces := _pit_pieces(group)
 	if pieces.is_empty():
 		pieces = [group]
-	var n := randi_range(blob_count.x, blob_count.y)
-	for i in n:
-		var piece: Rect2 = pieces[randi() % pieces.size()]
-		var from := Vector2(randf_range(piece.position.x + 6, piece.end.x - 6), randf_range(piece.position.y + 6, piece.end.y - 6))
-		var to := _lava_target(group, from)
-		if to == Vector2.INF:
+	var piece: Rect2 = pieces[randi() % pieces.size()]
+	var from := Vector2(randf_range(piece.position.x + 6, piece.end.x - 6), randf_range(piece.position.y + 6, piece.end.y - 6))
+	var to := _lava_target(group, from)
+	if to == Vector2.INF:
+		return
+	var flight := blob_flight * randf_range(0.85, 1.15)
+	blobs.append({"from": from, "to": to, "t": 0.0, "total": flight, "height": 70.0 + from.distance_to(to) * 0.45})
+	lava_thrown.emit(from)
+	m.shake = maxf(m.shake, 2.0)
+
+
+## Is `at` on a splash that is still hot? The splash is an ellipse about blob_radius wide and 0.6 as deep.
+func on_hot_lava(at: Vector2) -> bool:
+	for s in splats:
+		if s.age >= lava_hot:
 			continue
-		var flight := blob_flight * randf_range(0.85, 1.15)
-		blobs.append({"from": from, "to": to, "t": 0.0, "total": flight, "height": 70.0 + from.distance_to(to) * 0.45})
-	erupted.emit(group)
-	m.shake = maxf(m.shake, 5.0)
+		var d: Vector2 = at - (s.at as Vector2)
+		if pow(d.x / blob_radius, 2.0) + pow(d.y / (blob_radius * 0.6), 2.0) <= 1.0:
+			return true
+	return false
 
 
 ## A landing spot on open floor out from the pit, or INF when none turns up.
@@ -311,6 +346,8 @@ func _draw() -> void:
 	for r in rumbles:
 		var k: float = 1.0 - r.left / r.total
 		draw_rect((r.pit as Rect2).grow(2.0 + 4.0 * k), Color(1.0, 0.5, 0.1, 0.3 + 0.5 * k), false, 3.0)
+	for e in eruptions:
+		draw_rect((e.pit as Rect2).grow(4.0), Color(1.0, 0.35, 0.05, 0.6 + 0.3 * sin(clock * 12.0)), false, 4.0)
 	for s in splats:
 		var k: float = s.age / s.life
 		draw_circle(s.at, blob_radius * 0.8, Color(1.0, 0.35 - 0.2 * k, 0.1, 0.7 * (1.0 - k)))

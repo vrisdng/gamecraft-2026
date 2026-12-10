@@ -157,6 +157,7 @@ func setup(game: Node2D) -> void:
 		hz.rumbled.connect(func(_pit: Rect2) -> void: _play("rumble", 1.0, -4.0))
 		hz.erupted.connect(_on_erupted)
 		hz.lava_landed.connect(_on_lava_landed)
+		hz.lava_thrown.connect(_on_lava_thrown)
 		hz.cargo_falling.connect(func(_r: Rect2) -> void: _play("pod_fall", 1.0, -8.0))
 		hz.cargo_landed.connect(_on_cargo_landed)
 	for i in 2:
@@ -1197,6 +1198,9 @@ func _build_floor() -> void:
 # ---------------------------------------------------------------- the restless planet (v3.5)
 ## Lava eruptions and cargo pods (gameplay/hazards.gd) drawn with art_planet.gd.
 const GEYSER_LIFE := 0.55
+const ERUPT_SPURT := 0.3   ## a small spurt this often while a pit erupts
+var _spurt_slot := {}
+var _sizzling := {}
 const LAVA_SPLASH_LIFE := 0.45
 const IMPACT_LIFE := 0.6
 const POD_HOT := 1.6
@@ -1210,9 +1214,12 @@ var _pod_landed := {}
 
 func _on_erupted(_group: Rect2) -> void:
 	_play("erupt", 1.0, -3.0)
-	for b in m.hazards.blobs:
-		if b.t < 0.05:
-			_geysers.append({"at": ((b.from as Vector2) * 0.5).round(), "t": _clock, "seed": randi() % 997})
+
+
+## Each blob leaves with a full lava column (the eruption goes on for hazards.erupt_time).
+func _on_lava_thrown(from: Vector2) -> void:
+	_geysers.append({"at": (from * 0.5).round(), "t": _clock, "seed": randi() % 997, "size": 1.0})
+	_play("erupt", randf_range(1.05, 1.3), -10.0)
 
 
 func _on_lava_landed(at: Vector2) -> void:
@@ -1242,12 +1249,30 @@ func _draw_planet_floor(ci: CanvasItem) -> void:
 			pieces.append(_a(pr))
 		if not pieces.is_empty():
 			Planet.rumble(ci, pieces, 1.0 - r.left / r.total, _clock, int(r.pit.position.x))
+	# An erupting pit keeps boiling hard (it eases off over its last second) and spits small spurts in between.
+	for e in hz.eruptions:
+		var pieces := []
+		for pr: Rect2 in hz._pit_pieces(e.pit):
+			pieces.append(_a(pr))
+		if pieces.is_empty():
+			continue
+		Planet.rumble(ci, pieces, clampf(e.left, 0.0, 1.0), _clock, int(e.pit.position.x))
+		var slot := int(_clock / ERUPT_SPURT)
+		var key := int(e.pit.position.x) * 7919 + int(e.pit.position.y)
+		if _spurt_slot.get(key, -1) != slot and e.left > 0.5:
+			_spurt_slot[key] = slot
+			var pr: Rect2 = pieces[randi() % pieces.size()]
+			var at := Vector2(randf_range(pr.position.x + 3, pr.end.x - 3), randf_range(pr.position.y + 3, pr.end.y - 3)).round()
+			_geysers.append({"at": at, "t": _clock, "seed": randi() % 997, "size": randf_range(0.3, 0.5)})
 	for id in _pod_landed.keys():
 		var landed: Dictionary = _pod_landed[id]
 		var k := (_clock - float(landed.t)) / POD_SCORCH
 		if k >= 1.0:
 			continue
 		Planet.scorch(ci, landed.rect, k)
+	for pl: LobangPlayer in m.players:
+		if pl.floor_slow < 1.0:
+			Planet.sizzle_glow(ci, (pl.position * 0.5).round(), _clock)
 	for f in hz.falling:
 		Planet.pod_warning(ci, _a(f.rect), f.t / f.total, _clock)
 	for b in hz.blobs:
@@ -1264,7 +1289,7 @@ func _draw_planet_top(ci: CanvasItem) -> void:
 		return
 	_geysers = _geysers.filter(func(e: Dictionary) -> bool: return _clock - e.t < GEYSER_LIFE)
 	for g in _geysers:
-		Planet.geyser(ci, g.at, (_clock - g.t) / GEYSER_LIFE, g.seed)
+		Planet.geyser(ci, g.at, (_clock - g.t) / GEYSER_LIFE, g.seed, g.get("size", 1.0))
 	for b in hz.blobs:
 		var now: Array = LobangHazards.blob_at(b)
 		var trail := []
@@ -1280,6 +1305,15 @@ func _draw_planet_top(ci: CanvasItem) -> void:
 	_lava_splashes = _lava_splashes.filter(func(e: Dictionary) -> bool: return _clock - e.t < LAVA_SPLASH_LIFE)
 	for sp in _lava_splashes:
 		Planet.splash(ci, sp.at, (_clock - sp.t) / LAVA_SPLASH_LIFE, sp.seed)
+	# Someone wading through hot lava (slowed): steam and embers off their feet, a sizzle as they step in.
+	for i in m.players.size():
+		var pl: LobangPlayer = m.players[i]
+		var hot: bool = pl.floor_slow < 1.0
+		if hot and not _sizzling.get(i, false):
+			_play("lava_splat", 1.5, -12.0)
+		_sizzling[i] = hot
+		if hot:
+			Planet.sizzle(ci, (pl.position * 0.5).round(), _clock, i * 31)
 
 
 ## The planet look (v3.5) comes with the space cast.
@@ -1672,6 +1706,11 @@ func _anim(player: LobangPlayer, st: Dictionary) -> Array:
 		return ["recoil", 1]
 	if player.cooldown_left > player.cooldown_duration - 0.18 and player.cooldown_left > 0.0:
 		return ["recoil", 1]
+	# v3.5 (user 12-11): on hot lava, walking or standing, the hot-foot hop (where the sheet exists).
+	if player.floor_slow < 1.0:
+		var hot := "%s_%s_hot" % [SpaceCast.sheet(SPRITE[player.kind]), "blue" if player.player_number == 1 else "orange"]
+		if not _sheet(hot).is_empty():
+			return ["hot", int(t * 10.0) % 4]
 	if st.idle < 0.08:
 		return ["walk", int(st.phase / 9.0) % 4]
 	if st.idle > 6.0:
@@ -2114,6 +2153,9 @@ func _draw_actors() -> void:
 	for i in 2:
 		var player: LobangPlayer = m.players[i]
 		list.append([player.position.y + player.body_radius, _draw_player.bind(ci, i)])
+	if SpaceCast.on and ROCKET_STANDS:
+		for t in mini(arena.homes.size(), 2):
+			list.append([arena.homes[t].get_center().y, _draw_rocket_stand.bind(ci, t)])
 	for fall in _falls:
 		list.append([fall.at.y, _draw_fall.bind(ci, fall)])
 	list.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
@@ -2232,6 +2274,8 @@ func _draw_fall(ci: CanvasItem, fall: Dictionary) -> void:
 func _draw_top() -> void:
 	var ci := _top
 	_draw_planet_top(ci)
+	if SpaceCast.on and ROCKET_STANDS:
+		_draw_liftoffs(ci)
 	# Mud flying out of a wet wall, then flying bricks.
 	for sp in _splashes:
 		Cement.draw_splash_blobs(ci, sp.rect, _clock - sp.t, sp.seed)
@@ -2340,6 +2384,156 @@ var _rocket_t: Array[float] = [-9.0, -9.0]
 var _rocket_from: Array[int] = [0, 0]
 
 
+## v3.5 (user 12-11 "火箭能不能直立，不要横着"; "火箭起飞的烟雾做好一点"): the rocket stands up on the deck, about
+## 40 art px tall (30x44 sheet, nozzle bottom on row 40), and lifts off in a comic smoke cloud. Off = the lying rocket.
+const ROCKET_STANDS := true
+const STAND_BASE := 40
+## Each piece's centre on the standing sheet (engine, tank, window, fins, nose), for the sparks.
+const STAND_PIECE_AT := [Vector2(15, 37), Vector2(15, 26), Vector2(15, 16), Vector2(6, 32), Vector2(15, 7)]
+const LIFT_IGNITE := 0.45   ## engine lit, shaking, before it moves
+const SMOKE := [Color("#f4f0f8"), Color("#d2ccdf"), Color("#a7a0b8"), Color("#7a738d")]
+const SMOKE_LINE := Color("#261f33")
+const FLAME := [Color("#fff6d0"), Color("#ffd84a"), Color("#ff8f2a"), Color("#d83a1c")]
+
+
+## The rocket's foot on the deck (art px): the middle of the home.
+func _stand_base(t: int) -> Vector2:
+	return _a(arena.homes[t]).get_center().round()
+
+
+## The standing rocket with its pieces so far. It goes see-through while someone is behind it.
+func _draw_rocket_stand(ci: CanvasItem, t: int) -> void:
+	var stage: int = _rocket_seen[t]
+	if stage >= 5 and _clock - _rocket_t[t] < 60.0:
+		return   # lifting off: drawn on top (_draw_liftoffs)
+	var team := "orange" if t else "blue"
+	var base := _stand_base(t)
+	var at := base - Vector2(15, STAND_BASE)
+	var u := (_clock - _rocket_t[t]) / ROCKET_SNAP
+	if u >= 0.0 and u < 0.12:
+		at.y += 1.0
+	var alpha := 1.0
+	var foot_y := arena.homes[t].get_center().y
+	for player: LobangPlayer in m.players:
+		# Only someone drawn before it (further back) and under its outline.
+		var p := player.position * 0.5
+		if player.position.y + player.body_radius < foot_y and absf(p.x - base.x) < 13.0 and p.y > base.y - 50.0:
+			alpha = 0.45
+	_frame(ci, "rocket_stand_" + team, stage, at, false, Color(1, 1, 1, alpha))
+	if u < 0.0 or u >= 1.0:
+		return
+	for piece in range(_rocket_from[t], stage):
+		_frame(ci, "rocket_stand_seg", piece, at, false, Color(1, 1, 1, pow(1.0 - u, 1.5)))
+		var c: Vector2 = at + STAND_PIECE_AT[piece]
+		for k in 6:
+			var q := (c + Vector2.from_angle(k * TAU / 6.0 + piece) * (5.0 + 13.0 * u)).round()
+			var col := Color(COL.w if k % 2 else COL.u, 1.0 - u)
+			_r(ci, q.x, q.y, 1, 1, col)
+			if u < 0.45:
+				for d: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+					_r(ci, q.x + d.x, q.y + d.y, 1, 1, Color(col, col.a * 0.6))
+
+
+## How far (art px) a rocket has risen `e` seconds after its last piece went on.
+static func liftoff_rise(e: float) -> float:
+	var a := maxf(0.0, e - LIFT_IGNITE)
+	return 60.0 * a * a + 10.0 * a
+
+
+## The finished rocket lifting off: ignition flash and shake, a smoke cloud rolling out both ways along the deck, the
+## rocket speeding up with a flame and a trail of puffs that thicken, grey and break up.
+func _draw_liftoffs(ci: CanvasItem) -> void:
+	for t in mini(arena.homes.size(), 2):
+		if _rocket_seen[t] < 5:
+			continue
+		var e: float = _clock - _rocket_t[t]
+		if e < 0.0 or e > 6.0:
+			continue
+		var base := _stand_base(t)
+		var rise := liftoff_rise(e)
+		var shake := (1.0 if int(e * 30.0) % 2 else -1.0) if e < 0.6 else 0.0
+		var puffs := _liftoff_puffs(e, base)
+		var back: Array = []
+		var front: Array = []
+		for pf in puffs:
+			(back if pf[1] < base.y - 1.0 or rise > 4.0 else front).append(pf)
+		_draw_smoke(ci, back)
+		if e >= 0.1:
+			_draw_flame(ci, Vector2(base.x, base.y - rise + 1.0), e, 4.0 + minf(16.0, 26.0 * (e - 0.1)))
+		var at := Vector2(base.x - 15.0 + shake, roundf(base.y - rise) - STAND_BASE)
+		_frame(ci, "rocket_stand_" + ("orange" if t else "blue"), 5, at)
+		_draw_smoke(ci, front)
+		if e >= 0.1 and e < 0.2:
+			for k in 12:
+				for d in range(3, 9):
+					var q := base + Vector2(cos(k * TAU / 12.0) * d, 2.0 + sin(k * TAU / 12.0) * d * 0.5)
+					_r(ci, roundf(q.x), roundf(q.y), 1, 1, FLAME[0])
+
+
+## Every puff alive `e` s into a lift-off from `base`: [x, y, radius, shade 0-3, fade 0-1].
+func _liftoff_puffs(e: float, base: Vector2) -> Array:
+	var out: Array = []
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	for i in 34:
+		var born := 0.12 + 0.75 * rng.randf()
+		var life := 1.3 + 0.9 * rng.randf()
+		var side := -1.0 if i % 2 else 1.0
+		var sp := 18.0 + 46.0 * rng.randf()
+		var up := 2.0 + 10.0 * rng.randf()
+		var rmax := 4.0 + 6.0 * rng.randf()
+		var jitter := rng.randf()
+		var a := e - born
+		if a < 0.0 or a > life:
+			continue
+		var k := a / life
+		var dist := sp * (1.0 - exp(-a * 2.2))
+		out.append([base.x + side * (3.0 + dist), base.y + 1.0 - up * k - 2.0 * jitter, 1.5 + (rmax - 1.5) * minf(1.0, a * 2.5),
+			mini(3, int(k * 4.2)), maxf(0.0, (k - 0.7) / 0.3)])
+	var tt := LIFT_IGNITE - 0.1
+	var n := 0
+	while tt < minf(e, 2.2):
+		var a := e - tt
+		if a <= 0.9:
+			var k := a / 0.9
+			out.append([base.x + (_hash01(n, 3) - 0.5) * 6.0 + (_hash01(n, 4) - 0.5) * 10.0 * k, base.y - liftoff_rise(tt) + 4.0 * k,
+				1.5 + 4.5 * minf(1.0, a * 3.0), mini(3, int(k * 4.0)), maxf(0.0, (k - 0.55) / 0.45)])
+		tt += 1.0 / 30.0
+		n += 1
+	return out
+
+
+static func _hash01(i: int, s: int) -> float:
+	return float(((i * 73856093) ^ (s * 19349663)) % 1000) / 1000.0
+
+
+## Comic smoke: one dark outline round the whole cloud, each puff shaded at the lower right and lit at the upper
+## left; fading puffs shrink and thin out.
+func _draw_smoke(ci: CanvasItem, puffs: Array) -> void:
+	for pf in puffs:
+		if pf[4] <= 0.0:
+			ci.draw_circle(Vector2(pf[0], pf[1]).round(), pf[2] + 1.0, SMOKE_LINE)
+	for pf in puffs:
+		var c := Vector2(pf[0], pf[1]).round()
+		var r: float = pf[2] * (1.0 - 0.5 * pf[4])
+		var alpha: float = 1.0 - pf[4]
+		var sh: int = pf[3]
+		ci.draw_circle(c, r, Color(SMOKE[mini(3, sh + 1)], alpha))
+		ci.draw_circle(c - Vector2(r, r) * 0.2, r * 0.85, Color(SMOKE[sh], alpha))
+		if sh > 0 and r > 3.0:
+			ci.draw_circle(c - Vector2(r, r) * 0.35, r * 0.35, Color(SMOKE[sh - 1], alpha))
+
+
+func _draw_flame(ci: CanvasItem, nozzle: Vector2, e: float, length: float) -> void:
+	var L := int(length) + (2 if int(e * 24.0) % 2 else 0)
+	for dy in L:
+		var f := float(dy) / maxf(L, 1)
+		var half := 3.5 * (1.0 - f) + 0.5
+		for dx in range(-int(half), int(half) + 1):
+			var edge := absf(dx) / maxf(half, 1.0)
+			_r(ci, roundf(nozzle.x) + dx, roundf(nozzle.y) + dy, 1, 1, FLAME[mini(3, int(f * 2.2 + edge * 1.6))])
+
+
 ## Pieces shown (0-5) for `built` of `total` parts: all five only when the rocket is complete.
 static func rocket_stage(built: int, total: int) -> int:
 	if total <= 0 or built <= 0:
@@ -2395,6 +2589,12 @@ func _draw_rockets(ci: CanvasItem) -> void:
 			_rocket_t[t] = _clock
 			_play("rocket_full" if stage == 5 else "rocket_part")
 		var home := _a(arena.homes[t])
+		if ROCKET_STANDS:
+			# v3.5: the rocket stands on its pad in the middle of the deck; the body is drawn with everything that
+			# stands up (_draw_rocket_stand), the lift-off on top of everything (_draw_liftoffs).
+			var base := _stand_base(t)
+			_frame(ci, "rocket_pad_" + ("orange" if t else "blue"), 0, base - Vector2(15, 4))
+			continue
 		var up := home.size.y > home.size.x
 		var flip := t == 1 and not up
 		var size := Vector2(ROCKET_SIZE.y, ROCKET_SIZE.x) if up else ROCKET_SIZE
