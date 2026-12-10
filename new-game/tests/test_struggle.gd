@@ -52,6 +52,15 @@ func line_up(m, p1, p2, off: float) -> void:
 	give_gold(m, p2, 2)
 
 
+## p1's BANG (power a) goes off while p2 is dashing out its own (power b).
+func head_on(m, p1, p2, a: float, b: float) -> void:
+	p2.charge_time = p2.full_charge_time * b
+	p2._release()
+	p1.lunge_from = p1.position
+	p1.lunge_planned = p1.lunge_distance(p1.full_charge_time * a)
+	m._on_detonated(p1, a, false, false, Vector2.RIGHT)
+
+
 func frames(n: int) -> void:
 	for i in n:
 		await physics_frame
@@ -185,5 +194,56 @@ func _initialize() -> void:
 	ended.clear()
 	await frames(int((m.struggle_intro + m.struggle_time) * 60.0) + 4)
 	check(ended == [true], "a bot mashing 12/s beats one mashing 4/s")
+	m.bot_mash = Vector2.ZERO
+	m.struggle = {}
+
+	# 8. Head-on (user 12-10): p1's BANG goes off while p2 is still dashing out a BANG at p1. Both mash; the winner
+	# lands their own BANG, a draw is the old CLASH (both thrown apart). Taps keep the old CLASH; a wall in between
+	# stops it.
+	line_up(m, p1, p2, 0.0)
+	p2.facing = Vector2.LEFT
+	ended.clear()
+	head_on(m, p1, p2, 0.6, 0.6)
+	check(not m.struggle.is_empty() and m.struggle.clash and m.struggle.attacker == p1 and m.struggle.victim == p2
+		and p2.dashing_shot().is_empty() and p2.inventory.size() == 2, "head-on: a clash struggle starts, p2's dash stops, nothing lands yet")
+	await frames(int(m.struggle_intro * 60.0) + 2)
+	for i in 30:
+		m.struggle_press(1)
+		if m.struggle.is_empty():
+			break
+		await frames(1)
+	check(ended == [true] and m.struggle_last.winner == p2 and p1.stun_left >= m.struggle_stun - 0.01 and p1.knockback.length() > 300.0,
+		"p2 out-mashes: p2's BANG lands on p1 (stun %.2f, push %.0f)" % [p1.stun_left, p1.knockback.length()])
+	line_up(m, p1, p2, 0.0)
+	p2.facing = Vector2.LEFT
+	ended.clear()
+	head_on(m, p1, p2, 0.6, 0.6)
+	await frames(int((m.struggle_intro + m.struggle_time) * 60.0) + 4)
+	check(ended == [false] and p1.knockback.x < -100.0 and p2.knockback.x > 100.0 and p2.inventory.size() == 2,
+		"a head-on draw is the old CLASH: both thrown apart, nobody loses parts")
+	line_up(m, p1, p2, 0.0)
+	p2.facing = Vector2.LEFT
+	head_on(m, p1, p2, 0.1, 0.6)
+	check(m.struggle.is_empty(), "a tap into the other's dash: no clash struggle")
+	m.struggle = {}
+	m.clash_struggles = false
+	line_up(m, p1, p2, 0.0)
+	p2.facing = Vector2.LEFT
+	head_on(m, p1, p2, 0.6, 0.6)
+	check(m.struggle.is_empty(), "clash_struggles off: no head-on struggle")
+	m.clash_struggles = true
+	m.struggle = {}
+	# Ram: a Heavy dashing into the other's dash.
+	p1.apply_kind(K.HEAVY)
+	line_up(m, p1, p2, 0.0)
+	p2.facing = Vector2.LEFT
+	p1.charge_time = p1.full_charge_time * 0.6
+	p1._release()
+	p2.charge_time = p2.full_charge_time * 0.6
+	p2._release()
+	m._on_rammed_player(p1, p2)
+	check(not m.struggle.is_empty() and m.struggle.clash and p1.dashing_shot().is_empty(), "a Heavy's ram into the other's dash: a clash struggle, not a ram")
+	m.struggle = {}
+	p1.apply_kind(K.BALANCED)
 	print("struggle test: %d failure(s)" % failures)
 	quit(1 if failures > 0 else 0)

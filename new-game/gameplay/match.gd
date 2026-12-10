@@ -38,9 +38,18 @@ signal struggle_ended(attacker: LobangPlayer, victim: LobangPlayer, attacker_won
 @export var struggle_stun := 1.0
 @export var dodge_hop := 320.0
 @export var bot_mash := Vector2(6.0, 9.5)
+## Head-on (user 12-10 "两个角色同时相撞也会角力"): a BANG goes off while the other player is still dashing out their
+## own BANG and the two strips meet with no wall between, or a Heavy's ram meets the other's dash: both mash it out
+## the same way. Both BANGs have to be medium or stronger (taps keep the old CLASH: both knocked apart). Whoever wins
+## lands their own BANG on the other (struggle_knock, struggle_stun, every part drops); a draw is the old CLASH.
+@export var clash_struggles := true
+@export var clash_gap := 18.0
 ## The struggle going on, or empty: attacker, victim, area, power, perfect, force, t (from -struggle_intro), tug
-## (-1 victim .. 1 attacker), presses [attacker, victim], bot_rate, bot_acc.
+## (-1 victim .. 1 attacker), presses [attacker, victim], bot_rate, bot_acc; clash (head-on) and, for a clash, the
+## victim's own b_area, b_power, b_perfect, b_force.
 var struggle := {}
+## The last struggle, kept after it ends (the art reads clash and the winner from it).
+var struggle_last := {}
 var _struggle_label: Label
 
 ## Rocket parts to build (12-09: the gold is now spaceship wreckage). Every part banked adds a piece to the rocket in
@@ -357,6 +366,7 @@ func return_to_menu() -> void:
 	ui.close_pause()
 	playing = false
 	struggle = {}
+	struggle_last = {}
 	_show_struggle_label()
 	players[0].mouse_controls = false
 	_set_up_bots(false)
@@ -366,6 +376,7 @@ func return_to_menu() -> void:
 func start_match() -> void:
 	ui.close_pause()
 	struggle = {}
+	struggle_last = {}
 	_show_struggle_label()
 	for container in [resources, effects, items]:
 		for child in container.get_children():
@@ -776,9 +787,15 @@ func _on_detonated(player: LobangPlayer, power: float, overcharged: bool, perfec
 		_drop_inventory(player, Vector2.ZERO)
 		_visual_blast(player.position, blast_size(power), Color("#ff635e"), "MISFIRE!")
 		return
+	if not struggle.is_empty():
+		return
+	if _clash_head_on(shot):
+		return
 	# Every BANG lands right away. No CLASH defence any more (user 12-08): when the other player's BANG
 	# went off within clash_window and the two strips overlap, both land and the two are knocked apart.
 	_fire(shot)
+	if not struggle.is_empty():
+		return
 	for rival in pending:
 		var other: LobangPlayer = rival.player
 		if other == player:
@@ -799,6 +816,66 @@ func _resolve_pending(delta: float) -> void:
 			pending.remove_at(index)
 
 
+## The BANG `player` is dashing out, as a shot from where they are now (empty when not dashing).
+func _dash_shot(player: LobangPlayer) -> Dictionary:
+	var q := player.dashing_shot()
+	if q.is_empty():
+		return {}
+	var travelled := clampf((player.position - player.lunge_from).dot(q.facing), 0.0, player.lunge_planned + player.ram_push * 2.0)
+	return {"player": player, "point": player.position, "power": q.power, "perfect": q.perfect, "facing": q.facing,
+		"back": travelled, "planned": player.lunge_planned}
+
+
+func _strong_shot(shot: Dictionary) -> bool:
+	var player: LobangPlayer = shot.player
+	return shot.perfect or shot.power >= player.medium_power
+
+
+## `shot` just went off: if the other player is dashing out a BANG that meets it, start a head-on struggle.
+func _clash_head_on(shot: Dictionary) -> bool:
+	var player: LobangPlayer = shot.player
+	for other in players:
+		if other == player:
+			continue
+		var rival := _dash_shot(other)
+		if rival.is_empty() or not _can_clash(shot, rival):
+			continue
+		if not _strips_meet(_strip(shot), _strip(rival)) or not _clear_line(player.position, other.position):
+			continue
+		_start_clash(shot, rival)
+		return true
+	return false
+
+
+func _can_clash(a: Dictionary, b: Dictionary) -> bool:
+	var pa: LobangPlayer = a.player
+	var pb: LobangPlayer = b.player
+	return clash_struggles and struggle.is_empty() and not online.captures_input() and _strong_shot(a) and _strong_shot(b) \
+		and not banks[pa.player_number - 1].contains_player(pa) and not banks[pb.player_number - 1].contains_player(pb)
+
+
+## Head-on: `a`'s BANG still hits walls, crates and loose parts; neither hits the other player yet.
+func _start_clash(a: Dictionary, b: Dictionary) -> void:
+	var pa: LobangPlayer = a.player
+	var pb: LobangPlayer = b.player
+	_fire(a, false)
+	# Shoulder to shoulder, not one on top of the other (a ram meets them at touching distance).
+	var dir := pa.position.direction_to(pb.position)
+	if dir == Vector2.ZERO:
+		dir = a.facing
+	var need := pa.body_radius + pb.body_radius + clash_gap - pa.position.distance_to(pb.position)
+	if need > 0.0:
+		pa.move_and_collide(-dir * need * 0.5)
+		pb.move_and_collide(dir * need * 0.5)
+	var area_b := _strip(b)
+	_start_struggle(pa, pb, _strip(a), a.power, a.perfect, _force(pa, a.power, a.perfect), {
+		"clash": true, "b_area": area_b, "b_power": b.power, "b_perfect": b.perfect, "b_force": _force(pb, b.power, b.perfect)})
+
+
+func _force(player: LobangPlayer, power: float, perfect: bool) -> float:
+	return lerpf(player.min_knockback, player.max_knockback, power) * (1.26 if perfect else 1.0)
+
+
 func _knock_apart(a: LobangPlayer, b: LobangPlayer) -> void:
 	var dir := a.position.direction_to(b.position)
 	if dir == Vector2.ZERO:
@@ -816,17 +893,18 @@ static func wall_counts(power: float, perfect: bool) -> int:
 	return 2 if perfect or power >= 1.0 else 1
 
 
-func _fire(shot: Dictionary) -> void:
+## hit_players false: walls, crates, barrels and loose parts only (a head-on struggle starts instead).
+func _fire(shot: Dictionary, hit_players := true) -> void:
 	var player: LobangPlayer = shot.player
 	var power: float = shot.power
 	var perfect: bool = shot.perfect
 	var area := _strip(shot)
-	var force := lerpf(player.min_knockback, player.max_knockback, power)
-	if perfect:
-		force *= 1.26
+	var force := _force(player, power, perfect)
 	_visual_blast(area.point, blast_size(power), Color("#80edff") if perfect else Color("#ffd45d"), "PERFECT!" if perfect else "BANG!", area.facing, Vector3(area.back, area.tip, area.width))
 	_launch_loose(area, force)
 	for opponent in players:
+		if not hit_players:
+			break
 		if opponent == player or banks[opponent.player_number - 1].contains_player(opponent):
 			continue
 		if not _reaches(area, opponent.position, opponent.body_radius):
@@ -880,16 +958,17 @@ func _can_struggle(attacker: LobangPlayer, power: float, perfect: bool) -> bool:
 	return edge_struggles and struggle.is_empty() and (perfect or power >= attacker.medium_power) and not online.captures_input()
 
 
-func _start_struggle(attacker: LobangPlayer, victim: LobangPlayer, area: Dictionary, power: float, perfect: bool, force: float) -> void:
+func _start_struggle(attacker: LobangPlayer, victim: LobangPlayer, area: Dictionary, power: float, perfect: bool, force: float, extra := {}) -> void:
 	for who in [attacker, victim]:
 		who.cancel_inputs()
+		who.cancel_lunge()
 		who.knockback = Vector2.ZERO
-	attacker.lunge_left = 0.0
 	var rates := [0.0, 0.0]
 	for side in 2:
 		rates[side] = randf_range(bot_mash.x, bot_mash.y)
 	struggle = {"attacker": attacker, "victim": victim, "area": area, "power": power, "perfect": perfect, "force": force,
-		"t": -struggle_intro, "tug": 0.0, "presses": [0, 0], "bot_rate": rates, "bot_acc": [0.0, 0.0]}
+		"t": -struggle_intro, "tug": 0.0, "presses": [0, 0], "bot_rate": rates, "bot_acc": [0.0, 0.0], "clash": false}
+	struggle.merge(extra, true)
 	_show_struggle_label()
 	struggle_started.emit(attacker, victim)
 
@@ -921,25 +1000,46 @@ func _step_struggle(delta: float) -> void:
 func _end_struggle() -> void:
 	var s := struggle
 	struggle = {}
+	struggle_last = s
 	_show_struggle_label()
 	var attacker: LobangPlayer = s.attacker
 	var victim: LobangPlayer = s.victim
-	var won: bool = s.tug > 0.0
+	# Presses move the tug in equal steps, so a draw sits at 0 give or take rounding.
+	var won: bool = s.tug > 0.001
 	for who in [attacker, victim]:
 		who.sync_charge_after_pause()
+	if s.clash:
+		# Head-on: whoever pulled the tug their way lands their own BANG; a draw is the old CLASH.
+		if absf(s.tug) <= 0.001:
+			_knock_apart(attacker, victim)
+			struggle_ended.emit(attacker, victim, false)
+			return
+		var winner: LobangPlayer = attacker if won else victim
+		var loser: LobangPlayer = victim if won else attacker
+		s.winner = winner
+		if not loser.try_block():
+			_crush(winner, loser, s.area if won else s.b_area, s.force if won else s.b_force, s.power if won else s.b_power,
+				s.perfect if won else s.b_perfect)
+		struggle_ended.emit(winner, loser, true)
+		return
 	if won:
-		var impulse := _push_dir(s.area, victim.position) * float(s.force) * attacker.hit_force * struggle_knock
-		victim.receive_bang(impulse, maxf(struggle_stun, attacker.hit_stun_duration), true)
-		player_hit.emit(attacker, victim, s.power, s.perfect, true)
-		_drop_inventory(victim, Vector2.ZERO, false, 0, true, attacker)
-		attacker.boost_left = 0.7 * attacker.hit_reward
-		shake = maxf(shake, 12.0)
+		_crush(attacker, victim, s.area, s.force, s.power, s.perfect)
 	else:
 		var area: Dictionary = s.area
 		var side: Vector2 = (area.facing as Vector2).orthogonal()
 		var off: float = (victim.position - (area.point as Vector2)).dot(side)
 		victim.knockback = side * (signf(off) if off != 0.0 else 1.0) * dodge_hop
 	struggle_ended.emit(attacker, victim, won)
+
+
+## The struggle's winning hit: struggle_knock x the push, at least struggle_stun, every part drops.
+func _crush(attacker: LobangPlayer, victim: LobangPlayer, area: Dictionary, force: float, power: float, perfect: bool) -> void:
+	var impulse := _push_dir(area, victim.position) * force * attacker.hit_force * struggle_knock
+	victim.receive_bang(impulse, maxf(struggle_stun, attacker.hit_stun_duration), true)
+	player_hit.emit(attacker, victim, power, perfect, true)
+	_drop_inventory(victim, Vector2.ZERO, false, 0, true, attacker)
+	attacker.boost_left = 0.7 * attacker.hit_reward
+	shake = maxf(shake, 12.0)
 
 
 ## Graybox only (the art build hides this UI and draws its own): who is mashing and the tug.
@@ -1135,7 +1235,17 @@ func _on_rammed(player: LobangPlayer, wall: LobangWall) -> void:
 
 
 func _on_rammed_player(player: LobangPlayer, other: LobangPlayer) -> void:
-	if banks[other.player_number - 1].contains_player(other) or other.try_block():
+	if not struggle.is_empty():
+		return
+	if banks[other.player_number - 1].contains_player(other):
+		return
+	# Both dashing into each other: a head-on struggle instead of the ram.
+	var mine := _dash_shot(player)
+	var rival := _dash_shot(other)
+	if not mine.is_empty() and not rival.is_empty() and _can_clash(mine, rival):
+		_start_clash(mine, rival)
+		return
+	if other.try_block():
 		return
 	var push := player.lunge_velocity.normalized()
 	if push == Vector2.ZERO:

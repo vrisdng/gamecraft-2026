@@ -1637,7 +1637,8 @@ const DODGE_LOOK := 0.45
 
 
 func _on_struggle_ended(_attacker: LobangPlayer, victim: LobangPlayer, won: bool) -> void:
-	if not won:
+	var last = m.get("struggle_last")
+	if not won and not (last is Dictionary and last.get("clash", false)):
 		_state[victim.player_number - 1].dodge_t = _clock
 
 

@@ -2111,6 +2111,10 @@ func _on_struggle_ended(attacker: LobangPlayer, victim: LobangPlayer, won: bool)
 		_cine.caption = "CRUSHED!"
 		_cine.col = TEAM[i].L
 		_play("bang_s", 0.7, -4.0)
+	elif m.get("struggle_last") and m.struggle_last.get("clash", false):
+		# A head-on draw: the old CLASH, both thrown apart.
+		_start_hit(attacker, victim, CINE_ZOOM_BIG, "CLASH!", C.G)
+		_play("bang_s", 0.85, -4.0)
 	else:
 		if _cine.mode == "":
 			_cine_ts = Engine.time_scale
@@ -2294,7 +2298,12 @@ func _draw_struggle(ap: Vector2, vp: Vector2) -> void:
 	var v: LobangPlayer = s.victim
 	var go: bool = s.t >= 0.0
 	# Title.
-	if not go:
+	var clash: bool = s.get("clash", false)
+	if not go and clash:
+		# Head-on: the two BANGs meet.
+		var sh := Vector2(randf_range(-1, 1), randf_range(-1, 1)).round() if float(s.t) < 0.15 - float(m.struggle_intro) else Vector2.ZERO
+		_tc("CLASH!", 320 + sh.x, 38 + sh.y, C.w, true, true, 4)
+	elif not go:
 		_tc("READY...", 320, 40, C.mut, true, true, 2)
 	else:
 		var pulse := 3 if int(_cine_real * 8.0) % 2 == 0 or s.t > 0.3 else 4
@@ -2348,7 +2357,7 @@ func _draw_struggle(ap: Vector2, vp: Vector2) -> void:
 		var lit: bool = _cine_real - float(_mash_flash[idx]) < 0.08
 		var key := "BOT" if who.is_bot else ("CLICK" if who.mouse_controls else ("E" if i == 0 else "ENTER"))
 		var label := "P%d" % (i + 1)
-		var goal := "SMASH!" if who == a else "ESCAPE!"
+		var goal := "SMASH!" if who == a or clash else "ESCAPE!"
 		var kw := _tw(key, true) + 4
 		var kx := x - kw if side == 0 else x
 		if lit:

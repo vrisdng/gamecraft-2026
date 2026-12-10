@@ -212,6 +212,17 @@ func cancel_inputs() -> void:
 	_actions.clear()
 
 
+## The BANG this player is dashing out right now ({power, perfect, facing}), or empty.
+func dashing_shot() -> Dictionary:
+	return {} if lunge_left <= 0.0 or _queued_shot.is_empty() else _queued_shot
+
+
+## Stops a lunge where it is; its BANG never goes off (a struggle takes over).
+func cancel_lunge() -> void:
+	lunge_left = 0.0
+	_queued_shot = {}
+
+
 ## A BANG released while paused should not fire or stay charged on resume.
 func sync_charge_after_pause() -> void:
 	var bang_action := &"mouse_bang" if mouse_controls else _bang_action

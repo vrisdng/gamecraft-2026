@@ -101,6 +101,28 @@ func _initialize() -> void:
 	await wait(int((ui.CINE_IN + ui.CINE_SLOW + ui.CINE_OUT) * 60.0) + 4)
 	check(ui._cine.mode == "" and Engine.time_scale == 1.0 and m.camera.zoom == fit[0], "back to normal after it")
 
+	# 3b. Head-on (user 12-10): both dash BANGs at each other; nobody mashes, a draw: CLASH!, both thrown apart.
+	await wait(30)
+	for pl in m.players:
+		pl.stun_left = 0.0
+		pl.knockback = Vector2.ZERO
+		pl.cooldown_left = 0.0
+	p1.reset_at(c + Vector2(-150, 0))
+	p1.facing = Vector2.RIGHT
+	p2.reset_at(c + Vector2(100, 0))
+	p2.facing = Vector2.LEFT
+	p1.charge_time = p1.full_charge_time * 0.85
+	p2.charge_time = p2.full_charge_time * 0.85
+	p1._release()
+	p2._release()
+	await wait(12)
+	check(ui._cine.mode == "struggle" and not m.struggle.is_empty() and m.struggle.clash, "a head-on: the struggle moment (clash)")
+	await wait(int((m.struggle_intro + m.struggle_time) * 60.0) + 4)
+	check(ui._cine.caption == "CLASH!" and skin._anim(p2, skin._state[1])[0] != "burst", "a head-on draw: CLASH!, no dodge pose")
+	await wait(int((ui.CINE_IN + ui.CINE_SLOW + ui.CINE_OUT) * 60.0) + 4)
+	check(ui._cine.mode == "" and Engine.time_scale == 1.0, "back to normal after it")
+	p1.facing = Vector2.RIGHT
+
 	# 4. Leaving the match in the middle of a moment puts everything back.
 	await wait(30)
 	for pl in m.players:
