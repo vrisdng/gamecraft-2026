@@ -50,7 +50,7 @@ func _initialize() -> void:
 			for i in s.n:
 				worst = maxi(worst, _height(_pixels(_frame_image(skin, "%s_blue_%s" % [kind, a], i), is_team)))
 		check(worst <= idle_h + 3, "%s charge/hold/ready stay on model (body %d px tall vs idle %d)" % [kind, worst, idle_h])
-	# v3.5 (user 12-11 "做角色的过岩浆动作"): a 4-frame hot-foot hop for each, played on hot lava instead of walk/idle.
+	# v3.6 (user 12-11: "make the characters' lava-crossing animation"): a 4-frame hot-foot hop for each, played on hot lava instead of walk/idle.
 	for kind in ["zip", "puff", "robot"]:
 		var ok := true
 		for team in ["blue", "orange"]:

@@ -197,6 +197,9 @@ func _initialize() -> void:
 	gold.reveal_left = 0.0
 	gold.carrier = p2
 	p2.inventory.append(gold)
+	# The bricks fly out at random angles; a fixed seed keeps this check from failing now and then (12-11, it missed
+	# p2 in about 1 run of 12).
+	seed(1211)
 	press("p1_bang", true)
 	await frames(6)
 	press("p1_bang", false)

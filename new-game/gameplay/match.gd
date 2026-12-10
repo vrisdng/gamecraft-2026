@@ -1041,8 +1041,32 @@ func _end_struggle() -> void:
 		var area: Dictionary = s.area
 		var side: Vector2 = (area.facing as Vector2).orthogonal()
 		var off: float = (victim.position - (area.point as Vector2)).dot(side)
-		victim.knockback = side * (signf(off) if off != 0.0 else 1.0) * dodge_hop
+		victim.knockback = _dodge_hop(victim, side * (signf(off) if off != 0.0 else 1.0))
 	struggle_ended.emit(attacker, victim, won)
+
+
+## A lucky dodge must not end in a lava pit (found 12-11 checking the hits): hop away from the strip unless that side
+## is a pit, then hop the other way; if both sides are pits, hop only as far as is safe.
+func _dodge_hop(victim: LobangPlayer, dir: Vector2) -> Vector2:
+	var decel := maxf(victim.knockback_deceleration, 1.0)
+	var reach := dodge_hop * dodge_hop / (2.0 * decel) + 6.0
+	var safe := func(d: Vector2) -> float:
+		var step := 3.0
+		var go := step
+		while go <= reach:
+			if arena.pit_at(victim.position + d * go):
+				return maxf(0.0, go - step - 6.0)
+			go += step
+		return reach
+	var ahead: float = safe.call(dir)
+	if ahead < reach:
+		var back: float = safe.call(-dir)
+		if back > ahead:
+			dir = -dir
+			ahead = back
+	if ahead >= reach:
+		return dir * dodge_hop
+	return dir * sqrt(2.0 * decel * ahead)
 
 
 ## The struggle's winning hit: struggle_knock x the push, at least struggle_stun, every part drops.

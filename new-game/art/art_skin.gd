@@ -1706,7 +1706,7 @@ func _anim(player: LobangPlayer, st: Dictionary) -> Array:
 		return ["recoil", 1]
 	if player.cooldown_left > player.cooldown_duration - 0.18 and player.cooldown_left > 0.0:
 		return ["recoil", 1]
-	# v3.5 (user 12-11): on hot lava, walking or standing, the hot-foot hop (where the sheet exists).
+	# v3.6 (user 12-11): on hot lava, walking or standing, the hot-foot hop (where the sheet exists).
 	if player.floor_slow < 1.0:
 		var hot := "%s_%s_hot" % [SpaceCast.sheet(SPRITE[player.kind]), "blue" if player.player_number == 1 else "orange"]
 		if not _sheet(hot).is_empty():
@@ -2384,7 +2384,7 @@ var _rocket_t: Array[float] = [-9.0, -9.0]
 var _rocket_from: Array[int] = [0, 0]
 
 
-## v3.5 (user 12-11 "火箭能不能直立，不要横着"; "火箭起飞的烟雾做好一点"): the rocket stands up on the deck, about
+## v3.6 (user 12-11: "can the rocket stand upright, not lie flat"; "make the liftoff smoke better"): the rocket stands up on the deck, about
 ## 40 art px tall (30x44 sheet, nozzle bottom on row 40), and lifts off in a comic smoke cloud. Off = the lying rocket.
 const ROCKET_STANDS := true
 const STAND_BASE := 40

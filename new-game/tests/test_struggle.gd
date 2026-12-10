@@ -158,7 +158,9 @@ func _initialize() -> void:
 			break
 		await frames(1)
 	check(ended == [false] and p2.inventory.size() == 2 and p2.stun_left == 0.0, "the one hit wins: a lucky dodge, keeps the parts")
-	check(p2.knockback.y < -100.0 and absf(p2.knockback.x) < 1.0, "and hops out of the strip, sideways (%.0f, %.0f)" % [p2.knockback.x, p2.knockback.y])
+	# Out of the strip would be up, but on this map that is the lava pit right behind them (since 12-11 the hop never
+	# ends in a pit), so it goes the other way, still sideways.
+	check(m.arena.pit_at(p2.position + Vector2(0, -6)) and p2.knockback.y > 100.0 and absf(p2.knockback.x) < 1.0, "and hops sideways, away from the pit behind them (%.0f, %.0f)" % [p2.knockback.x, p2.knockback.y])
 
 	# 5. Nobody presses: time runs out and a draw goes to the one hit.
 	line_up(m, p1, p2, band)
@@ -245,5 +247,27 @@ func _initialize() -> void:
 	check(not m.struggle.is_empty() and m.struggle.clash and p1.dashing_shot().is_empty(), "a Heavy's ram into the other's dash: a clash struggle, not a ram")
 	m.struggle = {}
 	p1.apply_kind(K.BALANCED)
+	# 12-11 hit check: a lucky dodge never hops into a pit. A pit on the side it would hop to: it hops the other way.
+	var pit: Rect2 = m.arena.pits[0]
+	var pit_tests := [false, false]
+	for flip in 2:
+		clear_loot(m)
+		var edge_x: float = pit.position.x - p2.body_radius - 20.0 if flip == 0 else pit.end.x + p2.body_radius + 20.0
+		p2.reset_at(Vector2(edge_x, pit.get_center().y))
+		p2.knockback = Vector2.ZERO
+		var toward := 1.0 if flip == 0 else -1.0
+		var hop: Vector2 = m._dodge_hop(p2, Vector2(toward, 0))
+		await frames(1)
+		pit_tests[flip] = hop.x * toward < 0.0 and absf(hop.x) > m.dodge_hop * 0.99
+	check(pit_tests == [true, true], "a lucky dodge next to a pit hops the other way, at full strength")
+	# Squeezed between two pits (made up): the hop only goes as far as is safe.
+	var saved: Array = m.arena.pits.duplicate()
+	var mid := Vector2(600, 400)
+	m.arena.pits.assign([Rect2(mid.x + 30, mid.y - 60, 40, 120), Rect2(mid.x - 70, mid.y - 60, 40, 120)])
+	p2.reset_at(mid)
+	var short: Vector2 = m._dodge_hop(p2, Vector2.RIGHT)
+	var travel: float = short.length_squared() / (2.0 * p2.knockback_deceleration)
+	check(travel < 30.0 and not m.arena.pit_at(mid + short.normalized() * travel), "between two pits the dodge hop stops short of the edge (%.0f px)" % travel)
+	m.arena.pits.assign(saved)
 	print("struggle test: %d failure(s)" % failures)
 	quit(1 if failures > 0 else 0)

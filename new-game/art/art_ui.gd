@@ -231,7 +231,7 @@ func _step_match(_delta: float) -> void:
 
 ## Space cast (12-10): the last part finishes the rocket at home and its engine fires; hold on that for a moment
 ## before the results cover the map.
-## v3.5: 2.6 s, so the standing rocket clears the deck in its smoke cloud before the results.
+## v3.6: 2.6 s, so the standing rocket clears the deck in its smoke cloud before the results.
 const LIFTOFF_HOLD := 2.6
 var _liftoff_wait := 0.0
 
@@ -240,7 +240,9 @@ func _hold_for_liftoff(delta: float) -> bool:
 	if not SpaceCast.on or _liftoff_wait >= LIFTOFF_HOLD:
 		_liftoff_wait = 0.0
 		return false
-	_liftoff_wait += delta / maxf(0.01, Engine.time_scale)
+	# Game time, like the rocket's own animation: if the last part goes in during a hit camera's slow motion, the hold
+	# waits for the rocket instead of cutting to the results mid-flight (12-11 hit check).
+	_liftoff_wait += delta
 	return true
 
 

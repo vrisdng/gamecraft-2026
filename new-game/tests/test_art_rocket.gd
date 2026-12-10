@@ -88,6 +88,15 @@ func _initialize() -> void:
 	check(left >= 5 and right >= 5 and cloud.size() > 20, "a second in: smoke rolls out both ways along the deck and trails behind (%d puffs)" % cloud.size())
 	check(skin._liftoff_puffs(5.0, base).is_empty(), "and it's all gone after a few seconds")
 	check(art.get_node("ArtUI").LIFTOFF_HOLD >= 2.5, "the results wait %.1f s for the lift-off" % art.get_node("ArtUI").LIFTOFF_HOLD)
+	# 12-11 hit check: the hold runs on game time, like the rocket, so a hit camera's slow motion can't cut it short.
+	var ui = art.get_node("ArtUI")
+	ui._liftoff_wait = 0.0
+	var held := 0
+	for i in 180:   # 3 s of real frames at quarter speed = 0.75 s of game time
+		if ui._hold_for_liftoff(0.25 / 60.0):
+			held += 1
+	ui._liftoff_wait = 0.0
+	check(held == 180, "in slow motion the results still wait for the rocket (held %d of 180 frames)" % held)
 	# A new match empties both rockets again.
 	m.start_match()
 	await frames(3)
