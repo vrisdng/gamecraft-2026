@@ -100,7 +100,15 @@ func _initialize() -> void:
 	# Space cast (12-10): the finished rocket fires for LIFTOFF_HOLD seconds before the results.
 	if ui.SpaceCast.on:
 		check(ui.screen == ui.Screen.PLAY, "the finished rocket gets a moment on screen before the results")
-		await wait(ceili(ui.LIFTOFF_HOLD * 60.0) + 2)
+		# 12-10 bug: A/D and the arrows during the liftoff went to the graybox character select and swapped a player's look.
+		var picks_before: Array = m.picks.duplicate()
+		var kinds_before := [m.players[0].kind, m.players[1].kind]
+		await key(KEY_D)
+		await key(KEY_RIGHT)
+		await key(KEY_A)
+		await key(KEY_M)
+		check(m.picks == picks_before and [m.players[0].kind, m.players[1].kind] == kinds_before, "keys during the liftoff don't swap anyone's character")
+		await wait(ceili(ui.LIFTOFF_HOLD * 60.0) - 6)
 	check(ui.screen == ui.Screen.RESULTS and ui._winner == 1, "the results screen opens when someone wins")
 	await key(KEY_E)
 	check(ui.screen == ui.Screen.RESULTS, "keys in the first moment after the win do nothing (no mashing past it)")

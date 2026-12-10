@@ -264,6 +264,11 @@ func _input(event: InputEvent) -> void:
 		return
 	if screen == Screen.PLAY:
 		_input_play(event)
+		# Between the last bank and the results (the 1.4 s liftoff) the match is no longer playing, so the
+		# graybox's menu keys (A/D and arrows pick a character, M map, B bots) would fire and swap a player's
+		# character on screen. Keep those keys here.
+		if not m.playing and not m.online.captures_input() and (event is InputEventKey or event is InputEventMouseButton):
+			_handled()
 		return
 	# Every other screen takes all keys and clicks, so the graybox's own menu keys (A/D, M, B, Esc) never fire.
 	if event is InputEventMouseButton or event is InputEventKey:

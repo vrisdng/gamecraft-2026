@@ -31,8 +31,72 @@ func _initialize() -> void:
 		check(missing.is_empty(), "%s has all %d sheets, 32x32 (missing: %s)" % [kind, anims.size() * 2, missing])
 	for kind in ["zip", "puff", "robot"]:
 		check(not skin._sheet("%s_blue_cheer" % kind).is_empty() and not skin._sheet("%s_orange_cheer" % kind).is_empty(), "%s has a cheer" % kind)
+	# v3.2 (user 12-10): the robot looked at the camera while ZIP and PUFF face the side. Its sheets are a side view now:
+	# not mirror-symmetric, and the cyan eyes sit in the right (front) half like the others.
+	for team in ["blue", "orange"]:
+		for a in ["idle", "walk", "charge", "burst"]:
+			var img := _frame_image(skin, "robot_%s_%s" % [team, a], 0)
+			var eyes := _pixels(img, func(c: Color) -> bool: return c.is_equal_approx(Color8(0x80, 0xed, 0xff)) and c.a > 0.99)
+			check(not _symmetric(img) and not eyes.is_empty() and _mean_x(eyes) > 18.0, "robot %s %s faces right, side on (eyes at x %.1f)" % [team, a, _mean_x(eyes) if not eyes.is_empty() else -1.0])
+	# v3.2 (user 12-10: "the character sometimes turns into another one"; same type looked different left and right in
+	# the lobby): charging, holding and ready only swell ZIP and PUFF by a few px, they don't turn into a taller box.
+	for kind in ["zip", "puff"]:
+		var team_cols := [Color8(0x61, 0xbf, 0xff), Color8(0xbf, 0xe6, 0xff), Color8(0x2f, 0x7b, 0xc0), Color8(0x1b, 0x4a, 0x7a)]
+		var is_team := func(c: Color) -> bool: return c.a > 0.99 and team_cols.any(func(t: Color) -> bool: return t.is_equal_approx(c))
+		var idle_h := _height(_pixels(_frame_image(skin, "%s_blue_idle" % kind, 0), is_team))
+		var worst := 0
+		for a in ["charge", "hold", "ready"]:
+			var s: Dictionary = skin._sheet("%s_blue_%s" % [kind, a])
+			for i in s.n:
+				worst = maxi(worst, _height(_pixels(_frame_image(skin, "%s_blue_%s" % [kind, a], i), is_team)))
+		check(worst <= idle_h + 3, "%s charge/hold/ready stay on model (body %d px tall vs idle %d)" % [kind, worst, idle_h])
 	SpaceCast.on = false
 	check(SpaceCast.sheet("agile") == "agile", "switching the cast off brings the old sprites back")
 	SpaceCast.on = true
 	print("art cast test: %d failure(s)" % failures)
 	quit(1 if failures > 0 else 0)
+
+
+func _frame_image(skin, name: String, index: int) -> Image:
+	var s: Dictionary = skin._sheet(name)
+	var img: Image = (s.tex as Texture2D).get_image().duplicate()
+	if img.is_compressed():
+		img.decompress()
+	img.convert(Image.FORMAT_RGBA8)
+	return img.get_region(Rect2i(index * s.w, 0, s.w, s.h))
+
+
+func _pixels(img: Image, keep: Callable) -> Array:
+	var out := []
+	for y in img.get_height():
+		for x in img.get_width():
+			if keep.call(img.get_pixel(x, y)):
+				out.append(Vector2i(x, y))
+	return out
+
+
+func _mean_x(points: Array) -> float:
+	var t := 0.0
+	for p in points:
+		t += p.x
+	return t / maxf(1.0, points.size())
+
+
+func _height(points: Array) -> int:
+	if points.is_empty():
+		return 0
+	var lo := 999
+	var hi := -1
+	for p in points:
+		lo = mini(lo, p.y)
+		hi = maxi(hi, p.y)
+	return hi - lo + 1
+
+
+func _symmetric(img: Image) -> bool:
+	var w := img.get_width()
+	for y in img.get_height():
+		for x in w / 2:
+			if not img.get_pixel(x, y).is_equal_approx(img.get_pixel(w - 1 - x, y)):
+				return false
+	return true

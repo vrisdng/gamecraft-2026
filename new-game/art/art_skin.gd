@@ -363,7 +363,9 @@ var _whites := {}
 func _white(name: String) -> Texture2D:
 	if _whites.has(name):
 		return _whites[name]
-	var img: Image = (_sheet(name).tex as Texture2D).get_image()
+	# A copy: get_image() can hand back the texture's own cached image, and whitening that in place made every later
+	# read of the sheet (the cast test, _top_row) see a white blob.
+	var img: Image = (_sheet(name).tex as Texture2D).get_image().duplicate()
 	img.convert(Image.FORMAT_RGBA8)
 	for y in img.get_height():
 		for x in img.get_width():
