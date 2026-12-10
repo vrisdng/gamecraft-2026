@@ -1,6 +1,6 @@
 extends SceneTree
 ## Space cast (12-10): every animation the skin asks for has a sheet for ZIP, PUFF and the robot, both teams,
-## and landing a hit shows ZIP's and PUFF's cheer (the robot has none and keeps the follow-through pose).
+## and each has a cheer for landing a hit.
 const SpaceCast := preload("res://art/art_cast.gd")
 var failures := 0
 
@@ -29,9 +29,8 @@ func _initialize() -> void:
 				if s.is_empty() or s.w != 32 or s.h != 32:
 					missing.append("%s_%s" % [team, a])
 		check(missing.is_empty(), "%s has all %d sheets, 32x32 (missing: %s)" % [kind, anims.size() * 2, missing])
-	for kind in ["zip", "puff"]:
+	for kind in ["zip", "puff", "robot"]:
 		check(not skin._sheet("%s_blue_cheer" % kind).is_empty() and not skin._sheet("%s_orange_cheer" % kind).is_empty(), "%s has a cheer" % kind)
-	check(skin._sheet("robot_blue_cheer").is_empty(), "the robot has no cheer (falls back to recoil)")
 	SpaceCast.on = false
 	check(SpaceCast.sheet("agile") == "agile", "switching the cast off brings the old sprites back")
 	SpaceCast.on = true
