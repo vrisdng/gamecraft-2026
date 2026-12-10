@@ -8,6 +8,7 @@ extends Node2D
 
 const Cement := preload("res://art/art_cement.gd")
 const Walls := preload("res://art/art_walls.gd")
+const SpaceCast := preload("res://art/art_cast.gd")
 const IMG := "res://art/img/"
 const SND := "res://art/snd/"
 const M := 12
@@ -275,7 +276,7 @@ func _watch_events(delta: float) -> void:
 				st.streak_t = 0.035
 				st.streak_side = -st.get("streak_side", 1.0)
 				var sk: String = SPRITE[player.kind]
-				var at := (player.position * 0.5).round() + Vector2(st.streak_side * (SHADOW[sk] - 3), 26 - CENTER_ROW[sk] - 3 - (int(_clock * 40.0) % 3) * 2)
+				var at := (player.position * 0.5).round() + Vector2(st.streak_side * (SpaceCast.shadow(sk) - 3), 26 - CENTER_ROW[sk] - 3 - (int(_clock * 40.0) % 3) * 2)
 				_streaks.append({"at": at, "dir": -moved.normalized(), "t": _clock})
 		# Staggering after a smash: a puff of dust from alternate feet.
 		if _staggering(player) and player.lunge_left == 0.0:
@@ -285,7 +286,7 @@ func _watch_events(delta: float) -> void:
 				st.puff_side = -st.puff_side
 				var kind: String = SPRITE[player.kind]
 				var p := (player.position * 0.5).round()
-				_puffs.append({"at": Vector2(p.x + st.puff_side * (SHADOW[kind] - 2), p.y + 26 - CENTER_ROW[kind]), "t": _clock, "flip": st.puff_side < 0.0})
+				_puffs.append({"at": Vector2(p.x + st.puff_side * (SpaceCast.shadow(kind) - 2), p.y + 26 - CENTER_ROW[kind]), "t": _clock, "flip": st.puff_side < 0.0})
 		else:
 			st.puff_t = 0.0
 	_puffs = _puffs.filter(func(f: Dictionary) -> bool: return _clock - f.t < PUFF_LIFE)
@@ -683,7 +684,7 @@ func _draw_daze(ci: CanvasItem, i: int) -> void:
 		return
 	var at: Vector2 = st.over
 	if mode == "slam":
-		var rx: float = SHADOW[SPRITE[m.players[i].kind]] + 2.0
+		var rx: float = SpaceCast.shadow(SPRITE[m.players[i].kind]) + 2.0
 		for k in 3:
 			var a := _clock * 9.0 + k * TAU / 3.0
 			var c := Vector2(at.x + cos(a) * rx, at.y + sin(a) * 2.0).round()
@@ -1478,10 +1479,17 @@ func _anim(player: LobangPlayer, st: Dictionary) -> Array:
 			return ["ready", int(t * 10.0) % 2]
 		if player.charge_time >= player.full_charge_time:
 			return ["hold", int(t * 12.0) % 2]
-		var s := _sheet("%s_%s_charge" % [SPRITE[player.kind], "blue" if player.player_number == 1 else "orange"])
+		var s := _sheet("%s_%s_charge" % [SpaceCast.sheet(SPRITE[player.kind]), "blue" if player.player_number == 1 else "orange"])
 		var n: int = s.get("n", 3)
 		return ["charge", int(player.charge_fraction() * (n - 0.01))]
-	if (player.cooldown_left > player.cooldown_duration - 0.18 and player.cooldown_left > 0.0) or t - st.get("confirm_t", -9.0) < CONFIRM_HOLD:
+	var since_confirm: float = t - st.get("confirm_t", -9.0)
+	if since_confirm < CONFIRM_HOLD:
+		# Landed a hit: a quick cheer where the sheet has one (space cast), else the follow-through pose.
+		var cheer := "%s_%s_cheer" % [SpaceCast.sheet(SPRITE[player.kind]), "blue" if player.player_number == 1 else "orange"]
+		if not _sheet(cheer).is_empty():
+			return ["cheer", int(since_confirm * 10.0) % 2]
+		return ["recoil", 1]
+	if player.cooldown_left > player.cooldown_duration - 0.18 and player.cooldown_left > 0.0:
 		return ["recoil", 1]
 	if st.idle < 0.08:
 		return ["walk", int(st.phase / 9.0) % 4]
@@ -1497,9 +1505,9 @@ func _draw_player(ci: CanvasItem, i: int) -> void:
 	var team := "blue" if player.player_number == 1 else "orange"
 	var p := (player.position * 0.5).round()
 	var foot: float = p.y + (26 - CENTER_ROW[kind])
-	_ellipse(ci, p.x + 0.5, foot + 0.5, SHADOW[kind], 1.6, Color(0, 0, 0, 0.35))
+	_ellipse(ci, p.x + 0.5, foot + 0.5, SpaceCast.shadow(kind), 1.6, Color(0, 0, 0, 0.35))
 	var anim: Array = _anim(player, st)
-	var name := "%s_%s_%s" % [kind, team, anim[0]]
+	var name := "%s_%s_%s" % [SpaceCast.sheet(kind), team, anim[0]]
 	var flip := player.facing.x < -0.1
 	var top := Vector2(p.x - 16, p.y - CENTER_ROW[kind])
 	if anim[0] == "impact" and absf(st.slam_n.x) > 0.3:
@@ -1942,7 +1950,7 @@ func _draw_fall(ci: CanvasItem, fall: Dictionary) -> void:
 	var kind: String = SPRITE[fall.kind]
 	var team := "blue" if fall.player == 0 else "orange"
 	var p: Vector2 = (fall.at * 0.5).round()
-	_frame(ci, "%s_%s_fall" % [kind, team], int(fall.t / 0.6 * 6.0), Vector2(p.x - 16, p.y - CENTER_ROW[kind]), fall.flip)
+	_frame(ci, "%s_%s_fall" % [SpaceCast.sheet(kind), team], int(fall.t / 0.6 * 6.0), Vector2(p.x - 16, p.y - CENTER_ROW[kind]), fall.flip)
 
 
 func _draw_top() -> void:

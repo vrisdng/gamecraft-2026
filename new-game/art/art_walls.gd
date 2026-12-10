@@ -5,10 +5,10 @@ extends RefCounted
 ## (low walls: people can't pass, gold and blasts can) must say what they are for; pits become lava (drawn with the floor).
 ## 3/4 view: every wall piece has a top (its footprint lifted by its height) and a front face down to the footprint's
 ## south edge, plus a shadow on the floor, so walls stand up and lava pits sink. All in art pixels (1 art px = 2 world px).
-## style 0 keeps the old flat art (for comparison shots); style 1 is this.
+## style 0 keeps the old flat art (for comparison shots); style 1 is this, on by default from art build v3 (12-10).
 
 const K := Color("#0b111a")
-static var style := 0
+static var style := 1
 const H_WALL := 10.0
 const H_CRATE := 7.0
 const H_HATCH := 6.0

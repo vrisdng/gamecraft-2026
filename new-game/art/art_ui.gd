@@ -2,6 +2,7 @@ class_name LobangArtUI
 extends CanvasLayer
 
 const FONT := preload("res://art/ui/ui_font.gd")
+const SpaceCast := preload("res://art/art_cast.gd")
 ## Pixel-art menus and HUD for the art version (art/). Every screen is drawn in art pixels (640 x 360, shown at 2x)
 ## with the 5x7 / 3x5 pixel fonts in art/ui/. It drives the match only through what the graybox already exposes:
 ## picks, bots, target_score, start_match(), return_to_menu() and the online session. The graybox UI
@@ -1148,12 +1149,12 @@ func _dim(a: float) -> void:
 func _person(kind: int, team: int, anim: String, f: int, cx: float, foot_y: float, flip := false, s := 1.0, shadow := true) -> void:
 	if skin == null:
 		return
-	var name := "%s_%s_%s" % [SPRITE[kind], "blue" if team == 0 else "orange", anim]
+	var name := "%s_%s_%s" % [SpaceCast.sheet(SPRITE[kind]), "blue" if team == 0 else "orange", anim]
 	var sh: Dictionary = skin._sheet(name)
 	if sh.is_empty():
 		return
 	if shadow:
-		var rx := {"agile": 5.0, "mid": 7.0, "heavyA": 10.0}[SPRITE[kind]] as float
+		var rx := SpaceCast.shadow(SPRITE[kind])
 		_ellipse(cx, foot_y, rx * s, 1.6 * s, Color(0, 0, 0, 0.4))
 	var i := posmod(f, sh.n)
 	var at := Vector2(roundf(cx - 16 * s), roundf(foot_y - 26 * s))

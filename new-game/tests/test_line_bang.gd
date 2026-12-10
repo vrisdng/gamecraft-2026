@@ -111,6 +111,28 @@ func _initialize() -> void:
 	var dir: Vector2 = p2.knockback.normalized()
 	check(dir.x > 0.9 and dir.y < -0.05, "knocked along the strip and a little to the side (%.2f, %.2f)" % [dir.x, dir.y])
 
+	# 5b. A full lunge doesn't jump through the one in front (12-10: Agile went straight through Heavy); it stops
+	# where they touch and the BANG throws them forward.
+	for pair in [[K.AGILE, K.HEAVY], [K.BALANCED, K.AGILE], [K.HEAVY, K.BALANCED]]:
+		clear_loot(m)
+		p1.apply_kind(pair[0])
+		p2.apply_kind(pair[1])
+		p1.reset_at(Vector2(300, 760))
+		p2.reset_at(Vector2(420, 760))
+		p1.facing = Vector2.RIGHT
+		p1.charging = true
+		p1.charge_time = p1.full_charge_time
+		p1.bot_press(&"release")
+		var passed := false
+		for i in 30:
+			await physics_frame
+			if p1.position.x > p2.position.x:
+				passed = true
+		check(not passed and p2.position.x > 440.0, "%s full lunge into %s: stops at them and throws them forward (attacker x %.0f, target x %.0f)" % [LobangCharacters.DATA[pair[0]].name, LobangCharacters.DATA[pair[1]].name, p1.position.x, p2.position.x])
+		p2.knockback = Vector2.ZERO
+		p1.cooldown_left = 0.0
+		p2.stun_left = 0.0
+
 	# 6. Pickup lock: the victim waits drop_lockout, the attacker drop_lock_attacker.
 	clear_loot(m)
 	p1.apply_kind(K.BALANCED)

@@ -74,7 +74,9 @@ func _fallback() -> void:
 		brick.shatter(brick.center() + Vector2(0, -40))
 		await wait(3)
 		var heaps := _rubble_of(brick)
-		check(not heaps.is_empty() and heaps.all(func(r: Dictionary) -> bool: return r.kind == "cement"), "a brick wall leaves dry-cement rubble")
+		# With the standing walls (Walls.style 1, on from art build v3) a brick wall is glass and leaves glass.
+		var want := "glass" if load("res://art/art_walls.gd").style >= 1 else "cement"
+		check(not heaps.is_empty() and heaps.all(func(r: Dictionary) -> bool: return r.kind == want), "a brick wall leaves %s rubble" % want)
 	var thick := _find(LobangWall.Kind.THICK, false)
 	if thick != null:
 		thick.shatter(thick.center() + Vector2(0, -40))
