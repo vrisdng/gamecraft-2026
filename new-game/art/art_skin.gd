@@ -208,6 +208,7 @@ func _watch_events(delta: float) -> void:
 		_puffs.clear()
 		_sparks.clear()
 		_items_seen.clear()
+		_part_kinds.clear()
 		_gets.clear()
 		_shatters.clear()
 		_streaks.clear()
@@ -248,6 +249,25 @@ func _watch_events(delta: float) -> void:
 		if player.perfect_cues != st.cues:
 			st.cues = player.perfect_cues
 			_play("perfect_in")
+		# A hit lands (12-10, user: both sides showed too little): the knockback jumps. The one hit flashes white, shakes and
+		# gets an impact star on the side it was hit from; if the other one just struck, they get a hit-confirm glow.
+		var kb := player.knockback.length()
+		if kb > st.get("kb", 0.0) + HIT_KICK:
+			st.hit_t = _clock
+			st.hit_dir = player.knockback.normalized()
+			var other: LobangPlayer = m.players[1 - i]
+			if other.lunge_left > 0.0 or (other.cooldown_left > 0.0 and other.cooldown_left > other.cooldown_duration - 0.3):
+				_state[1 - i].confirm_t = _clock
+				_sparks.append({"at": (player.position * 0.5 - st.hit_dir * (player.body_radius * 0.5)).round(), "t": _clock})
+		st.kb = kb
+		# Flying back: dust off the feet.
+		if kb > 140.0:
+			st.trail_t = st.get("trail_t", 0.0) - delta
+			if st.trail_t <= 0.0:
+				st.trail_t = 0.05
+				var tk: String = SPRITE[player.kind]
+				var tp := (player.position * 0.5).round()
+				_puffs.append({"at": Vector2(tp.x, tp.y + 26 - CENTER_ROW[tk]), "t": _clock, "flip": player.knockback.x > 0.0})
 		# Shoes: green streaks off alternate sides while moving.
 		if player.shoes_left > 0.0 and moved.length() > 0.5:
 			st.streak_t = st.get("streak_t", 0.0) - delta
@@ -352,6 +372,9 @@ const AIM := {"agile": {"width": 40.0, "dash": 220.0}, "mid": {"width": 56.0, "d
 const AIM_BASE := 30.0
 const AIM_TIP := Vector2(50.0, 130.0)
 const AIM_BANDS := 8
+## The light running up the aim strip: seconds per run, and how long its glow is (art px).
+const AIM_SWEEP_TIME := 0.7
+const AIM_SWEEP_LEN := 12.0
 ## Line BANG (gameplay v9): white flash for the first part of the blast, how far the front pushes on (art px), speed
 ## lines and sparks. The loot lock blink speed matches the graybox.
 const BEAM_FLASH := 0.12
@@ -359,6 +382,14 @@ const BEAM_PUSH := 6.0
 const BEAM_LINES := 4
 const BEAM_SPARKS := 6
 const LOCK_BLINK := 11.0
+## Hit feel (12-10): a knockback jump this big (world px/s) counts as a hit; the one hit is solid white for HIT_FLASH,
+## shakes for HIT_SHAKE and gets an impact star for STAR_LIFE; the attacker glows CONFIRM_GLOW and holds its pose.
+const HIT_KICK := 150.0
+const HIT_FLASH := 0.08
+const HIT_SHAKE := 0.16
+const STAR_LIFE := 0.2
+const CONFIRM_GLOW := 0.3
+const CONFIRM_HOLD := 0.22
 const BAYER := [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
 
 
@@ -410,16 +441,29 @@ func _draw_aim(ci: CanvasItem, player: LobangPlayer, i: int) -> void:
 	var a := o - n * hw
 	var b := o + n * hw
 	var poly := PackedVector2Array([a, b, b + d * (length - cut), o + d * length + n * (hw - cut), o + d * length - n * (hw - cut), a + d * (length - cut)])
-	var sweep := fmod(_clock * 1.6, 1.0) * length
-	_fill_strip(ci, poly, o, d, length, c, sweep)
-	# Its edges: the sides (from the body out), the cut corners, and the end with its V point.
+	_fill_strip(ci, poly, o, d, length, c, -INF)
 	var tip := o + d * (length + body)
 	var v1 := o + d * length + n * minf(3.0, hw - cut)
 	var v2 := o + d * length - n * minf(3.0, hw - cut)
+	# A light runs up the strip all the way into the V point (12-10: it used to stop short of it), the same speed
+	# whatever the length; the point lights up as it arrives.
+	var reach := length + body
+	var run := fmod(_clock / AIM_SWEEP_TIME, 1.0) * (reach + AIM_SWEEP_LEN)
+	var whole := PackedVector2Array([a, b, b + d * (length - cut), o + d * length + n * (hw - cut), v1, tip, v2, o + d * length - n * (hw - cut), a + d * (length - cut)])
+	for k in 3:
+		var from := run - AIM_SWEEP_LEN * (3 - k) / 3.0
+		var part := _clip_slab(whole, o, d, from, from + AIM_SWEEP_LEN / 3.0)
+		if part.size() >= 3:
+			_fill_poly(ci, part, Color(lit, 0.10 + 0.14 * k))
+	var arrived := run >= length - 1.0 and run <= reach + AIM_SWEEP_LEN
+	# Its edges: the sides (from the body out), the cut corners, and the end with its V point.
 	var outline := [a + d * body, a + d * (length - cut), o + d * length - n * (hw - cut), v2, tip, v1, o + d * length + n * (hw - cut), b + d * (length - cut), b + d * body]
 	for k in outline.size() - 1:
 		_line(ci, (outline[k] as Vector2).floor(), (outline[k + 1] as Vector2).floor(), Color(lit, 0.95))
-	_fill_poly(ci, PackedVector2Array([v1, tip, v2]), Color(lit, 0.9))
+	_fill_poly(ci, PackedVector2Array([v1, tip, v2]), Color(COL.W if arrived else lit, 1.0 if arrived else 0.9))
+	if arrived:
+		var spark := (tip + d * (1.0 + 3.0 * clampf((run - length) / maxf(body + AIM_SWEEP_LEN, 1.0), 0.0, 1.0))).floor()
+		ci.draw_rect(Rect2(spark, Vector2.ONE), Color(COL.W, 0.9))
 	# A thin line inside the end, like the reference's trim.
 	if hw >= 7.0 and length > cut + 8.0:
 		var inner := [o + d * (length - cut - 4.0) - n * (hw - 3.0), o + d * (length - 4.0) - n * (hw - cut - 2.0), o + d * (length - 3.0),
@@ -475,6 +519,26 @@ func _fill_dither(ci: CanvasItem, poly: PackedVector2Array, c: Color, level: flo
 				here *= 0.35 + 0.65 * clampf(((x + 0.5 - o.x) * d.x + (y + 0.5 - o.y) * d.y) / length, 0.0, 1.0)
 			if BAYER[(y & 3) * 4 + (x & 3)] < roundi(here * 16.0):
 				ci.draw_rect(Rect2(x, y, 1, 1), c)
+
+
+## The part of a convex polygon between `from` and `to` along `d` from `o` (Sutherland-Hodgman, two cuts).
+static func _clip_slab(poly: PackedVector2Array, o: Vector2, d: Vector2, from: float, to: float) -> PackedVector2Array:
+	var out := poly
+	for cut in [[from, 1.0], [to, -1.0]]:
+		var src := out
+		out = PackedVector2Array()
+		for k in src.size():
+			var a := src[k]
+			var b := src[(k + 1) % src.size()]
+			var da: float = ((a - o).dot(d) - cut[0]) * cut[1]
+			var db: float = ((b - o).dot(d) - cut[0]) * cut[1]
+			if da >= 0.0:
+				out.append(a)
+			if (da >= 0.0) != (db >= 0.0):
+				out.append(a.lerp(b, da / (da - db)))
+		if out.size() < 3:
+			return PackedVector2Array()
+	return out
 
 
 func _fill_poly(ci: CanvasItem, poly: PackedVector2Array, c: Color) -> void:
@@ -580,6 +644,38 @@ func _line(ci: CanvasItem, a: Vector2, b: Vector2, c: Color) -> void:
 
 
 ## Over the head: three stars circling after a slam into a wall; a turning grey swirl while the big one staggers.
+## A hit landing on player i: an impact star on the side the hit came from (white and pale gold rays, a ring), and
+## speed lines trailing behind while they fly back.
+func _draw_hit(ci: CanvasItem, i: int) -> void:
+	var st: Dictionary = _state[i]
+	var player: LobangPlayer = m.players[i]
+	if not st.has("hit_dir"):
+		return
+	var hd: Vector2 = st.hit_dir
+	var p := (player.position * 0.5).round() + Vector2(0, -3)
+	var br := player.body_radius * 0.5
+	if player.knockback.length() > 140.0:
+		var nrm := hd.orthogonal()
+		for k in 3:
+			var side := (k - 1) * 4.0
+			var from := p - hd * (br + 2.0 + absf(side) * 0.5) + nrm * side
+			_line(ci, from.round(), (from - hd * (6.0 + 3.0 * (k % 2))).round(), Color(COL.W, 0.55))
+	var u: float = (_clock - st.get("hit_t", -9.0)) / STAR_LIFE
+	if u < 0.0 or u >= 1.0:
+		return
+	var fade := 1.0 - u
+	var c := (p - hd * (br + 1.0)).round()
+	_ring(ci, c, 3.0 + 10.0 * u, Color(COL.W, 0.7 * fade))
+	for k in 8:
+		var a := k * TAU / 8.0 + 0.3
+		var r0 := 2.0 + 5.0 * u
+		var r1 := r0 + (9.0 if k % 2 == 0 else 5.0) * (1.0 - 0.4 * u)
+		_line(ci, (c + Vector2.from_angle(a) * r0).round(), (c + Vector2.from_angle(a) * r1).round(), Color(COL.W if k % 2 == 0 else COL.Y, fade))
+	if u < 0.45:
+		_r(ci, c.x - 1, c.y - 2, 3, 5, COL.W)
+		_r(ci, c.x - 2, c.y - 1, 5, 3, COL.W)
+
+
 func _draw_daze(ci: CanvasItem, i: int) -> void:
 	var st: Dictionary = _state[i]
 	var mode: String = st.get("dazed", "")
@@ -803,6 +899,20 @@ func _frame(ci: CanvasItem, name: String, index: int, at: Vector2, flip := false
 		ci.draw_set_transform(Vector2.ZERO)
 	else:
 		ci.draw_texture_rect_region(s.tex, Rect2(at, Vector2(s.w, s.h)), src, tint)
+
+
+## Draws frame `index` of sheet `name`'s layout from `tex` (e.g. its white silhouette).
+func _frame_tex(ci: CanvasItem, tex: Texture2D, name: String, index: int, at: Vector2, flip: bool, tint: Color) -> void:
+	var s := _sheet(name)
+	if s.is_empty() or tex == null:
+		return
+	var src := Rect2(clampi(index, 0, s.n - 1) * s.w, 0, s.w, s.h)
+	if flip:
+		ci.draw_set_transform(Vector2(at.x + s.w, at.y), 0.0, Vector2(-1, 1))
+		ci.draw_texture_rect_region(tex, Rect2(0, 0, s.w, s.h), src, tint)
+		ci.draw_set_transform(Vector2.ZERO)
+	else:
+		ci.draw_texture_rect_region(tex, Rect2(at, Vector2(s.w, s.h)), src, tint)
 
 
 # ---------------------------------------------------------------- small pixel helpers (art pixels)
@@ -1108,7 +1218,7 @@ func _draw_grate(ci: CanvasItem, wall: LobangWall, r: Rect2) -> void:
 		if player.get("squeezes") == true and r.grow(2.0).has_point(player.position * 0.5):
 			spread = 1.0
 	if Walls.style == 1:
-		Walls.grate(ci, r, spread)
+		Walls.vent(ci, r, spread, horiz, _clock)
 		return
 	_r(ci, x, y, w, h, K)
 	_r(ci, x + 1, y + 1, w - 2, h - 2 - fh, GRATE.frame)
@@ -1355,10 +1465,10 @@ func _anim(player: LobangPlayer, st: Dictionary) -> Array:
 	var since_slam: float = t - st.get("slam_t", -9.0)
 	if since_slam < SLAM_SQUASH and player.stun_left > 0.0:
 		return ["impact", mini(int(since_slam / SLAM_SQUASH * 3.0), 2)]
+	if player.knockback.length() > 140.0:
+		return ["hurt", mini(int((t - st.get("hit_t", t)) * 14.0), 3)]
 	if player.stun_left > 0.0:
 		return ["dizzy", int(t * 8.0) % 4]
-	if player.knockback.length() > 140.0:
-		return ["hurt", int(t * 10.0) % 4]
 	if player.lunge_left > 0.0:
 		return ["burst", int((1.0 - player.lunge_left / maxf(player.lunge_duration, 0.01)) * 3.99)]
 	if _staggering(player):
@@ -1371,7 +1481,7 @@ func _anim(player: LobangPlayer, st: Dictionary) -> Array:
 		var s := _sheet("%s_%s_charge" % [SPRITE[player.kind], "blue" if player.player_number == 1 else "orange"])
 		var n: int = s.get("n", 3)
 		return ["charge", int(player.charge_fraction() * (n - 0.01))]
-	if player.cooldown_left > player.cooldown_duration - 0.18 and player.cooldown_left > 0.0:
+	if (player.cooldown_left > player.cooldown_duration - 0.18 and player.cooldown_left > 0.0) or t - st.get("confirm_t", -9.0) < CONFIRM_HOLD:
 		return ["recoil", 1]
 	if st.idle < 0.08:
 		return ["walk", int(st.phase / 9.0) % 4]
@@ -1399,7 +1509,20 @@ func _draw_player(ci: CanvasItem, i: int) -> void:
 	if staggering:
 		top.x += roundf(sin(_clock * TAU * 3.0) * 1.5)
 	var tint := Color(1.6, 1.6, 1.6) if player.stun_left > 0.0 and int(_clock * 20.0) % 2 == 0 else Color.WHITE
-	_frame(ci, name, anim[1], top, flip, tint)
+	var since_hit: float = _clock - st.get("hit_t", -9.0)
+	if since_hit < HIT_SHAKE:
+		var hd: Vector2 = st.hit_dir
+		top += (hd * (2.0 if int(since_hit * 60.0) % 2 == 0 else -1.0)).round()
+	var since_confirm: float = _clock - st.get("confirm_t", -9.0)
+	if since_confirm < CONFIRM_GLOW:
+		# Hit confirmed: a team-colour glow around the attacker, fading.
+		var glow := Color(COL.W if since_confirm < 0.08 else TEAMS[i].L, 1.0 - since_confirm / CONFIRM_GLOW)
+		for off in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1), Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1), Vector2(2, 0), Vector2(-2, 0)]:
+			_frame_tex(ci, _white(name), name, anim[1], top + off, flip, glow)
+	if since_hit < HIT_FLASH:
+		_frame_tex(ci, _white(name), name, anim[1], top, flip, Color.WHITE)
+	else:
+		_frame(ci, name, anim[1], top, flip, tint)
 	st.sprite = {"name": name, "index": anim[1], "top": top, "flip": flip, "key": player.position.y + player.body_radius}
 	# Shield: a violet bubble (it blinks when about to run out). The magnet's field is drawn on the floor.
 	if player.shield_left > 0.0 and (player.shield_left > 2.0 or int(player.shield_left * 8.0) % 2 == 0):
@@ -1414,9 +1537,16 @@ func _draw_player(ci: CanvasItem, i: int) -> void:
 	var head: float = p.y - CENTER_ROW[kind] + _top_row(name, anim[1])
 	var gold_count := player.inventory.size() if player.replica_gold < 0 else player.replica_gold
 	for g in gold_count:
-		_rows(ci, GOLD_SMALL, p.x - 3 + (1 if g % 2 else -1), head - 6 - g * 4)
+		var carried: Object = player.inventory[g] if g < player.inventory.size() else null
+		var ps := _sheet(_part_name(carried, g))
+		if ps.is_empty():
+			_rows(ci, GOLD_SMALL, p.x - 3 + (1 if g % 2 else -1), head - 6 - g * 4)
+		else:
+			# Half size over the head (8×10), stacked.
+			var at := Vector2(p.x - 4 + (1 if g % 2 else -1), head - 10 - g * 5)
+			ci.draw_texture_rect_region(ps.tex, Rect2(at, Vector2(8, 10)), Rect2(0, 0, ps.w, ps.h))
 	# What the top layer puts over the head (stars after a slam, a swirl while staggering).
-	st.over = Vector2(top.x + 16, head - 4.0 - gold_count * 4.0)
+	st.over = Vector2(top.x + 16, head - 4.0 - (gold_count * 5.0 + 6.0 if gold_count > 0 else 0.0))
 	st.dazed = "slam" if player.stun_left > 0.0 and _clock - st.slam_t < 1.0 and anim[0] == "dizzy" else ("stagger" if staggering else "")
 
 
@@ -1513,7 +1643,9 @@ func _draw_gold(ci: CanvasItem, loot: LobangLoot) -> void:
 		# Appearing: a shrinking ring of gold pixels.
 		_ring(ci, p, 4.0 + 5.0 * loot.reveal_left, Color(COL.G, 0.5 + 0.5 * absf(sin(loot.reveal_left * 22.0))), 0.0, TAU, 2)
 		return
-	_ellipse(ci, p.x + 0.5, p.y + 4.5, 4, 1.2, Color(0, 0, 0, 0.3))
+	var part := _part_name(loot)
+	var big := not _sheet(part).is_empty()
+	_ellipse(ci, p.x + 0.5, p.y + (6.5 if big else 4.5), 6 if big else 4, 1.5 if big else 1.2, Color(0, 0, 0, 0.3))
 	# Locked (gameplay v9: a knocked-off part waits a moment before some players may take it): it blinks, and a ring
 	# per player who can't take it yet runs down in their team colour, from the top, clockwise.
 	var locks = loot.get("locks")
@@ -1525,20 +1657,42 @@ func _draw_gold(ci: CanvasItem, loot: LobangLoot) -> void:
 		for left in locks:
 			slowest = maxf(slowest, left)
 		alpha = 1.0 if absf(cos(slowest * LOCK_BLINK)) > 0.45 else 0.35
-	_rows(ci, GOLD, p.x - 4, p.y - 4, alpha)
+	# A piece of spaceship wreckage (space comic thread's sprites, 12-10: the user said parts still looked like gold
+	# coins); the gold nugget stays as a fallback when the sprites are missing.
+	var mid := p + Vector2(0, -2) if big else p
+	if big:
+		var phase := float(loot.get_instance_id() % 89) * 0.11
+		_frame(ci, part, int(fmod(_clock * 5.0 + phase, 4.0)), p - Vector2(8, 13), false, Color(1, 1, 1, alpha))
+	else:
+		_rows(ci, GOLD, p.x - 4, p.y - 4, alpha)
 	if loot.final_gold:
 		var spark := int(_clock * 6.0) % 4
-		_r(ci, p.x - 6 + spark * 3, p.y - 7, 1, 1, COL.W)
-		_ring(ci, p, 8.0, Color(COL.W, 0.5), _clock * 2.0, PI, 2)
+		var rr := 12.0 if big else 8.0
+		_r(ci, p.x - rr + 2 + spark * 3, mid.y - rr + 1, 1, 1, COL.W)
+		_ring(ci, mid, rr, Color(COL.W, 0.5), _clock * 2.0, PI, 2)
 	if locked:
-		var r0 := 10.0 if loot.final_gold else 7.0
+		var r0 := (14.0 if loot.final_gold else 12.0) if big else (10.0 if loot.final_gold else 7.0)
 		for index in mini(locks.size(), TEAMS.size()):
 			if locks[index] <= 0.0:
 				continue
 			var share := clampf(locks[index] / maxf(totals[index], 0.01), 0.0, 1.0)
 			var tc: Color = TEAMS[index].M
-			_ring(ci, p, r0 + 3.0 * index, Color(tc, 0.22))
-			_ring(ci, p, r0 + 3.0 * index, tc, -PI / 2.0, TAU * share)
+			_ring(ci, mid, r0 + 3.0 * index, Color(tc, 0.22))
+			_ring(ci, mid, r0 + 3.0 * index, tc, -PI / 2.0, TAU * share)
+
+
+## Which wreckage sprite a part shows: handed out in turn as parts first appear, so neighbours differ.
+const PARTS := ["gear", "nozzle", "fin", "window", "battery"]
+var _part_kinds := {}
+
+
+func _part_name(loot: Object, index := 0) -> String:
+	if loot == null:
+		return "debris_" + PARTS[index % PARTS.size()]
+	var id := loot.get_instance_id()
+	if not _part_kinds.has(id):
+		_part_kinds[id] = _part_kinds.size() % PARTS.size()
+	return "debris_" + PARTS[_part_kinds[id]]
 
 
 ## An item on the floor: the token (icon on a silver or gold rimmed disc) hops out, then bobs and glints.
@@ -1710,8 +1864,9 @@ func _draw_standing_shadows(ci: CanvasItem, walls: Array) -> void:
 			if grates != null:
 				for grate: Rect2 in grates:
 					Walls.shadow(ci, _a(grate))
-	for rect: Rect2 in arena.low_walls:
-		Walls.shadow(ci, _a(rect), 2.0)
+	if Walls.low_look != "field":
+		for rect: Rect2 in arena.low_walls:
+			Walls.shadow(ci, _a(rect), 2.0)
 
 
 ## A conveyor belt: steel rails, a drum at each end, and a dark belt with gold arrows that runs at the belt's real speed.
@@ -1754,7 +1909,13 @@ func _draw_belt(ci: CanvasItem, strip: Dictionary) -> void:
 func _draw_low_wall(ci: CanvasItem, rect: Rect2) -> void:
 	var r := _a(rect)
 	if Walls.style == 1:
-		Walls.hatch(ci, r, _clock)
+		# Where someone presses against it (the force field bulges there).
+		var touch: Array = []
+		for player: LobangPlayer in m.players:
+			if rect.grow(player.body_radius + 3.0).has_point(player.position):
+				var at := (player.position * 0.5).clamp(r.position, r.end)
+				touch.append(at)
+		Walls.low(ci, r, _clock, touch)
 		return
 	_low(ci, r.position.x, r.position.y, r.size.x, r.size.y)
 
@@ -1873,3 +2034,4 @@ func _draw_top() -> void:
 			_xray(ci, i)
 	for i in 2:
 		_draw_daze(ci, i)
+		_draw_hit(ci, i)

@@ -41,6 +41,28 @@ const HATCH := {
 const GRATE := {"frame": Color("#56708c"), "edge": Color("#b4d2ee"), "face": Color("#2d3d52"), "hole": Color("#05080d"),
 	"bar": Color("#b8cde0"), "bar_top": Color("#eef6fd")}
 const HAZARD := Color("#ffd45d")
+## Serving hatch, space version (12-10, user: give it something that fits the setting): a bio force field from the
+## crashed ships. It stops living things; loose parts and BANGs go through. Green, so it never reads as glass (cyan).
+const FIELD := {
+	"glow": Color("#5dff9e"), "lite": Color("#c6ffd9"), "rail": Color("#173326"), "dot": Color("#3ccf7a"),
+	"post": Color("#4f5a68"), "post_lit": Color("#8f9bab"), "cap": Color("#e6fff0"),
+}
+## Option B for the hatch: a fuel line lying across the floor, on clamps.
+const PIPE := {
+	"hi": Color("#d5dde6"), "up": Color("#9aa9ba"), "mid": Color("#6b7b8e"), "low": Color("#414c5a"),
+	"band": Color("#ffd45d"), "band_dark": Color("#3a3320"), "clamp": Color("#2a3039"), "valve": Color("#e0473c"),
+}
+## The small one's way through a wall, space version: a low vent with a hazard frame, louvres and a sign.
+const VENT := {
+	"hole": Color("#05080d"), "glow": Color("#61e0ff"), "slat": Color("#b8cde0"), "slat_dark": Color("#4a5a6c"),
+	"stripe": Color("#3a3320"), "edge": Color("#ffe9a0"), "sign": Color("#80edff"),
+}
+const H_FIELD := 8.0
+const H_VENT := 6.0
+## How serving hatches look: "field" (space force field), "pipe" (fuel line) or "rollers" (the first roller table).
+static var low_look := "field"
+## The small one, as a 5×5 sign.
+const SIGN := [".#.#.", ".###.", "##.##", ".###.", ".#.#."]
 
 
 static func _r(ci: CanvasItem, x: float, y: float, w: float, h: float, c: Color) -> void:
@@ -57,6 +79,10 @@ static func _h(i: int, s: int) -> float:
 ## How far a piece's drawing reaches above its footprint.
 static func height(kind: String) -> float:
 	match kind:
+		"field":
+			return H_FIELD
+		"vent":
+			return H_VENT
 		"crate":
 			return H_CRATE
 		"hatch":
@@ -462,3 +488,190 @@ static func door(ci: CanvasItem, r: Rect2) -> void:
 		else:
 			_r(ci, r.position.x + 1, t.position.y + 1 + i, r.size.x - 2, 1, c)
 			_r(ci, r.position.x + 1, t.end.y - 2 - i, r.size.x - 2, 1, c)
+
+
+# ---------------------------------------------------------------- serving hatch, space versions
+
+## Low wall as a bio force field: emitter posts, a glowing rail on the floor, a see-through green curtain with scan
+## lines running up it, a bright top edge. `touch` holds points (art px) where someone presses against it: it bulges
+## and brightens there.
+static func field(ci: CanvasItem, r: Rect2, t_clock: float, touch: Array = []) -> void:
+	var horiz := r.size.x >= r.size.y
+	var b := box(r, H_FIELD)
+	# The curtain.
+	_r(ci, b.position.x, b.position.y, b.size.x, b.size.y, Color(FIELD.glow, 0.12))
+	var top := top_rect(r, H_FIELD)
+	_r(ci, top.position.x, top.position.y, top.size.x, top.size.y, Color(FIELD.glow, 0.10))
+	if horiz:
+		for k in 3:
+			var yy := b.end.y - 2.0 - fposmod(t_clock * 9.0 + k * H_FIELD / 3.0, H_FIELD)
+			_r(ci, b.position.x, roundf(yy), b.size.x, 1, Color(FIELD.lite, 0.28))
+		# Bright top edge with a gap running along it.
+		var gap := fposmod(t_clock * 40.0, b.size.x + 12.0) - 6.0
+		for x in int(b.size.x):
+			if absf(x - gap) > 2.0:
+				_r(ci, b.position.x + x, b.position.y, 1, 1, Color(FIELD.lite, 0.8))
+		_r(ci, b.position.x, b.end.y - 1, b.size.x, 1, Color(FIELD.glow, 0.55))
+	else:
+		var n := int(b.size.y / 6.0)
+		for k in n:
+			var yy := b.position.y + fposmod(t_clock * 14.0 + k * 6.0, b.size.y)
+			_r(ci, b.position.x, roundf(yy), b.size.x, 1, Color(FIELD.lite, 0.25))
+		_r(ci, b.position.x, b.position.y, 1, b.size.y, Color(FIELD.lite, 0.7))
+		_r(ci, b.end.x - 1, b.position.y, 1, b.size.y, Color(FIELD.glow, 0.5))
+	# A few sparkles in it.
+	var tick := int(t_clock * 6.0)
+	for k in 3:
+		var u := _h(tick * 3 + k, int(r.position.x + r.position.y))
+		var v := _h(tick * 5 + k, int(r.size.x))
+		_r(ci, b.position.x + floorf(u * b.size.x), b.position.y + 1 + floorf(v * (b.size.y - 2)), 1, 1, Color(FIELD.cap, 0.8))
+	# Pressed against: a bright bulge.
+	for c in touch:
+		var at: Vector2 = c
+		if horiz:
+			for dx in range(-3, 4):
+				var x := roundf(at.x) + dx
+				if x < b.position.x or x >= b.end.x:
+					continue
+				_r(ci, x, b.position.y, 1, b.size.y, Color(FIELD.lite, 0.35 - absf(dx) * 0.08))
+			_r(ci, roundf(at.x) - 2, b.position.y - 1, 5, 1, Color(FIELD.cap, 0.9))
+		else:
+			for dy in range(-3, 4):
+				var y := roundf(at.y) + dy
+				if y < b.position.y or y >= b.end.y:
+					continue
+				_r(ci, b.position.x, y, b.size.x, 1, Color(FIELD.lite, 0.35 - absf(dy) * 0.08))
+	# The emitter rail on the floor, lights chasing along it.
+	var rail := Rect2(r.position.x, r.end.y - 2, r.size.x, 2) if horiz else Rect2(r.get_center().x - 1, r.position.y, 2, r.size.y)
+	_r(ci, rail.position.x, rail.position.y, rail.size.x, rail.size.y, FIELD.rail)
+	var step := int(t_clock * 10.0) % 4
+	if horiz:
+		for x in range(step, int(rail.size.x), 4):
+			_r(ci, rail.position.x + x, rail.position.y, 1, 1, FIELD.dot)
+	else:
+		for y in range(step, int(rail.size.y), 4):
+			_r(ci, rail.position.x, rail.position.y + y, 1, 1, FIELD.dot)
+	# Emitter posts at the ends and every 24 px, standing on the rail.
+	var posts: Array = []
+	if horiz:
+		var px := r.position.x
+		while px < r.end.x - 3:
+			posts.append(Vector2(px, r.end.y))
+			px += 24
+		posts.append(Vector2(r.end.x - 3, r.end.y))
+	else:
+		var py := r.position.y + 2
+		while py < r.end.y - 1:
+			posts.append(Vector2(r.get_center().x - 1, py))
+			py += 24
+		posts.append(Vector2(r.get_center().x - 1, r.end.y))
+	for k in posts.size():
+		var q: Vector2 = posts[k]
+		var lit := int(t_clock * 3.0 + k) % 3 != 0
+		_r(ci, q.x - 1, q.y - H_FIELD - 2, 5, H_FIELD + 2, K)
+		_r(ci, q.x, q.y - H_FIELD - 1, 3, H_FIELD, FIELD.post)
+		_r(ci, q.x, q.y - H_FIELD - 1, 1, H_FIELD, FIELD.post_lit)
+		_r(ci, q.x, q.y - H_FIELD - 1, 3, 1, FIELD.cap if lit else FIELD.dot)
+
+
+## Low wall as a fuel line lying on the floor (option B): a round pipe on clamps, hazard bands, a red valve wheel.
+static func pipe(ci: CanvasItem, r: Rect2, t_clock: float) -> void:
+	var horiz := r.size.x >= r.size.y
+	var shades := [PIPE.hi, PIPE.up, PIPE.mid, PIPE.mid, PIPE.low]
+	if horiz:
+		var x := r.position.x
+		var w := r.size.x
+		var y := r.end.y - 7.0
+		_r(ci, x, y - 1, w, 7, K)
+		for k in 5:
+			_r(ci, x + 1, y + k, w - 2, 1, shades[k])
+		var cx := x + 8
+		while cx < x + w - 4:
+			_r(ci, cx - 1, y - 1, 4, 7, K)
+			_r(ci, cx, y, 2, 5, PIPE.band)
+			_r(ci, cx, y + 1, 2, 1, PIPE.band_dark)
+			_r(ci, cx, y + 3, 2, 1, PIPE.band_dark)
+			_r(ci, cx - 1, y + 5, 4, 2, PIPE.clamp)
+			cx += 16
+		var vx := roundf(x + w / 2.0) - 2
+		_r(ci, vx, y - 4, 5, 4, K)
+		_r(ci, vx + 1, y - 3, 3, 2, PIPE.valve)
+		_r(ci, vx + 2, y - 3, 1, 1, PIPE.hi)
+		var puff := fposmod(t_clock * 1.5, 1.0)
+		if puff < 0.6:
+			_r(ci, vx + 3, y - 5 - roundf(puff * 6.0), 1, 1, Color(1, 1, 1, 0.7 * (1.0 - puff / 0.6)))
+	else:
+		var x := roundf(r.get_center().x) - 3
+		var y := r.position.y - 5.0
+		var h := r.size.y + 4.0
+		_r(ci, x - 1, y, 7, h, K)
+		for k in 5:
+			_r(ci, x + k, y + 1, 1, h - 2, shades[k])
+		var cy := y + 6
+		while cy < y + h - 4:
+			_r(ci, x - 1, cy - 1, 7, 4, K)
+			_r(ci, x, cy, 5, 2, PIPE.band)
+			_r(ci, x + 1, cy, 1, 2, PIPE.band_dark)
+			_r(ci, x + 3, cy, 1, 2, PIPE.band_dark)
+			cy += 16
+
+
+## Draws a serving hatch in the chosen look.
+static func low(ci: CanvasItem, r: Rect2, t_clock: float, touch: Array = []) -> void:
+	match low_look:
+		"field":
+			field(ci, r, t_clock, touch)
+		"pipe":
+			pipe(ci, r, t_clock)
+		_:
+			hatch(ci, r, t_clock)
+
+
+# ---------------------------------------------------------------- the small one's vent
+
+## A vent through a wall, lower than the wall (a notch in its line) so it reads as a way through: a hazard-striped
+## frame with the small one's sign on top, a dark opening with louvres and a light inside. While the small one is in
+## it (`spread` 1) the louvres swing flat and the light comes up. `horiz` is the direction of the wall it sits in.
+static func vent(ci: CanvasItem, r: Rect2, spread: float, horiz: bool, t_clock := 0.0) -> void:
+	var x := r.position.x
+	var w := r.size.x
+	var top := top_rect(r, H_VENT)
+	var face := face_rect(r, H_VENT)
+	_r(ci, x, top.position.y, w, r.size.y + H_VENT, K)
+	# Hazard stripes over the whole top.
+	for j in range(1, int(top.size.y)):
+		for i in range(1, int(w) - 1):
+			var c: Color = HAZARD if ((i + j) / 2) % 2 == 0 else VENT.stripe
+			_r(ci, x + i, top.position.y + j, 1, 1, c)
+	_r(ci, x + 1, top.position.y, w - 2, 1, VENT.edge)
+	var glow := 0.35 + 0.45 * spread + 0.1 * sin(t_clock * 4.0)
+	if horiz:
+		# The sign on a dark plate in the middle of the top.
+		var sx := roundf(x + w / 2.0 - 3.5)
+		var sy := top.position.y + maxf(1.0, roundf(top.size.y / 2.0 - 3.5))
+		_r(ci, sx, sy, 7, 7, K)
+		for j in 5:
+			for i in 5:
+				if SIGN[j][i] == "#":
+					_r(ci, sx + 1 + i, sy + 1 + j, 1, 1, VENT.sign)
+		# The opening in the front face, with louvres.
+		var ox := x + 2
+		var ow := w - 4
+		var oy := face.position.y + 1
+		var oh := face.size.y - 1
+		_r(ci, ox, oy, ow, oh, VENT.hole)
+		_r(ci, ox, oy + oh - 1, ow, 1, Color(VENT.glow, glow))
+		for j in range(0, int(oh) - 1, 2):
+			if spread > 0.0:
+				_r(ci, ox, oy + j, ow, 1, Color(VENT.slat_dark, 0.8))
+			else:
+				_r(ci, ox, oy + j, ow, 1, VENT.slat)
+				_r(ci, ox, oy + j + 1, ow, 1, VENT.slat_dark)
+	else:
+		# Seen from above: the passage runs across the wall, louvres along it.
+		var oy := top.position.y + 2
+		var oh := minf(top.size.y - 4.0, 6.0)
+		_r(ci, x + 1, oy, w - 2, oh, VENT.hole)
+		_r(ci, x + 1, oy + oh - 1, w - 2, 1, Color(VENT.glow, glow))
+		for i in range(2, int(w) - 2, 2):
+			_r(ci, x + i, oy, 1, oh, VENT.slat_dark if spread > 0.0 else VENT.slat)
