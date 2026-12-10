@@ -633,7 +633,7 @@ func _flush_knocks() -> void:
 	_knocks.clear()
 
 
-func _on_blast(point: Vector2, _radius: float, _color: Color, caption: String, _facing: Vector2) -> void:
+func _on_blast(point: Vector2, _radius: float, _color: Color, caption: String, _facing: Vector2, _beam := Vector3.ZERO) -> void:
 	if not m.playing:
 		return
 	var near := 0 if m.players[0].position.distance_to(point) <= m.players[1].position.distance_to(point) else 1

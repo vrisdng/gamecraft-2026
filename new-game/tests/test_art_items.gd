@@ -38,6 +38,7 @@ func _initialize() -> void:
 	await _items()
 	_aim()
 	await _walls()
+	await _beam_and_locks()
 	print("art items test: %d failure(s)" % failures)
 	quit(1 if failures > 0 else 0)
 
@@ -100,3 +101,31 @@ func _walls() -> void:
 	check(true, "a frame with standing walls, the aim strip and items in effect draws without errors")
 	Walls.style = 0
 	m.players[0].charging = false
+
+
+## Gameplay v9: a line BANG draws as a strip, a round one as before; a locked part blinks with countdown rings.
+func _beam_and_locks() -> void:
+	if not m.has_method("_visual_blast"):
+		return
+	var at: Vector2 = m.players[0].position
+	var line = m._visual_blast(at, 120.0, Color("#ffd45d"), "BANG!", Vector2.RIGHT, Vector3(100.0, 60.0, 56.0))
+	var round_one = m._visual_blast(at, 120.0, Color("#ffd45d"), "BOOM!")
+	await frames(4)
+	check(line.get("beam_width") == 56.0 and round_one.get("beam_width") == 0.0, "a line BANG and a round blast draw side by side")
+	await frames(30)
+	check(not is_instance_valid(line), "the line BANG is gone after its 0.42 s")
+	var part = null
+	for node in m.resources.get_children():
+		if node.has_method("lock_player") and node.carrier == null:
+			part = node
+			break
+	if part == null:
+		return
+	part.reveal_left = 0.0
+	part.lock_player(0, 1.0)
+	part.lock_player(1, 0.25)
+	await frames(30)
+	check(part.locked() and part.lock_for(m.players[0]) > 0.0 and part.lock_for(m.players[1]) == 0.0, "a locked part: player 2's ring has run out, player 1's still runs")
+	await frames(40)
+	check(not part.locked(), "the lock is over after a second")
+

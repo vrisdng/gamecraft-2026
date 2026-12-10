@@ -352,6 +352,14 @@ const AIM := {"agile": {"width": 40.0, "dash": 220.0}, "mid": {"width": 56.0, "d
 const AIM_BASE := 30.0
 const AIM_TIP := Vector2(50.0, 130.0)
 const AIM_BANDS := 8
+## Line BANG (gameplay v9): white flash for the first part of the blast, how far the front pushes on (art px), speed
+## lines and sparks. The loot lock blink speed matches the graybox.
+const BEAM_FLASH := 0.12
+const BEAM_PUSH := 6.0
+const BEAM_LINES := 4
+const BEAM_SPARKS := 6
+const LOCK_BLINK := 11.0
+const BAYER := [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
 
 
 ## How far the lunge goes (world px) at charge fraction f, from where it starts to where it stops.
@@ -447,6 +455,26 @@ func _fill_strip(ci: CanvasItem, poly: PackedVector2Array, o: Vector2, d: Vector
 				alpha += 0.1
 			ci.draw_rect(Rect2(x, y, nx - x, 1), Color(c, alpha))
 			x = nx
+
+
+## Fills a convex polygon with a 4×4 ordered dither: `level` 0 draws nothing, 0.5 every other pixel, 1 all of them.
+## With `length` > 0 it is thinner at `o` and full at `length` along `d` (like the aim strip, brighter at the front).
+func _fill_dither(ci: CanvasItem, poly: PackedVector2Array, c: Color, level: float, o := Vector2.ZERO, d := Vector2.ZERO, length := 0.0) -> void:
+	if level <= 0.0:
+		return
+	var ymin := INF
+	var ymax := -INF
+	for q in poly:
+		ymin = minf(ymin, q.y)
+		ymax = maxf(ymax, q.y)
+	for y in range(floori(ymin), ceili(ymax)):
+		var span := _row_span(poly, y + 0.5)
+		for x in range(int(span.x), int(span.y)):
+			var here := level
+			if length > 0.0:
+				here *= 0.35 + 0.65 * clampf(((x + 0.5 - o.x) * d.x + (y + 0.5 - o.y) * d.y) / length, 0.0, 1.0)
+			if BAYER[(y & 3) * 4 + (x & 3)] < roundi(here * 16.0):
+				ci.draw_rect(Rect2(x, y, 1, 1), c)
 
 
 func _fill_poly(ci: CanvasItem, poly: PackedVector2Array, c: Color) -> void:
@@ -785,13 +813,13 @@ func _r(ci: CanvasItem, x: float, y: float, w: float, h: float, c: Color) -> voi
 	ci.draw_rect(Rect2(roundf(x), roundf(y), roundf(w), roundf(h)), c)
 
 
-func _rows(ci: CanvasItem, rows: Array, x: float, y: float) -> void:
+func _rows(ci: CanvasItem, rows: Array, x: float, y: float, alpha := 1.0) -> void:
 	for j in rows.size():
 		var row: String = rows[j]
 		for i in row.length():
 			var ch := row[i]
 			if ch != ".":
-				ci.draw_rect(Rect2(roundf(x) + i, roundf(y) + j, 1, 1), COL[ch])
+				ci.draw_rect(Rect2(roundf(x) + i, roundf(y) + j, 1, 1), Color(COL[ch], alpha))
 
 
 func _text(ci: CanvasItem, text: String, x: float, y: float, c: Color) -> void:
@@ -1419,6 +1447,66 @@ func _top_row(name: String, index: int) -> int:
 	return row
 
 
+static func _is_beam(blast: Node) -> bool:
+	var bw = blast.get("beam_width")
+	return bw != null and float(bw) > 0.0 and blast.get("facing") != Vector2.ZERO
+
+
+## A straight BANG (gameplay v9: beam_back behind the lunge end, beam_tip past it, beam_width wide): the strip it hit
+## flashes white at full width, then a bright core thins out and fades while speed lines run to the front, the V front
+## pushes on a little and sparks fly off it. Same chamfered end as the aim strip, so the hit matches what was aimed.
+## The strip goes on the floor layer (under players and standing walls, like the aim strip); the sparks go on top.
+func _draw_beam(ci: CanvasItem, blast: Node, p: Vector2, progress: float, on_floor: bool) -> void:
+	var fade := 1.0 - progress
+	var c: Color = blast.color
+	var lit := c.lightened(0.6)
+	var d: Vector2 = (blast.facing as Vector2).normalized()
+	var n := Vector2(-d.y, d.x)
+	var hw := maxf(float(blast.beam_width) * 0.25, 2.0)
+	var o := p - d * (float(blast.beam_back) * 0.5)
+	var end := (float(blast.beam_back) + float(blast.beam_tip)) * 0.5 + BEAM_PUSH * progress
+	var cut := minf(hw * 0.6, 5.0)
+	var a := o - n * hw
+	var b := o + n * hw
+	var body := PackedVector2Array([a, b, b + d * (end - cut), o + d * end + n * (hw - cut), o + d * end - n * (hw - cut), a + d * (end - cut)])
+	var rng := RandomNumberGenerator.new()
+	rng.seed = blast.get_instance_id()
+	var point := o + d * (end + minf(hw * 0.5, 6.0))
+	if not on_floor:
+		# Sparks off the front, spreading out and shrinking.
+		for k in BEAM_SPARKS:
+			var dir := d.rotated(rng.randf_range(-1.0, 1.0))
+			var at := (point + dir * (2.0 + rng.randf_range(10.0, 22.0) * progress) + n * rng.randf_range(-hw, hw) * 0.5).round()
+			var size := 2.0 if progress < 0.5 else 1.0
+			ci.draw_rect(Rect2(at, Vector2(size, size)), Color(lit if k % 2 == 0 else COL.W, fade))
+		return
+	# The body: a light tint, and over it an ordered dither of the light colour that thins out as the blast fades
+	# (crisp pixels rather than a muddy wash of yellow over the dark floor). White and denser for the first flash.
+	_fill_poly(ci, body, Color(c, 0.14 * fade))
+	if progress < BEAM_FLASH:
+		_fill_dither(ci, body, COL.W, 0.5)
+	else:
+		_fill_dither(ci, body, lit, 0.5 * (1.0 - (progress - BEAM_FLASH) / (1.0 - BEAM_FLASH)), o, d, end)
+	var core := hw * lerpf(0.5, 0.12, progress)
+	_fill_poly(ci, PackedVector2Array([o - n * core, o + n * core, o + d * end + n * core, o + d * end - n * core]), Color(lit, 0.75 * fade))
+	# Speed lines: each starts somewhere along the strip and runs to the front.
+	for k in BEAM_LINES:
+		var side := ((k + 0.5) / BEAM_LINES * 2.0 - 1.0) * hw * 0.7 + rng.randf_range(-1.0, 1.0)
+		var head := clampf((progress * 1.5 - 0.1 + rng.randf_range(-0.15, 0.15)) * end, 0.0, end)
+		var tail := clampf(head - end * 0.35, 0.0, end)
+		if head - tail >= 1.0:
+			_line(ci, (o + d * tail + n * side).floor(), (o + d * head + n * side).floor(), Color(COL.W, 0.8 * fade))
+	# Edges and the V point.
+	var vh := minf(3.0, hw - cut)
+	var v1 := o + d * end + n * vh
+	var v2 := o + d * end - n * vh
+	var outline := [a, a + d * (end - cut), o + d * end - n * (hw - cut), v2, point, v1, o + d * end + n * (hw - cut), b + d * (end - cut), b]
+	for k in outline.size() - 1:
+		_line(ci, (outline[k] as Vector2).floor(), (outline[k + 1] as Vector2).floor(), Color(lit, fade))
+	_line(ci, a.floor(), b.floor(), Color(c, 0.6 * fade))
+	_fill_poly(ci, PackedVector2Array([v1, point, v2]), Color(COL.W, fade))
+
+
 func _draw_gold(ci: CanvasItem, loot: LobangLoot) -> void:
 	var p := (loot.position * 0.5).round()
 	if loot.reveal_left > 0.0:
@@ -1426,11 +1514,31 @@ func _draw_gold(ci: CanvasItem, loot: LobangLoot) -> void:
 		_ring(ci, p, 4.0 + 5.0 * loot.reveal_left, Color(COL.G, 0.5 + 0.5 * absf(sin(loot.reveal_left * 22.0))), 0.0, TAU, 2)
 		return
 	_ellipse(ci, p.x + 0.5, p.y + 4.5, 4, 1.2, Color(0, 0, 0, 0.3))
-	_rows(ci, GOLD, p.x - 4, p.y - 4)
+	# Locked (gameplay v9: a knocked-off part waits a moment before some players may take it): it blinks, and a ring
+	# per player who can't take it yet runs down in their team colour, from the top, clockwise.
+	var locks = loot.get("locks")
+	var totals = loot.get("lock_totals")
+	var locked: bool = locks != null and totals != null and loot.has_method("locked") and bool(loot.call("locked"))
+	var alpha := 1.0
+	if locked:
+		var slowest := 0.0
+		for left in locks:
+			slowest = maxf(slowest, left)
+		alpha = 1.0 if absf(cos(slowest * LOCK_BLINK)) > 0.45 else 0.35
+	_rows(ci, GOLD, p.x - 4, p.y - 4, alpha)
 	if loot.final_gold:
 		var spark := int(_clock * 6.0) % 4
 		_r(ci, p.x - 6 + spark * 3, p.y - 7, 1, 1, COL.W)
 		_ring(ci, p, 8.0, Color(COL.W, 0.5), _clock * 2.0, PI, 2)
+	if locked:
+		var r0 := 10.0 if loot.final_gold else 7.0
+		for index in mini(locks.size(), TEAMS.size()):
+			if locks[index] <= 0.0:
+				continue
+			var share := clampf(locks[index] / maxf(totals[index], 0.01), 0.0, 1.0)
+			var tc: Color = TEAMS[index].M
+			_ring(ci, p, r0 + 3.0 * index, Color(tc, 0.22))
+			_ring(ci, p, r0 + 3.0 * index, tc, -PI / 2.0, TAU * share)
 
 
 ## An item on the floor: the token (icon on a silver or gold rimmed disc) hops out, then bobs and glints.
@@ -1515,6 +1623,9 @@ func _draw_actors() -> void:
 		for i in 2:
 			if m.players[i].charging:
 				_draw_aim(ci, m.players[i], i)
+	for blast in m.effects.get_children():
+		if _is_beam(blast):
+			_draw_beam(ci, blast, (blast.position * 0.5).round(), clampf(blast.age / LobangBang.DURATION, 0.0, 1.0), true)
 	# Floor-level marks first: the other frame of each corner door, slot warnings.
 	for door in arena.corner_doors:
 		var other: Rect2 = door.frames[1 - int(door.index)]
@@ -1690,14 +1801,17 @@ func _draw_top() -> void:
 		var progress := clampf(blast.age / LobangBang.DURATION, 0.0, 1.0)
 		var fade := 1.0 - progress
 		var p: Vector2 = (blast.position * 0.5).round()
-		var radius: float = lerpf(3.0, blast.radius * 0.5, 1.0 - fade * fade)
 		var facing: Vector2 = blast.facing
-		var start := 0.0 if facing == Vector2.ZERO else facing.angle() - PI / 3.0
-		var sweep := TAU if facing == Vector2.ZERO else TAU / 3.0
-		_ring(ci, p, radius, Color(blast.color, fade))
-		_ring(ci, p, radius - 1.0, Color(blast.color, fade * 0.5), start, sweep)
-		if facing != Vector2.ZERO:
-			_ring(ci, p, radius, Color(blast.color, fade), start, sweep)
+		if _is_beam(blast):
+			_draw_beam(ci, blast, p, progress, false)
+		else:
+			var radius: float = lerpf(3.0, blast.radius * 0.5, 1.0 - fade * fade)
+			var start := 0.0 if facing == Vector2.ZERO else facing.angle() - PI / 3.0
+			var sweep := TAU if facing == Vector2.ZERO else TAU / 3.0
+			_ring(ci, p, radius, Color(blast.color, fade))
+			_ring(ci, p, radius - 1.0, Color(blast.color, fade * 0.5), start, sweep)
+			if facing != Vector2.ZERO:
+				_ring(ci, p, radius, Color(blast.color, fade), start, sweep)
 		var word := ""
 		match blast.caption:
 			"PERFECT!":
