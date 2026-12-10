@@ -146,6 +146,8 @@ func setup(game: Node2D) -> void:
 		_speakers.append(speaker)
 	m.gold_picked.connect(func(_p, _l) -> void: _play("gold"))
 	m.gold_knocked_loose.connect(func(_p, _n) -> void: _play("hit"))
+	if m.has_signal("struggle_ended"):
+		m.struggle_ended.connect(_on_struggle_ended)
 	for i in 2:
 		_state[i] = {"phase": 0.0, "idle": 0.0, "last": m.players[i].position, "cues": m.players[i].perfect_cues, "anim": "", "anim_t": 0.0,
 				"slam_t": -9.0, "slam_n": Vector2.ZERO, "puff_t": 0.0, "puff_side": 1.0, "ram_t": -9.0, "over": Vector2.ZERO, "dazed": ""}
@@ -476,6 +478,18 @@ func _draw_aim(ci: CanvasItem, player: LobangPlayer, i: int) -> void:
 	for k in outline.size() - 1:
 		_line(ci, (outline[k] as Vector2).floor(), (outline[k + 1] as Vector2).floor(), Color(lit, 0.95))
 	_fill_poly(ci, PackedVector2Array([v1, tip, v2]), Color(COL.W if arrived else lit, 1.0 if arrived else 0.9))
+	# v3.4: the edge band (gameplay edge_margin each side): a dashed line along each side, once the charge is strong
+	# enough for an edge hit to start a struggle.
+	var margin = m.get("edge_margin")
+	if margin != null and m.get("edge_struggles") and (player.in_perfect() or f >= player.medium_power):
+		var em: float = float(margin) * 0.5
+		for sgn in [-1.0, 1.0]:
+			var side: Vector2 = n * (hw + em) * sgn
+			var steps := int((length - body) / 3.0)
+			for k in steps:
+				if (k + int(_clock * 10.0)) % 2 == 0:
+					var q := (o + side + d * (body + k * 3.0)).floor()
+					ci.draw_rect(Rect2(q, Vector2(2, 1) if absf(d.x) > absf(d.y) else Vector2(1, 2)), Color(lit, 0.55))
 	if arrived:
 		var spark := (tip + d * (1.0 + 3.0 * clampf((run - length) / maxf(body + AIM_SWEEP_LEN, 1.0), 0.0, 1.0))).floor()
 		ci.draw_rect(Rect2(spark, Vector2.ONE), Color(COL.W, 0.9))
@@ -1497,6 +1511,12 @@ func _draw_piece(ci: CanvasItem, wall: LobangWall, index: int) -> void:
 func _anim(player: LobangPlayer, st: Dictionary) -> Array:
 	# [animation, frame]
 	var t := _clock
+	# v3.4 struggle: both lean into each other, shoving; a lucky dodge is a quick dash pose.
+	var fight = m.get("struggle")
+	if fight != null and not fight.is_empty() and (fight.attacker == player or fight.victim == player):
+		return ["push", int(t * (14.0 if fight.t >= 0.0 else 6.0)) % 4]
+	if t - st.get("dodge_t", -9.0) < DODGE_LOOK:
+		return ["burst", 1]
 	var since_slam: float = t - st.get("slam_t", -9.0)
 	if since_slam < SLAM_SQUASH and player.stun_left > 0.0:
 		return ["impact", mini(int(since_slam / SLAM_SQUASH * 3.0), 2)]
@@ -1543,7 +1563,18 @@ func _draw_player(ci: CanvasItem, i: int) -> void:
 	var anim: Array = _anim(player, st)
 	var name := "%s_%s_%s" % [SpaceCast.sheet(kind), team, anim[0]]
 	var flip := player.facing.x < -0.1
+	var fight = m.get("struggle")
+	if fight != null and not fight.is_empty() and (fight.attacker == player or fight.victim == player):
+		var other: LobangPlayer = fight.victim if fight.attacker == player else fight.attacker
+		flip = other.position.x < player.position.x
 	var top := Vector2(p.x - 16, p.y - CENTER_ROW[kind])
+	var since_dodge: float = _clock - st.get("dodge_t", -9.0)
+	if since_dodge < DODGE_LOOK:
+		# Lucky dodge: two fading afterimages back where they were.
+		var back: Vector2 = -player.knockback.normalized() if player.knockback.length() > 1.0 else Vector2.ZERO
+		var ghost := "%s_%s_%s" % [SpaceCast.sheet(kind), team, "burst"]
+		for g in range(2, 0, -1):
+			_frame_tex(ci, _white(ghost), ghost, 1, top + (back * 6.0 * g).round(), flip, Color(TEAMS[i].L, 0.35 * (1.0 - since_dodge / DODGE_LOOK) / g))
 	if anim[0] == "impact" and absf(st.slam_n.x) > 0.3:
 		# The impact frames are drawn against a wall on the right.
 		flip = st.slam_n.x > 0.0
@@ -1578,21 +1609,40 @@ func _draw_player(ci: CanvasItem, i: int) -> void:
 	# Carried gold above the head.
 	var head: float = p.y - CENTER_ROW[kind] + _top_row(name, anim[1])
 	var gold_count := player.inventory.size() if player.replica_gold < 0 else player.replica_gold
+	var stack_top := head
 	for g in gold_count:
 		var carried: Object = player.inventory[g] if g < player.inventory.size() else null
 		var ps := _sheet(_part_name(carried, g))
 		if ps.is_empty():
 			_rows(ci, GOLD_SMALL, p.x - 3 + (1 if g % 2 else -1), head - 6 - g * 4)
+			stack_top = head - 6 - g * 4
 		else:
-			# Half size over the head (8×10), stacked.
-			var at := Vector2(p.x - 4 + (1 if g % 2 else -1), head - 10 - g * 5)
-			ci.draw_texture_rect_region(ps.tex, Rect2(at, Vector2(8, 10)), Rect2(0, 0, ps.w, ps.h))
+			# v3.4 (user 12-10: the parts over the head were too small): full size (16x20), each one CARRY_STEP higher
+			# and a little to the side in turn, bobbing a pixel with the walk; the top one slowly turns.
+			var bob := 1.0 if st.idle < 0.08 and int(st.phase / 9.0) % 2 == 1 else 0.0
+			var at := Vector2(p.x - 8 + (2 if g % 2 else -1), head - 17 - g * CARRY_STEP + bob)
+			var f := int(fmod(_clock * 4.0 + g, 4.0)) if g == gold_count - 1 else 0
+			_frame(ci, _part_name(carried, g), f, at)
+			stack_top = at.y + 3
 	# What the top layer puts over the head (stars after a slam, a swirl while staggering).
-	st.over = Vector2(top.x + 16, head - 4.0 - (gold_count * 5.0 + 6.0 if gold_count > 0 else 0.0))
+	st.over = Vector2(top.x + 16, (stack_top - 4.0) if gold_count > 0 else head - 4.0)
 	st.dazed = "slam" if player.stun_left > 0.0 and _clock - st.slam_t < 1.0 and anim[0] == "dizzy" else ("stagger" if staggering else "")
 
 
 var _top_rows := {}
+
+
+## How long a lucky dodge (v3.4 struggle) shows its dash pose and afterimages.
+const DODGE_LOOK := 0.45
+
+
+func _on_struggle_ended(_attacker: LobangPlayer, victim: LobangPlayer, won: bool) -> void:
+	if not won:
+		_state[victim.player_number - 1].dodge_t = _clock
+
+
+## Parts carried over the head (v3.4): each one this many art px above the one under it.
+const CARRY_STEP := 7.0
 
 
 ## First non-empty row of a frame (to stack gold on the head).
@@ -1694,17 +1744,24 @@ func _draw_gold(ci: CanvasItem, loot: LobangLoot) -> void:
 	var totals = loot.get("lock_totals")
 	var locked: bool = locks != null and totals != null and loot.has_method("locked") and bool(loot.call("locked"))
 	var alpha := 1.0
-	if locked:
+	# v3.4 (user 12-10: parts knocked off someone were hard to see): no more fading blink while locked, and for
+	# LOOSE_GLOW after it comes off a player a part gets a light column, a pulsing white outline, a ring on the
+	# floor, a little arrow over it and, while it flies, a trail.
+	var loose: float = _clock - float(_loose_since.get(loot.get_instance_id(), -99.0))
+	if locked and loose >= LOOSE_GLOW:
 		var slowest := 0.0
 		for left in locks:
 			slowest = maxf(slowest, left)
-		alpha = 1.0 if absf(cos(slowest * LOCK_BLINK)) > 0.45 else 0.35
+		alpha = 1.0 if absf(cos(slowest * LOCK_BLINK)) > 0.45 else 0.55
 	# A piece of spaceship wreckage (space comic thread's sprites, 12-10: the user said parts still looked like gold
 	# coins); the gold nugget stays as a fallback when the sprites are missing.
 	var mid := p + Vector2(0, -2) if big else p
 	if big:
 		var phase := float(loot.get_instance_id() % 89) * 0.11
-		_frame(ci, part, int(fmod(_clock * 5.0 + phase, 4.0)), p - Vector2(8, 13), false, Color(1, 1, 1, alpha))
+		var fi := int(fmod(_clock * 5.0 + phase, 4.0))
+		if loose < LOOSE_GLOW:
+			_draw_loose(ci, loot, part, fi, p, loose)
+		_frame(ci, part, fi, p - Vector2(8, 13), false, Color(1, 1, 1, alpha))
 	else:
 		_rows(ci, GOLD, p.x - 4, p.y - 4, alpha)
 	if loot.final_gold:
@@ -1721,6 +1778,58 @@ func _draw_gold(ci: CanvasItem, loot: LobangLoot) -> void:
 			var tc: Color = TEAMS[index].M
 			_ring(ci, mid, r0 + 3.0 * index, Color(tc, 0.22))
 			_ring(ci, mid, r0 + 3.0 * index, tc, -PI / 2.0, TAU * share)
+
+
+## v3.4: how long a part stays highlighted after it comes off a player, and when it came off (instance id -> _clock).
+const LOOSE_GLOW := 2.4
+var _loose_since := {}
+var _carried_ids := {}
+
+
+## Notes the parts that just left a player's hands (hit, misfire): carried last frame, on the floor now.
+func _track_loose() -> void:
+	var now := {}
+	for player: LobangPlayer in m.players:
+		for loot in player.inventory:
+			if is_instance_valid(loot):
+				now[loot.get_instance_id()] = true
+	for loot: LobangLoot in m.resources.get_children():
+		var id := loot.get_instance_id()
+		if loot.carrier == null and _carried_ids.has(id) and not now.has(id):
+			_loose_since[id] = _clock
+	for id in _loose_since.keys():
+		if _clock - float(_loose_since[id]) > LOOSE_GLOW:
+			_loose_since.erase(id)
+	_carried_ids = now
+
+
+## The highlight under and around a part that was just knocked loose (drawn before the part itself).
+func _draw_loose(ci: CanvasItem, loot: LobangLoot, part: String, fi: int, p: Vector2, t: float) -> void:
+	var fade := 1.0 - t / LOOSE_GLOW
+	var v: Vector2 = loot.velocity
+	# Light column: a soft gold beam straight up, brightest in the middle.
+	var h := 30.0
+	for i in 3:
+		var w: float = [7.0, 4.0, 2.0][i]
+		var a: float = [0.10, 0.16, 0.30][i] * fade
+		_r(ci, p.x - floorf(w / 2.0), p.y - h - 2, w, h, Color(COL.Y if i < 2 else COL.W, a))
+	# Floor ring, pulsing outwards.
+	var k := fmod(t, 0.6) / 0.6
+	_ring(ci, p + Vector2(0.5, 4.5), 5.0 + 9.0 * k, Color(COL.Y, 0.7 * (1.0 - k) * fade))
+	# Trail while it flies.
+	if v.length() > 30.0:
+		var back := -v.normalized() * 2.5
+		for j in range(3, 0, -1):
+			_frame_tex(ci, _white(part), part, fi, p - Vector2(8, 13) + (back * j).round(), false, Color(COL.Y, 0.18 * (4 - j) * fade))
+	# White outline, pulsing.
+	var glow := Color(COL.W, (0.55 + 0.45 * sin(t * 14.0)) * fade)
+	for off in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]:
+		_frame_tex(ci, _white(part), part, fi, p - Vector2(8, 13) + off, false, glow)
+	# A little arrow over it, bouncing.
+	var ay := p.y - 22 - roundf(absf(sin(t * 7.0)) * 3.0)
+	_r(ci, p.x - 2, ay, 5, 1, Color(COL.W, fade))
+	_r(ci, p.x - 1, ay + 1, 3, 1, Color(COL.W, fade))
+	_r(ci, p.x, ay + 2, 1, 1, Color(COL.W, fade))
 
 
 ## Which wreckage sprite a part shows: handed out in turn as parts first appear, so neighbours differ.
@@ -1795,6 +1904,7 @@ func _draw_item_plain(ci: CanvasItem, item: LobangItem) -> void:
 
 func _draw_actors() -> void:
 	var ci := _actors
+	_track_loose()
 	# Floor level: moving belts, then rubble and fallen bricks.
 	for strip in arena.strips:
 		if strip.get("belt", false):

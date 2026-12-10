@@ -16,6 +16,32 @@ signal gold_banked(player: LobangPlayer, count: int)
 signal gold_knocked_loose(player: LobangPlayer, count: int)
 ## A player took an item off the floor (kind is LobangItem.Kind).
 signal item_picked(player: LobangPlayer, kind: int)
+## A BANG or ram landed on `victim`. strong: it knocks them away or stuns them (not a tap that only stops a charge).
+signal player_hit(attacker: LobangPlayer, victim: LobangPlayer, power: float, perfect: bool, strong: bool)
+## An edge hit started a struggle (see edge_margin), and how it ended.
+signal struggle_started(attacker: LobangPlayer, victim: LobangPlayer)
+signal struggle_ended(attacker: LobangPlayer, victim: LobangPlayer, attacker_won: bool)
+
+## Edge hits and the struggle (user 12-10): the BANG strip gets an edge band, edge_margin wider on each side. A medium
+## or stronger BANG (taps don't count) that catches the other player only in that band, not in the strip itself,
+## starts a struggle: the match stops, and after struggle_intro both mash BANG (keys, or the left mouse button) for up
+## to struggle_time. Each press pulls the tug struggle_step towards that side; it ends early when it reaches a side.
+## Attacker's side: the hit lands with struggle_knock x the push and struggle_stun of stun, and every carried part
+## drops. The other side or a draw: a lucky dodge, nothing lands and they hop out sideways (dodge_hop). Bots mash at a
+## rate picked between bot_mash.x and bot_mash.y presses a second. Not in online matches (the edge is a miss there).
+@export var edge_struggles := true
+@export var edge_margin := 12.0
+@export var struggle_intro := 0.35
+@export var struggle_time := 1.6
+@export var struggle_step := 0.085
+@export var struggle_knock := 1.6
+@export var struggle_stun := 1.0
+@export var dodge_hop := 320.0
+@export var bot_mash := Vector2(6.0, 9.5)
+## The struggle going on, or empty: attacker, victim, area, power, perfect, force, t (from -struggle_intro), tug
+## (-1 victim .. 1 attacker), presses [attacker, victim], bot_rate, bot_acc.
+var struggle := {}
+var _struggle_label: Label
 
 ## Rocket parts to build (12-09: the gold is now spaceship wreckage). Every part banked adds a piece to the rocket in
 ## that base; the first full rocket wins. Change it with set_rocket_parts() so the number of parts per match follows.
@@ -133,11 +159,18 @@ func _on_level_built() -> void:
 	ui.has_switch = arena.has_switch
 	for index in range(2):
 		players[index].position = spawns[index]
+	var fit := camera_fit()
+	camera.zoom = fit[0]
+	camera.position = fit[1]
+
+
+## The normal camera for this level: [zoom, position], the whole floor fitting the field area of the screen.
+## (The art build's close-ups start from and go back to this.)
+func camera_fit() -> Array:
 	var screen := Vector2(1280, 720)
 	var field := Rect2(24, 70, 1232, 560)
 	var zoom := minf(field.size.x / arena.floor_rect.size.x, field.size.y / arena.floor_rect.size.y)
-	camera.zoom = Vector2(zoom, zoom)
-	camera.position = arena.floor_rect.get_center() - (field.get_center() - screen * 0.5) / zoom
+	return [Vector2(zoom, zoom), arena.floor_rect.get_center() - (field.get_center() - screen * 0.5) / zoom]
 
 
 func _input(event: InputEvent) -> void:
@@ -158,6 +191,11 @@ func _input(event: InputEvent) -> void:
 		if event.is_action_pressed(&"pause_match"):
 			ui.show_pause()
 			get_viewport().set_input_as_handled()
+			return
+		if not struggle.is_empty():
+			for player in players:
+				if not player.is_bot and event.is_action_pressed(player.bang_action()):
+					struggle_press(0 if player == struggle.attacker else 1)
 			return
 		for player in players:
 			player.record_input(event)
@@ -209,6 +247,10 @@ func _apply_picks() -> void:
 
 func _physics_process(delta: float) -> void:
 	if not playing:
+		return
+	if not struggle.is_empty():
+		# Everything waits while the two mash it out.
+		_step_struggle(delta)
 		return
 	switch_cooldown = maxf(0.0, switch_cooldown - delta)
 	for brain in _brains:
@@ -314,6 +356,8 @@ func return_to_menu() -> void:
 		return
 	ui.close_pause()
 	playing = false
+	struggle = {}
+	_show_struggle_label()
 	players[0].mouse_controls = false
 	_set_up_bots(false)
 	ui.show_start()
@@ -321,6 +365,8 @@ func return_to_menu() -> void:
 
 func start_match() -> void:
 	ui.close_pause()
+	struggle = {}
+	_show_struggle_label()
 	for container in [resources, effects, items]:
 		for child in container.get_children():
 			container.remove_child(child)
@@ -784,12 +830,15 @@ func _fire(shot: Dictionary) -> void:
 		if opponent == player or banks[opponent.player_number - 1].contains_player(opponent):
 			continue
 		if not _reaches(area, opponent.position, opponent.body_radius):
+			if _can_struggle(player, power, perfect) and _reaches(widened(area, edge_margin), opponent.position, opponent.body_radius) and not opponent.try_block():
+				_start_struggle(player, opponent, area, power, perfect, force)
 			continue
 		if opponent.try_block():
 			continue
 		var stun := player.hit_stun_duration if perfect or (power >= player.medium_power and power < 1.0) else 0.0
 		var impulse := _push_dir(area, opponent.position) * force * player.hit_force if perfect or power >= 1.0 else Vector2.ZERO
 		opponent.receive_bang(impulse, stun, perfect or power < player.medium_power)
+		player_hit.emit(player, opponent, power, perfect, stun > 0.0 or impulse != Vector2.ZERO)
 		# Heavy only loses one piece to a tap or medium BANG (user 12-08); full and PERFECT knock everything loose.
 		var drop := 0 if perfect or power >= 1.0 else opponent.light_hit_drop
 		# The gold scatters around the one who was hit (user 12-08); it no longer flies to the attacker.
@@ -818,6 +867,98 @@ func _strip(shot: Dictionary) -> Dictionary:
 	var planned: float = shot.get("planned", player.lunge_distance(power * player.full_charge_time))
 	var tip := maxf(planned - back, 0.0) + player.strip_reach(power)
 	return {"point": shot.point, "facing": shot.facing, "back": back, "tip": tip, "width": player.bang_width, "side_push": player.side_push}
+
+
+## The same strip `margin` wider on each side (the edge band for struggles).
+static func widened(area: Dictionary, margin: float) -> Dictionary:
+	var wide := area.duplicate()
+	wide.width = area.width + margin * 2.0
+	return wide
+
+
+func _can_struggle(attacker: LobangPlayer, power: float, perfect: bool) -> bool:
+	return edge_struggles and struggle.is_empty() and (perfect or power >= attacker.medium_power) and not online.captures_input()
+
+
+func _start_struggle(attacker: LobangPlayer, victim: LobangPlayer, area: Dictionary, power: float, perfect: bool, force: float) -> void:
+	for who in [attacker, victim]:
+		who.cancel_inputs()
+		who.knockback = Vector2.ZERO
+	attacker.lunge_left = 0.0
+	var rates := [0.0, 0.0]
+	for side in 2:
+		rates[side] = randf_range(bot_mash.x, bot_mash.y)
+	struggle = {"attacker": attacker, "victim": victim, "area": area, "power": power, "perfect": perfect, "force": force,
+		"t": -struggle_intro, "tug": 0.0, "presses": [0, 0], "bot_rate": rates, "bot_acc": [0.0, 0.0]}
+	_show_struggle_label()
+	struggle_started.emit(attacker, victim)
+
+
+## One BANG press in the struggle: side 0 = attacker, 1 = the one hit. Presses during the intro don't count.
+func struggle_press(side: int) -> void:
+	if struggle.is_empty() or struggle.t < 0.0:
+		return
+	struggle.presses[side] += 1
+	struggle.tug = clampf(struggle.tug + (struggle_step if side == 0 else -struggle_step), -1.0, 1.0)
+
+
+func _step_struggle(delta: float) -> void:
+	struggle.t += delta
+	if struggle.t >= 0.0:
+		for side in 2:
+			var who: LobangPlayer = struggle.attacker if side == 0 else struggle.victim
+			if not who.is_bot:
+				continue
+			struggle.bot_acc[side] += delta * struggle.bot_rate[side]
+			while struggle.bot_acc[side] >= 1.0 and not struggle.is_empty():
+				struggle.bot_acc[side] -= 1.0
+				struggle_press(side)
+	_show_struggle_label()
+	if absf(struggle.tug) >= 1.0 or struggle.t >= struggle_time:
+		_end_struggle()
+
+
+func _end_struggle() -> void:
+	var s := struggle
+	struggle = {}
+	_show_struggle_label()
+	var attacker: LobangPlayer = s.attacker
+	var victim: LobangPlayer = s.victim
+	var won: bool = s.tug > 0.0
+	for who in [attacker, victim]:
+		who.sync_charge_after_pause()
+	if won:
+		var impulse := _push_dir(s.area, victim.position) * float(s.force) * attacker.hit_force * struggle_knock
+		victim.receive_bang(impulse, maxf(struggle_stun, attacker.hit_stun_duration), true)
+		player_hit.emit(attacker, victim, s.power, s.perfect, true)
+		_drop_inventory(victim, Vector2.ZERO, false, 0, true, attacker)
+		attacker.boost_left = 0.7 * attacker.hit_reward
+		shake = maxf(shake, 12.0)
+	else:
+		var area: Dictionary = s.area
+		var side: Vector2 = (area.facing as Vector2).orthogonal()
+		var off: float = (victim.position - (area.point as Vector2)).dot(side)
+		victim.knockback = side * (signf(off) if off != 0.0 else 1.0) * dodge_hop
+	struggle_ended.emit(attacker, victim, won)
+
+
+## Graybox only (the art build hides this UI and draws its own): who is mashing and the tug.
+func _show_struggle_label() -> void:
+	if _struggle_label == null:
+		_struggle_label = Label.new()
+		_struggle_label.name = "StruggleLabel"
+		_struggle_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_struggle_label.position = Vector2(340, 96)
+		_struggle_label.size = Vector2(600, 40)
+		_struggle_label.add_theme_font_size_override("font_size", 26)
+		ui.add_child(_struggle_label)
+	_struggle_label.visible = not struggle.is_empty()
+	if struggle.is_empty():
+		return
+	var a: LobangPlayer = struggle.attacker
+	var at := int(round((float(struggle.tug) + 1.0) * 5.0))
+	var bar := "#".repeat(at) + "|" + "-".repeat(10 - at)
+	_struggle_label.text = ("GET READY..." if struggle.t < 0.0 else "MASH BANG!") + "   P%d %s P%d" % [a.player_number, bar, struggle.victim.player_number]
 
 
 ## A round blast (barrels): everything within `radius` of `point`.
@@ -1000,6 +1141,7 @@ func _on_rammed_player(player: LobangPlayer, other: LobangPlayer) -> void:
 	if push == Vector2.ZERO:
 		push = player.position.direction_to(other.position)
 	other.receive_bang(push * player.ram_knock, player.ram_stun, true)
+	player_hit.emit(player, other, 1.0, false, true)
 	_drop_inventory(other, Vector2.ZERO, false, 0, true, player)
 	player.boost_left = 0.7 * player.hit_reward
 	shake = maxf(shake, 6.0)

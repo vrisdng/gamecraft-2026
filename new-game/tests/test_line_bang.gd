@@ -50,6 +50,8 @@ func _initialize() -> void:
 	var p2 = m.players[1]
 	p1.is_bot = true
 	p2.is_bot = true
+	# These checks are about the strip itself; the edge band and its struggle (12-10) have tests/test_struggle.gd.
+	m.edge_struggles = false
 
 	# 1. Per-character numbers, all charge tiers stretched with the full-charge time.
 	var expect := {K.AGILE: [1.2, 350.0, 40.0], K.BALANCED: [1.5, 280.0, 56.0], K.HEAVY: [1.9, 230.0, 80.0]}

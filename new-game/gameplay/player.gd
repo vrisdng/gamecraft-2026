@@ -201,6 +201,17 @@ func record_input(event: InputEvent) -> void:
 		bot_press(&"cancel")
 
 
+## The action this player mashes in a struggle (user 12-10): their BANG key, or the left mouse button.
+func bang_action() -> StringName:
+	return &"mouse_bang" if mouse_controls else _bang_action
+
+
+## Drops a charge and any queued presses (a struggle starts, or a pause).
+func cancel_inputs() -> void:
+	interrupt_charge()
+	_actions.clear()
+
+
 ## A BANG released while paused should not fire or stay charged on resume.
 func sync_charge_after_pause() -> void:
 	var bang_action := &"mouse_bang" if mouse_controls else _bang_action

@@ -131,6 +131,10 @@ func setup(game: Node2D) -> void:
 	_start_music()
 	# Match stats for the results screen (local matches; online clients only see snapshots).
 	m.gold_knocked_loose.connect(_on_knocked)
+	if m.has_signal("player_hit"):
+		m.player_hit.connect(_on_player_hit)
+		m.struggle_started.connect(_on_struggle_started)
+		m.struggle_ended.connect(_on_struggle_ended)
 	m.blast_shown.connect(_on_blast)
 	m.arena.wall_added.connect(_watch_wall)
 	for player in m.players:
@@ -147,6 +151,7 @@ func _process(delta: float) -> void:
 	_clock += delta
 	_lock = maxf(0.0, _lock - delta)
 	if not get_tree().paused:
+		_step_cine(delta / maxf(0.0001, Engine.time_scale))
 		m.camera.offset *= [1.0, 0.35, 0.0][_cfg.shake]
 	var online = m.online
 	# The graybox room panel must not stay "open" behind the art screens, or the session would grab all input.
@@ -246,6 +251,8 @@ func _show_results() -> void:
 
 
 func _go(to: Screen) -> void:
+	if to != Screen.PLAY and to != Screen.PAUSE:
+		_end_cine()
 	screen = to
 	_hits.clear()
 	_addr_edit = false
@@ -1688,6 +1695,8 @@ func _draw_play(frozen := false) -> void:
 		_draw_watch_bar()
 	elif _cfg.cards:
 		_draw_cards()
+	if not frozen:
+		_draw_cine()
 
 
 func _draw_banner() -> void:
@@ -2026,3 +2035,330 @@ func _draw_howto() -> void:
 	_hit("page", Rect2(0, 30, 640, 300))
 	if Rect2(6, 3, 80, 20).has_point(_mouse):
 		_t("← BACK", 12, 10, C.ink)
+
+
+# ---------------------------------------------------------------- camera moments (v3.4)
+## User 12-10: when a BANG lands, the camera zooms in on the two and plays the impact, everything around runs slow so
+## the parts fly out slowly, then the camera pulls back and play goes on; the zoom has to feel fast and heavy. And
+## the edge struggle (gameplay: match.struggle): the camera rushes in closer, bars close in top and bottom, the rest
+## darkens, a tug bar between the two with each one's BANG key, then LUCKY DODGE! or CRUSHED!.
+## Times are real seconds; Engine.time_scale runs the slow motion. Zoom is on top of the match camera's own fit
+## (match.camera_fit()); 1.5 and 2 keep the art pixels whole.
+const CINE_STOP := 0.07          # frozen frame at contact
+const CINE_IN := 0.11            # punch-in (overshoots a little)
+const CINE_SLOW := 0.55          # slow motion after it
+const CINE_OUT := 0.34           # pull back, speeding up again
+const CINE_SLOW_SCALE := 0.22
+const CINE_ZOOM := 1.5
+const CINE_ZOOM_BIG := 1.75      # PERFECT, a struggle won
+const CINE_STRUGGLE_ZOOM := 2.0
+const CINE_STRUGGLE_IN := 0.24
+const CINE_GAP := 0.5            # a ram and its BANG land together: one moment, not two
+var _cine := {"mode": "", "t": 0.0}
+var _cine_ts := 1.0
+var _cine_real := 0.0
+var _cine_end := -9.0
+var _cam_focus := Vector2.ZERO
+var _cam := {"from": Vector2(1, 0), "to": Vector2(1, 0), "t": 0.0, "dur": 0.0, "ease": "back", "z": 1.0, "w": 0.0}
+var _cam_kick := 0.0
+var _mash_seen := [0, 0]
+var _mash_flash := [-9.0, -9.0]
+
+
+func _cine_on() -> bool:
+	return screen == Screen.PLAY and not _online_match and not (_spectate and _speed > 0)
+
+
+func _on_player_hit(attacker: LobangPlayer, victim: LobangPlayer, _power: float, perfect: bool, strong: bool) -> void:
+	if not strong or not _cine_on():
+		return
+	if _cine.mode == "hit" and _cine.t < CINE_GAP:
+		return
+	_start_hit(attacker, victim, CINE_ZOOM_BIG if perfect or _cine.mode == "struggle" else CINE_ZOOM, "", Color.WHITE)
+
+
+func _start_hit(attacker: LobangPlayer, victim: LobangPlayer, zoom: float, caption: String, col: Color) -> void:
+	if _cine.mode == "":
+		_cine_ts = Engine.time_scale
+		_cam_focus = attacker.position.lerp(victim.position, 0.6)
+	_cine = {"mode": "hit", "t": 0.0, "a": attacker, "v": victim, "caption": caption, "col": col, "out": false}
+	_cam_go(zoom, 1.0, CINE_IN, "back")
+	_cam_kick = 0.12
+
+
+func _on_struggle_started(attacker: LobangPlayer, victim: LobangPlayer) -> void:
+	if not _cine_on():
+		return
+	if _cine.mode == "":
+		_cine_ts = Engine.time_scale
+		_cam_focus = attacker.position.lerp(victim.position, 0.5)
+	_cine = {"mode": "struggle", "t": 0.0, "a": attacker, "v": victim}
+	_mash_seen = [0, 0]
+	_mash_flash = [-9.0, -9.0]
+	_cam_go(CINE_STRUGGLE_ZOOM, 1.0, CINE_STRUGGLE_IN, "back")
+	_cam_kick = 0.15
+	_play("perfect_in", 0.75, -6.0)
+
+
+func _on_struggle_ended(attacker: LobangPlayer, victim: LobangPlayer, won: bool) -> void:
+	if not _cine_on():
+		return
+	var i := attacker.player_number - 1 if won else victim.player_number - 1
+	if won:
+		# player_hit came first and started the hit; it gets the word.
+		if _cine.mode != "hit":
+			_start_hit(attacker, victim, CINE_ZOOM_BIG, "", Color.WHITE)
+		_cine.caption = "CRUSHED!"
+		_cine.col = TEAM[i].L
+		_play("bang_s", 0.7, -4.0)
+	else:
+		if _cine.mode == "":
+			_cine_ts = Engine.time_scale
+		_cine = {"mode": "dodge", "t": 0.0, "a": attacker, "v": victim, "caption": "LUCKY DODGE!", "col": TEAM[i].L, "out": false}
+		_cam_go(CINE_ZOOM_BIG, 1.0, 0.18, "inout")
+		_play("perfect_in", 1.3, -6.0)
+
+
+func _cam_go(zoom: float, weight: float, dur: float, ease_name: String) -> void:
+	_cam.from = Vector2(_cam.z, _cam.w)
+	_cam.to = Vector2(zoom, weight)
+	_cam.t = 0.0
+	_cam.dur = dur
+	_cam.ease = ease_name
+
+
+static func _ease(k: float, name: String) -> float:
+	k = clampf(k, 0.0, 1.0)
+	if name == "back":
+		var c1 := 2.2
+		return 1.0 + (c1 + 1.0) * pow(k - 1.0, 3.0) + c1 * pow(k - 1.0, 2.0)
+	if name == "inout":
+		return 4.0 * k * k * k if k < 0.5 else 1.0 - pow(-2.0 * k + 2.0, 3.0) / 2.0
+	return 1.0 - pow(1.0 - k, 3.0)
+
+
+func _step_cine(real: float) -> void:
+	if _cine.mode == "":
+		return
+	if not _cine_on() and screen != Screen.PAUSE:
+		_end_cine()
+		return
+	_cine_real += real
+	_cine.t += real
+	var t: float = _cine.t
+	var ts := 1.0
+	match _cine.mode:
+		"hit", "dodge":
+			var stop := CINE_STOP if _cine.mode == "hit" else 0.0
+			if t < stop:
+				ts = 0.03
+			elif t < CINE_IN + CINE_SLOW:
+				ts = CINE_SLOW_SCALE
+			elif t < CINE_IN + CINE_SLOW + CINE_OUT:
+				if not _cine.out:
+					_cine.out = true
+					_cam_go(1.0, 0.0, CINE_OUT, "inout")
+				var k := (t - CINE_IN - CINE_SLOW) / CINE_OUT
+				ts = lerpf(CINE_SLOW_SCALE, 1.0, k * k)
+			else:
+				_end_cine()
+				return
+		"struggle":
+			if not m.struggle.is_empty():
+				for side in 2:
+					if m.struggle.presses[side] > _mash_seen[side]:
+						_mash_seen[side] = m.struggle.presses[side]
+						_mash_flash[side] = _cine_real
+						_cam_kick = maxf(_cam_kick, 0.035)
+						_play("bonk", 1.5 + 0.3 * side, -20.0)
+	_cine_set_ts(ts)
+	# The camera follows the pair (the one hit flies), a little behind.
+	var a: LobangPlayer = _cine.a
+	var v: LobangPlayer = _cine.v
+	var mid := a.position.lerp(v.position, 0.6 if _cine.mode == "hit" else 0.5)
+	_cam_focus = _cam_focus.lerp(mid, 1.0 - exp(-10.0 * real))
+	_cam.t += real
+	var e := _ease(_cam.t / maxf(_cam.dur, 0.001), _cam.ease)
+	_cam.z = lerpf(_cam.from.x, _cam.to.x, e)
+	_cam.w = lerpf(_cam.from.y, _cam.to.y, e)
+	_cam_kick = move_toward(_cam_kick, 0.0, real * 0.9)
+	var fit: Array = m.camera_fit()
+	m.camera.zoom = (fit[0] as Vector2) * (_cam.z + _cam_kick)
+	m.camera.position = (fit[1] as Vector2).lerp(_cam_focus, clampf(_cam.w, 0.0, 1.0))
+
+
+func _cine_set_ts(k: float) -> void:
+	Engine.time_scale = _cine_ts * k
+
+
+## Back to the normal camera and speed (end of a moment, or leaving the match).
+func _end_cine() -> void:
+	if _cine.mode == "":
+		return
+	_cine = {"mode": "", "t": 0.0}
+	_cine_end = _cine_real
+	Engine.time_scale = _cine_ts
+	_cam = {"from": Vector2(1, 0), "to": Vector2(1, 0), "t": 0.0, "dur": 0.0, "ease": "back", "z": 1.0, "w": 0.0}
+	_cam_kick = 0.0
+	var fit: Array = m.camera_fit()
+	m.camera.zoom = fit[0]
+	m.camera.position = fit[1]
+
+
+## The overlays (UI pixels, 640x360).
+func _draw_cine() -> void:
+	if _cine.mode == "":
+		return
+	var t: float = _cine.t
+	var v: LobangPlayer = _cine.v
+	var a: LobangPlayer = _cine.a
+	var vp := _to_art(v.position)
+	var ap := _to_art(a.position)
+	# Bars close in for a struggle and stay through its result.
+	if _cine.mode == "struggle":
+		_draw_letterbox(clampf(t / 0.18, 0.0, 1.0))
+	elif _cine.mode == "dodge" or _cine.caption != "":
+		_draw_letterbox(clampf(1.0 - (t - CINE_IN - CINE_SLOW) / CINE_OUT, 0.0, 1.0))
+	match _cine.mode:
+		"hit":
+			# White frame at contact, speed lines rushing in, a burst on the one hit.
+			if t < 0.06:
+				_r(0, 0, 640, 360, Color(1, 1, 1, 0.45 * (1.0 - t / 0.06)))
+			if t < 0.32:
+				_speed_lines(Vector2(320, 180), t / 0.32, Color(C.w, 0.8))
+			if t < 0.4:
+				_impact_burst(vp, t / 0.4, TEAM[a.player_number - 1].L)
+		"dodge":
+			if t < 0.3:
+				_speed_lines(Vector2(320, 180), t / 0.3, Color(TEAM[v.player_number - 1].L, 0.7))
+		"struggle":
+			_draw_struggle(ap, vp)
+	if _cine.get("caption", "") != "" and t < CINE_IN + CINE_SLOW + 0.15:
+		var k: float = clampf(t / 0.08, 0.0, 1.0)
+		var sh := Vector2(randf_range(-1, 1), randf_range(-1, 1)).round() if t < 0.25 else Vector2.ZERO
+		var size := 3 if k >= 1.0 else 4
+		_tc(_cine.caption, 320 + sh.x, 52 + sh.y, _cine.col, true, true, size)
+
+
+func _draw_letterbox(k: float) -> void:
+	var h := roundf(30.0 * _ease(k, "out"))
+	if h <= 0.0:
+		return
+	_r(0, 0, 640, h, Color(K, 0.96))
+	_r(0, 360 - h, 640, h, Color(K, 0.96))
+	_r(0, h, 640, 1, Color(C.G, 0.35))
+	_r(0, 359 - h, 640, 1, Color(C.G, 0.35))
+
+
+## Lines rushing in towards `c` (k 0..1 over their life).
+func _speed_lines(c: Vector2, k: float, col: Color) -> void:
+	for i in 26:
+		var ang := i * TAU / 26.0 + float((i * 37) % 11) * 0.03
+		var d := Vector2.from_angle(ang)
+		var r0 := lerpf(330.0, 120.0, _ease(k, "out")) + float((i * 53) % 40)
+		var r1 := r0 + 40.0 + float((i * 29) % 30)
+		var n := int((r1 - r0) / 3.0)
+		var thick := 3.0 if i % 3 == 0 else 2.0
+		for j in n:
+			var q := (c + d * (r0 + j * 3.0)).round()
+			_r(q.x, q.y, thick, thick, Color(col, col.a * (1.0 - k * k)))
+
+
+## A comic impact star on the one hit: spikes shooting out, a hot middle.
+func _impact_burst(c: Vector2, k: float, col: Color) -> void:
+	var c0 := c + Vector2(0, -8)
+	for i in 12:
+		var d := Vector2.from_angle(i * TAU / 12.0 + 0.2)
+		var len := (10.0 + float((i * 7) % 3) * 6.0) * _ease(k * 1.6, "out")
+		var n := int(len / 2.0)
+		for j in n:
+			var q := (c0 + d * (6.0 + j * 2.0)).round()
+			_r(q.x, q.y, 2, 2, Color(C.w if j < n / 2 else col, 1.0 - k))
+	var rr := 6.0 * (1.0 - k)
+	_r(c0.x - rr, c0.y - rr, rr * 2.0, rr * 2.0, Color(C.w, 0.9 * (1.0 - k)))
+
+
+func _draw_struggle(ap: Vector2, vp: Vector2) -> void:
+	var s: Dictionary = m.struggle
+	var t: float = _cine.t
+	# Darken around the two.
+	var box := Rect2(Vector2(320, 176) - Vector2(118, 74), Vector2(236, 148))
+	var dark := Color(K, 0.66 * clampf(t / 0.2, 0.0, 1.0))
+	_r(0, 30, 640, box.position.y - 30, dark)
+	_r(0, box.end.y, 640, 330 - box.end.y, dark)
+	_r(0, box.position.y, box.position.x, box.size.y, dark)
+	_r(box.end.x, box.position.y, 640 - box.end.x, box.size.y, dark)
+	if s.is_empty():
+		return
+	var a: LobangPlayer = s.attacker
+	var v: LobangPlayer = s.victim
+	var go: bool = s.t >= 0.0
+	# Title.
+	if not go:
+		_tc("READY...", 320, 40, C.mut, true, true, 2)
+	else:
+		var pulse := 3 if int(_cine_real * 8.0) % 2 == 0 or s.t > 0.3 else 4
+		_tc("MASH BANG!", 320, 38, C.G, true, true, pulse)
+	# The tug bar: each side in the colour of the one standing on that side of the screen.
+	var a_left := ap.x <= vp.x
+	var left: LobangPlayer = a if a_left else v
+	var right: LobangPlayer = v if a_left else a
+	var tug_left: float = float(s.tug) if a_left else -float(s.tug)
+	# Sparks where the two strain against each other.
+	if go:
+		var mid := (ap + vp) * 0.5 + Vector2(0, -10)
+		for i in 7:
+			var d := Vector2.from_angle(randf() * TAU)
+			var q := (mid + d * randf_range(2.0, 14.0)).round()
+			_r(q.x, q.y, 2, 2, C.G if i % 2 == 0 else C.w)
+	var bx := 170.0
+	var bw := 300.0
+	var by := 262.0
+	var bh := 16.0
+	var mx := roundf(320.0 + tug_left * bw * 0.5)
+	_r(bx - 72, by - 20, bw + 144, bh + 42, Color(K, 0.9))
+	_r(bx - 72, by - 20, bw + 144, 1, Color(C.G, 0.5))
+	_r(bx - 72, by + bh + 21, bw + 144, 1, Color(C.G, 0.5))
+	_r(bx - 3, by - 3, bw + 6, bh + 6, C.w)
+	_r(bx - 2, by - 2, bw + 4, bh + 4, K)
+	_r(bx, by, mx - bx, bh, TEAM[left.player_number - 1].M)
+	_r(mx, by, bx + bw - mx, bh, TEAM[right.player_number - 1].M)
+	_r(bx, by, mx - bx, 3, TEAM[left.player_number - 1].L)
+	_r(mx, by, bx + bw - mx, 3, TEAM[right.player_number - 1].L)
+	_r(bx, by + bh - 3, mx - bx, 3, TEAM[left.player_number - 1].D)
+	_r(mx, by + bh - 3, bx + bw - mx, 3, TEAM[right.player_number - 1].D)
+	# The two win lines at the ends.
+	_r(bx + 2, by - 1, 1, bh + 2, Color(C.w, 0.5))
+	_r(bx + bw - 3, by - 1, 1, bh + 2, Color(C.w, 0.5))
+	# The marker: a bright post with a glow that pulses on each press.
+	var glow := 0.25 + 0.5 * clampf(1.0 - (_cine_real - maxf(float(_mash_flash[0]), float(_mash_flash[1]))) / 0.12, 0.0, 1.0)
+	_r(mx - 5, by - 7, 10, bh + 14, Color(C.G, glow * 0.6))
+	_r(mx - 3, by - 6, 6, bh + 12, K)
+	_r(mx - 2, by - 5, 4, bh + 10, C.w)
+	_r(319, by + bh + 2, 2, 3, Color(C.w, 0.5))
+	# Time left: a line under the bar.
+	var left_t := clampf(1.0 - float(s.t) / maxf(m.struggle_time, 0.01), 0.0, 1.0) if go else 1.0
+	_r(bx, by + bh + 7, roundf(bw * left_t), 2, Color(C.G, 0.85))
+	# Each side: who, their key (it lights on each press), presses, and what they're after.
+	for side in 2:
+		var who: LobangPlayer = left if side == 0 else right
+		var idx: int = 0 if who == a else 1
+		var i := who.player_number - 1
+		var x := bx - 8 if side == 0 else bx + bw + 8
+		var lit: bool = _cine_real - float(_mash_flash[idx]) < 0.08
+		var key := "BOT" if who.is_bot else ("CLICK" if who.mouse_controls else ("E" if i == 0 else "ENTER"))
+		var label := "P%d" % (i + 1)
+		var goal := "SMASH!" if who == a else "ESCAPE!"
+		var kw := _tw(key, true) + 4
+		var kx := x - kw if side == 0 else x
+		if lit:
+			_r(kx - 2, by + 1, kw + 4, 15, TEAM[i].L)
+		_keycap(kx, by + 3, key, true)
+		if side == 0:
+			_tr(label, x, by - 15, TEAM[i].L)
+			_tr(goal, x, by + bh + 5, Color(TEAM[i].L, 0.85), false)
+			_tr(str(s.presses[idx]), kx - 5, by + 5, C.w)
+		else:
+			_t(label, x, by - 15, TEAM[i].L)
+			_t(goal, x, by + bh + 5, Color(TEAM[i].L, 0.85), false)
+			_t(str(s.presses[idx]), kx + kw + 5, by + 5, C.w)
