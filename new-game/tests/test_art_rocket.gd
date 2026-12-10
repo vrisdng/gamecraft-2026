@@ -59,6 +59,15 @@ func _initialize() -> void:
 		pl.bot_move = Vector2.ZERO
 	await frames(3)
 	check(skin._rocket_seen == [0, 0], "a new match starts with two empty rockets")
+	# 12-11: the deck is a muted team tint (the user's pick "B"), with a dotted team line inside the hazard edge.
+	for team in 2:
+		var img := Image.create(60, 40, false, Image.FORMAT_RGBA8)
+		skin._deck(img, Rect2i(0, 0, 60, 40), skin.TEAMS[team])
+		var pal: Dictionary = skin.DECK[team]
+		check(img.get_pixel(13, 13).is_equal_approx(pal.base) and img.get_pixel(12, 13).is_equal_approx(pal.seam) and img.get_pixel(16, 14).is_equal_approx(pal.dot),
+				"team %d deck: muted plates, seams and dots" % team)
+		check(img.get_pixel(5, 3).is_equal_approx(skin.TEAMS[team].D) and not img.get_pixel(6, 3).is_equal_approx(skin.TEAMS[team].D), "team %d deck: a dotted team line inside the edge" % team)
+		check(pal.base.s < skin.TEAMS[team].E.s, "team %d deck is greyer than the old full team colour" % team)
 	var home: Rect2 = skin._a(m.arena.homes[0])
 	check(home.size.x > home.size.y and home.size.x >= 90 and home.size.y >= 30, "the default map's homes are wide enough for the lying rocket (%s)" % home.size)
 	await _bank(0, 1)

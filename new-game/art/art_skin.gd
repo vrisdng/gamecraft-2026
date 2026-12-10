@@ -1041,8 +1041,8 @@ func _build_floor() -> void:
 		_img_text(img, label, r.position.x + (r.size.x - _text_w(label)) / 2, r.position.y + 5 if court.get_center().y < arena.center.y else r.end.y - 10, Color(COL.O, 0.75))
 		k += 1
 	# Homes: team colour, dashed edge, name. With the space cast on (12-10) the home is the comic thread's launch deck
-	# (scene.py home()): team-coloured steel plates, seams every 12, halftone dots, a yellow-black hazard edge and corner
-	# lights. The rocket on it is drawn every frame (_draw_rockets), since it grows as parts are banked.
+	# (scene.py home(), _deck): muted team-tinted steel plates, seams every 12, halftone dots, a yellow-black hazard edge,
+	# a dotted team line and corner lights. The rocket on it is drawn every frame (_draw_rockets), since it grows as parts are banked.
 	for t in arena.homes.size():
 		var r: Rect2i = to_img.call(arena.homes[t])
 		var tm: Dictionary = TEAMS[t]
@@ -2514,19 +2514,27 @@ static func rocket_stage(built: int, total: int) -> int:
 	return mini(4, ceili(built * 5.0 / total))
 
 
-## The launch deck under the rocket (scene.py home()), baked into the floor image.
+## The launch deck under the rocket (scene.py home()), baked into the floor image. 12-11 (the user picked "B" of three
+## mockups; the old full team colour was too loud and the fighters got lost on it): steel plates in a muted, greyed
+## team tint, seams every 12, halftone dots, a yellow-black hazard edge, a dotted team line inside it and corner lights.
+const DECK := [
+	{"base": Color("#2a3f5c"), "seam": Color("#1c2c43"), "dot": Color("#38557a")},
+	{"base": Color("#553a30"), "seam": Color("#3c2820"), "dot": Color("#6e4c3e")},
+]
+
+
 func _deck(img: Image, r: Rect2i, tm: Dictionary) -> void:
-	img.fill_rect(r, tm.E)
-	var seam: Color = tm.E.darkened(0.35)
+	var pal: Dictionary = DECK[maxi(TEAMS.find(tm), 0)]
+	img.fill_rect(r, pal.base)
 	for x in range(r.position.x, r.end.x, 12):
 		for y in range(r.position.y, r.end.y):
-			_put(img, x, y, seam)
+			_put(img, x, y, pal.seam)
 	for y in range(r.position.y, r.end.y, 12):
 		for x in range(r.position.x, r.end.x):
-			_put(img, x, y, seam)
+			_put(img, x, y, pal.seam)
 	for y in range(r.position.y + 2, r.end.y - 2, 4):
 		for x in range(r.position.x + 2 + ((y - r.position.y) / 4 % 2) * 2, r.end.x - 2, 4):
-			_put(img, x, y, tm.D)
+			_put(img, x, y, pal.dot)
 	# Hazard edge all round: 2 px blocks every 4 px, yellow and black by turns.
 	for x in range(r.position.x, r.end.x, 4):
 		var c: Color = COL.h if ((x - r.position.x) / 4) % 2 else K
@@ -2536,8 +2544,16 @@ func _deck(img: Image, r: Rect2i, tm: Dictionary) -> void:
 		var c: Color = COL.h if ((y - r.position.y) / 4) % 2 else K
 		img.fill_rect(Rect2i(r.position.x, y, 2, mini(2, r.end.y - y)), c)
 		img.fill_rect(Rect2i(r.end.x - 2, y, 2, mini(2, r.end.y - y)), c)
+	# A dotted team line just inside the edge.
+	var inner := r.grow(-3)
+	for x in range(inner.position.x, inner.end.x, 2):
+		_put(img, x, inner.position.y, tm.D)
+		_put(img, x, inner.end.y - 1, tm.D)
+	for y in range(inner.position.y, inner.end.y, 2):
+		_put(img, inner.position.x, y, tm.D)
+		_put(img, inner.end.x - 1, y, tm.D)
 	# Corner lights in the team colour.
-	for p: Vector2i in [Vector2i(r.position.x + 4, r.position.y + 4), Vector2i(r.end.x - 5, r.position.y + 4), Vector2i(r.position.x + 4, r.end.y - 5), Vector2i(r.end.x - 5, r.end.y - 5)]:
+	for p: Vector2i in [Vector2i(r.position.x + 5, r.position.y + 5), Vector2i(r.end.x - 6, r.position.y + 5), Vector2i(r.position.x + 5, r.end.y - 6), Vector2i(r.end.x - 6, r.end.y - 6)]:
 		_put(img, p.x, p.y, tm.L)
 		_put(img, p.x - 1, p.y, tm.M)
 		_put(img, p.x + 1, p.y, tm.M)
