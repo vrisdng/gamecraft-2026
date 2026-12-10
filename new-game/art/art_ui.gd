@@ -128,6 +128,7 @@ func setup(game: Node2D) -> void:
 	add_child(_speaker)
 	_make_buses()
 	_load_settings()
+	_start_music()
 	# Match stats for the results screen (local matches; online clients only see snapshots).
 	m.gold_knocked_loose.connect(_on_knocked)
 	m.blast_shown.connect(_on_blast)
@@ -812,6 +813,37 @@ func _make_buses() -> void:
 	if skin != null:
 		for speaker in skin._speakers:
 			speaker.bus = "SFX"
+
+
+## Theme music (user 12-08 picked the relaxed A2 loop from the theme thread; 12-10 "the background music isn't in").
+## Plays from the main menu on, through matches, pause and results, on the Music bus so the MUSIC setting sets its
+## volume. The ogg is imported with loop on and the track's tail is folded into its head, so the seam is silent.
+## If a Music autoload (the theme thread's audio/music.gd) is in the project, that one plays and only moves to the bus.
+const MUSIC := "res://audio/theme.ogg"
+const MUSIC_DB := -9.0
+var music: AudioStreamPlayer
+
+
+func _start_music() -> void:
+	var auto := get_node_or_null("/root/Music")
+	if auto != null and auto.get("player") is AudioStreamPlayer:
+		music = auto.player
+		music.bus = "Music"
+		return
+	if not ResourceLoader.exists(MUSIC):
+		return
+	var stream: AudioStream = (load(MUSIC) as AudioStream).duplicate()
+	if stream is AudioStreamOggVorbis:
+		stream.loop = true
+		stream.loop_offset = 0.0
+	music = AudioStreamPlayer.new()
+	music.name = "ThemeMusic"
+	music.stream = stream
+	music.volume_db = MUSIC_DB
+	music.bus = "Music"
+	music.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(music)
+	music.play()
 
 
 func _load_settings() -> void:

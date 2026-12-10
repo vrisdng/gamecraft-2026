@@ -26,3 +26,4 @@ An optional skin that draws the graybox with the pixel art and swaps in the 8-bi
 - Drawn but not hooked up: dust and spark effects, wall push, impact, the PERFECT special moves, respawn.
 - Only the Four Corners map is at exactly 2x. The larger maps are zoomed out, so their pixels are uneven.
 - Bot debug labels and paths still show when bots play.
+- Theme music (v3.2): `art_ui.gd` `_start_music()` loops `res://audio/theme.ogg` (the theme thread's relaxed A2 loop, 60 s, imported with loop on) from the main menu on, through matches and pause, on the Music bus, so the MUSIC setting is its volume. If a `Music` autoload (`audio/music.gd`) is ever added, that one plays and is moved to the Music bus instead. Test: `tests/test_art_music.gd`.
