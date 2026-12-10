@@ -361,8 +361,23 @@ func _separate_players(before: Array[Vector2]) -> void:
 	var a := players[0]
 	var b := players[1]
 	var offset := b.position - a.position
-	var dist := offset.length()
 	var gap := a.body_radius + b.body_radius
+	# A lunge moves up to ~40 px a frame, so it could jump right through the other player and get pushed out on
+	# the far side (12-10: the small one went straight through the big one). If the two passed each other this
+	# frame, roll both back along their paths to the moment they touched, as the hit lab does.
+	var was := before[1] - before[0]
+	var moved := offset - was
+	var mm := moved.length_squared()
+	if offset.dot(was) < 0.0 and mm > 0.001:
+		var closest := clampf(-was.dot(moved) / mm, 0.0, 1.0)
+		if (was + moved * closest).length() < gap:
+			var qb := 2.0 * was.dot(moved)
+			var qc := was.length_squared() - gap * gap
+			var t := clampf((-qb - sqrt(maxf(qb * qb - 4.0 * mm * qc, 0.0))) / (2.0 * mm), 0.0, 1.0)
+			a.position = before[0] + (a.position - before[0]) * t
+			b.position = before[1] + (b.position - before[1]) * t
+			return
+	var dist := offset.length()
 	if dist >= gap:
 		return
 	var normal := offset / dist if dist > 0.001 else Vector2.RIGHT
