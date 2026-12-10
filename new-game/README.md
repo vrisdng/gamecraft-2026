@@ -1,6 +1,6 @@
 # Lobang!
 
-A two-player Godot prototype with shared-screen and online play. Grab gold in the middle and carry it home. The first player to bank five wins.
+A two-player Godot prototype with shared-screen and online play. Grab the spaceship wreckage and carry it home: every part you bank adds a piece to the rocket in your base, and the first full rocket wins (5 parts by default; pick 3, 4 or 5 in the setup menu). In the code and the rest of this page the parts are still called gold.
 
 ## Play
 
@@ -22,11 +22,12 @@ The field is 1472×672 (it was 1056×468), shown at zoom 0.83, so it is about 1.
 
 Walk over gold to pick it up and into your own bank to score. You can carry three pieces, and each piece slows you down. Your own bank protects you from blasts. Gold appears three at a time, nine per match. On maps with several gold zones the opening gold appears two in one zone and one in another (both random each match), and each refill appears in a random zone other than the one the taken piece came from (with two zones, the other end).
 
-- **Charging slows you down.** The longer you hold, the slower you walk (down to 35%). On release you lunge forward, then the blast goes off. The lunge makes up for the slowdown. It stops at walls and never crosses a pit.
-- The bar over your head shows the tier: TAP, MID, FULL, then red (hold too long and it misfires). The cyan **PERFECT** zone sits just before Full (1.35–1.45 s, full is 1.5 s). A chime plays when you enter it.
+- **BANG is a straight line (12-09).** On release you lunge straight ahead and hit everything in a strip from where you started to just past where you stop. The aim arrow shows the strip while you charge. A tap lunges 80 px; a full charge lunges 350 px (Agile), 280 px (Balanced) or 230 px (Heavy). The strip is 40, 56 or 80 px wide. A wall or hatch that stops your lunge doesn't shorten the strip, but walls still block the hit (hatches don't).
+- **Charging slows you down.** The longer you hold, the slower you walk (down to 35%). The lunge stops at walls and never crosses a pit.
+- The bar over your head shows the tier: TAP, MID, FULL, then red (hold too long and it misfires). The cyan **PERFECT** zone sits just before Full. Balanced takes 1.5 s to charge fully (PERFECT 1.35–1.45 s); Agile is quicker (1.2 s) and Heavy slower (1.9 s), and all the tier times stretch with it. A chime plays when you enter PERFECT.
 - **Quick BANG** interrupts charge. **Medium BANG** briefly disables the opponent. **Perfect BANG** stuns, adds knockback and has a shorter cooldown. **Full BANG** launches targets.
 - No CLASH defence (12-08): when both players' BANGs go off within 0.13 seconds and overlap, both land and the two are knocked apart.
-- A BANG or ram that knocks gold off someone scatters it on the floor around them (it no longer flies to the attacker).
+- A BANG or ram that knocks gold off someone scatters it on the floor around them (it no longer flies to the attacker). For a moment nobody can pick it up (12-09): the attacker can after 0.25 s, the one who lost it only after 1 s (0.4 s for the other player after a misfire). Locked pieces blink and show a countdown ring in the colour of each player who has to wait.
 - Players can't walk through each other. Walking into someone stops you (you slide round them); nobody gets shoved.
 - Hits knock carried gold loose (it scatters) and give the attacker a short speed boost. Loose gold bounces off walls.
 
@@ -64,12 +65,13 @@ Every broken crate drops one item where it stood. Walk over it to take it (anyon
 - `gameplay/match.gd` coordinates round state, spawning, scoring, and blasts. Select **Main** to tune score target, gold count, carry limit, clash timing, and pickup lockout.
 - `gameplay/player.tscn` and `player.gd` contain shared movement and BANG timing. Tune both players together on the reusable scene, or override one instance in Main.
 - `gameplay/base.tscn`, `loot.tscn`, and `bang.tscn` are reusable nodes. Their scripts handle bank geometry, pickup eligibility, and blast detection and visuals.
+- The straight-line BANG numbers: per character in `gameplay/characters.gd` (`charge_time`, `dash_full`, `bang_width`), the rest in the BANG group of `player.gd` (`tip_min`, `tip_max`, `side_push`, `dash_to_end`, base tier times). The pickup lock is `drop_lockout`, `drop_lock_attacker` and `drop_lock_others` on Main.
 - `ui/interface.gd` draws scores, charge and cooldown meters, and manages start and victory overlays.
 
 ## Playtest and export
 
 1. Try moving both players at once, including diagonals. Run into each other and into the walls.
-2. Carry several pieces, then try charging (you slow down) and canceling a charge. Release in the cyan zone for a Perfect BANG. Break a brick wall, then chip a thick wall with each character. Check that a hit scatters the other player's gold and that a fully charged blast only hits targets in front.
+2. Carry several pieces, then try charging (you slow down) and canceling a charge. Release in the cyan zone for a Perfect BANG. Break a brick wall, then chip a thick wall with each character. Check that a hit scatters the other player's gold, that nobody can grab it for a moment, and that a BANG only hits what is inside the aim arrow.
 3. Break a crate and take the item. Check the tag under your character, and that a shield takes one hit for you.
 4. Score five and select **Rematch**. Check that both scores are zero, players return to their banks, and three gold pieces appear.
 5. With the matching Godot export templates installed, use **Project → Export → Web** and export a release build to `build/web/index.html`. Put an empty `.gdignore` in `build/` before exporting so the editor skips previous builds. Use a local HTTP server or an itch.io draft to play the export. For itch.io, zip the files inside the export folder so `index.html` sits at the archive root.

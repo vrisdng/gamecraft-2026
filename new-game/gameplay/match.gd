@@ -6,7 +6,8 @@ const BANG := preload("res://gameplay/bang.tscn")
 ## Contract: extends Node, func setup(match, player), func think(delta) called every physics frame before players move.
 const BOT_BRAIN := "res://bot/bot_brain.gd"
 
-signal blast_shown(point: Vector2, radius: float, color: Color, caption: String, facing: Vector2)
+## beam: (how far the strip runs back from point, how far it runs on, its width); all zero for a round blast.
+signal blast_shown(point: Vector2, radius: float, color: Color, caption: String, facing: Vector2, beam: Vector3)
 
 signal match_over(winner_index: int)
 signal gold_picked(player: LobangPlayer, loot: LobangLoot)
@@ -16,16 +17,24 @@ signal gold_knocked_loose(player: LobangPlayer, count: int)
 ## A player took an item off the floor (kind is LobangItem.Kind).
 signal item_picked(player: LobangPlayer, kind: int)
 
+## Rocket parts to build (12-09: the gold is now spaceship wreckage). Every part banked adds a piece to the rocket in
+## that base; the first full rocket wins. Change it with set_rocket_parts() so the number of parts per match follows.
 @export_range(1, 20) var target_score := 5
 @export_range(0, 20) var opening_loot := 3
 ## On maps with several gold zones, this many of the opening gold appear in a second zone (12-08: 2 + 1).
 @export_range(0, 20) var opening_split := 1
+## Parts that appear in one match: 2 x target_score - 1, so there is always one more than both sides can hold.
 @export var total_gold := 9
 @export var carry_limit := 3
 ## Two BANGs that meet within this window both land, and the two players are knocked apart (no CLASH defence, user 12-08).
 @export var clash_window := 0.13
 @export var clash_knock := 460.0
-@export var drop_lockout := 0.75
+## Parts knocked off can't be picked up at once (user 12-09: some landed at someone's feet and were gone at once).
+## The one who lost them waits drop_lockout, the one who knocked them off drop_lock_attacker (short, so the attacker
+## gets first go), anyone else drop_lock_others (when nobody knocked them off: a misfire). They blink while locked.
+@export var drop_lockout := 1.0
+@export var drop_lock_attacker := 0.25
+@export var drop_lock_others := 0.4
 ## Top speed of gold knocked off someone (it slides about speed² / 780 px, so 380 is up to ~185 px).
 @export var scatter_speed := 380.0
 ## Loose gold keeps this far outside every bank, so it can never be blasted or dropped into a home.
@@ -231,6 +240,7 @@ func _physics_process(delta: float) -> void:
 		if banks[index].contains_player(player) and not player.inventory.is_empty():
 			var count := player.inventory.size()
 			scores[index] += count
+			_sync_rockets()
 			for gold in player.inventory:
 				gold.queue_free()
 			player.inventory.clear()
@@ -251,8 +261,24 @@ func _physics_process(delta: float) -> void:
 
 
 func _process(delta: float) -> void:
+	_sync_rockets()
 	shake = move_toward(shake, 0.0, 55.0 * delta)
 	camera.offset = Vector2.from_angle(randf() * TAU) * shake
+
+
+## How many parts a rocket needs (the win target) and, with it, how many parts appear in a match.
+func set_rocket_parts(parts: int) -> void:
+	target_score = maxi(parts, 1)
+	total_gold = 2 * target_score - 1
+	ui.target_score = target_score
+	ui.play_menu.target_score = target_score
+	_sync_rockets()
+
+
+## Each base draws its rocket from the score (online clients get the score from snapshots, so this runs every frame).
+func _sync_rockets() -> void:
+	for index in range(banks.size()):
+		banks[index].set_rocket(scores[index], target_score)
 
 
 func select_level(path: String) -> void:
@@ -264,6 +290,7 @@ func select_level(path: String) -> void:
 
 
 func _start_from_setup(versus_bot: bool, level: String, characters: Array, bot_slots: Array) -> void:
+	set_rocket_parts(ui.play_menu.target_score)
 	select_level(level)
 	picks.assign(characters)
 	bots.assign(bot_slots)
@@ -400,7 +427,7 @@ func _spawn_gold(zone_index := 0) -> bool:
 		resources.add_child(loot)
 		issued += 1
 		if final:
-			ui.notice = "LAST GOLD"
+			ui.notice = "LAST PART"
 		return true
 	return false
 
@@ -410,7 +437,7 @@ func _step_loot(delta: float) -> void:
 		if loot.is_queued_for_deletion():
 			continue
 		loot.reveal_left = maxf(0.0, loot.reveal_left - delta)
-		loot.lock_left = maxf(0.0, loot.lock_left - delta)
+		loot.tick_locks(delta)
 		if loot.carrier != null:
 			loot.position = loot.carrier.position
 		else:
@@ -654,7 +681,8 @@ func _recover_loot(loot: LobangLoot) -> void:
 
 ## count 0 drops everything; otherwise only the last `count` pieces picked up.
 ## scatter: the pieces fly out in different directions around the player (a BANG or ram hit), not along `toward`.
-func _drop_inventory(player: LobangPlayer, toward: Vector2, recover := false, count := 0, scatter := false) -> void:
+## attacker: who knocked them off (null for a misfire); see drop_lockout.
+func _drop_inventory(player: LobangPlayer, toward: Vector2, recover := false, count := 0, scatter := false, attacker: LobangPlayer = null) -> void:
 	var keep := 0 if count <= 0 else maxi(0, player.inventory.size() - count)
 	var spin := randf() * TAU
 	for index in range(keep, player.inventory.size()):
@@ -662,7 +690,9 @@ func _drop_inventory(player: LobangPlayer, toward: Vector2, recover := false, co
 		loot.carrier = null
 		loot.position = player.position
 		loot.blocked_player = player
-		loot.lock_left = drop_lockout
+		for other in players:
+			var wait := drop_lockout if other == player else (drop_lock_attacker if other == attacker else drop_lock_others)
+			loot.lock_player(other.player_number - 1, 0.0 if recover else wait)
 		if scatter:
 			var share := TAU / float(player.inventory.size() - keep)
 			loot.velocity = Vector2.from_angle(spin + share * (index - keep) + randf_range(-0.35, 0.35)) * randf_range(scatter_speed * 0.75, scatter_speed)
@@ -678,19 +708,21 @@ func _drop_inventory(player: LobangPlayer, toward: Vector2, recover := false, co
 
 
 func _on_detonated(player: LobangPlayer, power: float, overcharged: bool, perfect: bool, facing: Vector2) -> void:
-	var shot := {"player": player, "point": player.position, "power": power, "perfect": perfect, "facing": facing, "left": clash_window}
+	var travelled := clampf((player.position - player.lunge_from).dot(facing), 0.0, player.lunge_distance(player.full_charge_time) + player.ram_push * 2.0)
+	var shot := {"player": player, "point": player.position, "power": power, "perfect": perfect, "facing": facing, "left": clash_window, "back": travelled,
+		"planned": player.lunge_planned}
 	if overcharged:
 		_drop_inventory(player, Vector2.ZERO)
-		_visual_blast(player.position, player.radius_at(power), Color("#ff635e"), "MISFIRE!")
+		_visual_blast(player.position, blast_size(power), Color("#ff635e"), "MISFIRE!")
 		return
 	# Every BANG lands right away. No CLASH defence any more (user 12-08): when the other player's BANG
-	# went off within clash_window and the two blasts overlap, both land and the two are knocked apart.
+	# went off within clash_window and the two strips overlap, both land and the two are knocked apart.
 	_fire(shot)
 	for rival in pending:
 		var other: LobangPlayer = rival.player
 		if other == player:
 			continue
-		if player.position.distance_to(rival.point) > player.radius_at(power) + other.radius_at(rival.power):
+		if not _strips_meet(_strip(shot), _strip(rival)):
 			continue
 		pending.erase(rival)
 		_knock_apart(player, other)
@@ -725,42 +757,104 @@ static func wall_counts(power: float, perfect: bool) -> int:
 
 func _fire(shot: Dictionary) -> void:
 	var player: LobangPlayer = shot.player
-	var point: Vector2 = shot.point
 	var power: float = shot.power
-	var radius := player.radius_at(power)
-	var facing: Vector2 = shot.facing
 	var perfect: bool = shot.perfect
+	var area := _strip(shot)
 	var force := lerpf(player.min_knockback, player.max_knockback, power)
 	if perfect:
 		force *= 1.26
-	_visual_blast(point, radius, Color("#80edff") if perfect else Color("#ffd45d"), "PERFECT!" if perfect else "BANG!", facing)
-	_launch_loose(point, radius, force, facing)
+	_visual_blast(area.point, blast_size(power), Color("#80edff") if perfect else Color("#ffd45d"), "PERFECT!" if perfect else "BANG!", area.facing, Vector3(area.back, area.tip, area.width))
+	_launch_loose(area, force)
 	for opponent in players:
 		if opponent == player or banks[opponent.player_number - 1].contains_player(opponent):
 			continue
-		if not _in_blast(point, opponent.position, radius + opponent.body_radius, facing):
-			continue
-		if not _clear_line(point, opponent.position):
+		if not _reaches(area, opponent.position, opponent.body_radius):
 			continue
 		if opponent.try_block():
 			continue
 		var stun := player.hit_stun_duration if perfect or (power >= player.medium_power and power < 1.0) else 0.0
-		var impulse := point.direction_to(opponent.position) * force * player.hit_force if perfect or power >= 1.0 else Vector2.ZERO
+		var impulse := _push_dir(area, opponent.position) * force * player.hit_force if perfect or power >= 1.0 else Vector2.ZERO
 		opponent.receive_bang(impulse, stun, perfect or power < player.medium_power)
 		# Heavy only loses one piece to a tap or medium BANG (user 12-08); full and PERFECT knock everything loose.
 		var drop := 0 if perfect or power >= 1.0 else opponent.light_hit_drop
 		# The gold scatters around the one who was hit (user 12-08); it no longer flies to the attacker.
-		_drop_inventory(opponent, Vector2.ZERO, false, drop, true)
+		_drop_inventory(opponent, Vector2.ZERO, false, drop, true, player)
 		player.boost_left = 0.7 * player.hit_reward
 	_breaker = player
-	_hit_walls(point, radius, facing, wall_counts(power, perfect), player.wall_layers)
-	_hit_switch(point, radius, facing)
-	_trigger_barrels(point, radius, facing)
+	_hit_walls(area, wall_counts(power, perfect), player.wall_layers)
+	_hit_switch(area)
+	_trigger_barrels(area)
 	_breaker = null
 
 
-func _in_blast(point: Vector2, target: Vector2, radius: float, facing: Vector2) -> bool:
-	return point.distance_squared_to(target) <= radius * radius and (facing == Vector2.ZERO or point.direction_to(target).dot(facing) >= 0.5)
+## How big a BANG looks and sounds (screen shake, sound pitch, the art skin's S/M/L words): the old blast radius.
+static func blast_size(power: float) -> float:
+	return lerpf(65.0, 180.0, clampf(power, 0.0, 1.0))
+
+
+## The strip a BANG hits (user 12-09): along `facing`, `width` wide, from `back` behind `point` (where the lunge
+## started) to the planned end of the lunge plus player.strip_reach. When a wall or hatch stopped the lunge short,
+## the rest of the strip still counts (walls block it through _reaches; hatches don't).
+## A shot without "back" (tests) is a BANG released at `point` that hasn't moved yet: the whole planned lunge is ahead.
+func _strip(shot: Dictionary) -> Dictionary:
+	var player: LobangPlayer = shot.player
+	var power: float = shot.power
+	var back: float = shot.get("back", 0.0)
+	var planned: float = shot.get("planned", player.lunge_distance(power * player.full_charge_time))
+	var tip := maxf(planned - back, 0.0) + player.strip_reach(power)
+	return {"point": shot.point, "facing": shot.facing, "back": back, "tip": tip, "width": player.bang_width, "side_push": player.side_push}
+
+
+## A round blast (barrels): everything within `radius` of `point`.
+static func _round(point: Vector2, radius: float) -> Dictionary:
+	return {"point": point, "radius": radius}
+
+
+## True when a body of `target_radius` at `target` is inside the blast area (strip or round) and no wall stands
+## between it and the blast (for a strip: from the nearest point of the lunge path, or from where the lunge stopped).
+func _reaches(area: Dictionary, target: Vector2, target_radius: float) -> bool:
+	var point: Vector2 = area.point
+	if area.has("radius"):
+		var reach: float = area.radius + target_radius
+		return point.distance_squared_to(target) <= reach * reach and _clear_line(point, target)
+	var facing: Vector2 = area.facing
+	var back: float = area.back
+	var tip: float = area.tip
+	var width: float = area.width
+	var local: Vector2 = target - point
+	var along: float = local.dot(facing)
+	var across: float = absf(local.dot(facing.orthogonal()))
+	var dx: float = maxf(0.0, maxf(-back - along, along - tip))
+	var dy: float = maxf(0.0, across - width * 0.5)
+	if dx * dx + dy * dy > target_radius * target_radius:
+		return false
+	return _clear_line(point + facing * clampf(along, -back, 0.0), target)
+
+
+## Which way the blast throws something at `target`: away from a round blast's centre; along a strip, plus side_push
+## away from its middle line.
+func _push_dir(area: Dictionary, target: Vector2) -> Vector2:
+	var point: Vector2 = area.point
+	if area.has("radius"):
+		return point.direction_to(target)
+	var facing: Vector2 = area.facing
+	var side: Vector2 = facing.orthogonal()
+	var offset: float = (target - point).dot(side)
+	var width: float = area.width
+	var push: float = area.side_push
+	var weight: float = clampf(absf(offset) / maxf(width * 0.5, 1.0), 0.0, 1.0)
+	return (facing + side * signf(offset) * push * weight).normalized()
+
+
+## Two strips overlap (for the knock-apart when two BANGs meet).
+static func _strips_meet(a: Dictionary, b: Dictionary) -> bool:
+	var a_from: Vector2 = a.point - a.facing * a.back
+	var a_to: Vector2 = a.point + a.facing * a.tip
+	var b_from: Vector2 = b.point - b.facing * b.back
+	var b_to: Vector2 = b.point + b.facing * b.tip
+	var closest := Geometry2D.get_closest_points_between_segments(a_from, a_to, b_from, b_to)
+	var widths: float = a.width + b.width
+	return closest[0].distance_to(closest[1]) <= widths * 0.5
 
 
 ## True when no wall stands between the two points (walls block the shockwave).
@@ -769,32 +863,79 @@ func _clear_line(from: Vector2, to: Vector2) -> bool:
 	return get_world_2d().direct_space_state.intersect_ray(query).is_empty()
 
 
-## Walls the blast reaches: the first wall along each ray of the fan (or the full circle when facing is zero).
-func _walls_in_blast(point: Vector2, radius: float, facing: Vector2) -> Array[LobangWall]:
+## Walls the blast reaches. A strip: every wall with a piece inside the strip that can be seen from the lunge path
+## (a ray from the nearest point of the path, or from where the lunge stopped, reaches that wall first). A round
+## blast: the first wall along each ray of a full circle.
+func _walls_in_blast(area: Dictionary) -> Array[LobangWall]:
 	var found: Array[LobangWall] = []
 	var space := get_world_2d().direct_space_state
-	var full_circle := facing == Vector2.ZERO
-	var rays := wall_rays * 2 if full_circle else wall_rays
-	var start := 0.0 if full_circle else facing.angle() - PI / 3.0
-	var sweep := TAU if full_circle else TAU / 3.0
-	for index in range(rays):
-		var t := float(index) / float(rays if full_circle else rays - 1)
-		var direction := Vector2.from_angle(start + sweep * t)
-		var query := PhysicsRayQueryParameters2D.create(point, point + direction * radius, 1)
-		var hit := space.intersect_ray(query)
-		if hit.is_empty():
+	var point: Vector2 = area.point
+	if area.has("radius"):
+		var radius: float = area.radius
+		for index in range(wall_rays * 2):
+			var hit := space.intersect_ray(PhysicsRayQueryParameters2D.create(point, point + Vector2.from_angle(TAU * index / (wall_rays * 2.0)) * radius, 1))
+			var wall := hit.get("collider") as LobangWall
+			if wall != null and wall.blocks() and not found.has(wall):
+				found.append(wall)
+		return found
+	var bounds := _strip_bounds(area)
+	for wall in arena.walls:
+		if not wall.alive or not wall.blocks():
 			continue
-		var wall := hit.collider as LobangWall
-		if wall != null and wall.blocks() and not found.has(wall):
-			found.append(wall)
+		for piece in wall.pieces:
+			if piece.intersects(bounds) and _strip_sees(area, wall, piece):
+				found.append(wall)
+				break
 	return found
 
 
-func _hit_walls(point: Vector2, radius: float, facing: Vector2, counts: int, layers: int) -> void:
-	for wall in _walls_in_blast(point, radius, facing):
+func _strip_bounds(area: Dictionary) -> Rect2:
+	var facing: Vector2 = area.facing
+	var point: Vector2 = area.point
+	var back: float = area.back
+	var tip: float = area.tip
+	var side: Vector2 = facing.orthogonal() * area.width * 0.5
+	var bounds := Rect2(point - facing * back + side, Vector2.ZERO)
+	for corner in [point - facing * back - side, point + facing * tip + side, point + facing * tip - side]:
+		bounds = bounds.expand(corner)
+	return bounds
+
+
+## True when some point of `piece` inside the strip can be seen from the lunge path (the first thing a ray from the
+## nearest point of the path, or from where the lunge stopped, runs into is this wall). Points every 6 px.
+func _strip_sees(area: Dictionary, wall: LobangWall, piece: Rect2) -> bool:
+	var space := get_world_2d().direct_space_state
+	var facing: Vector2 = area.facing
+	var side := facing.orthogonal()
+	var point: Vector2 = area.point
+	var back: float = area.back
+	var tip: float = area.tip
+	var half: float = area.width * 0.5 - 0.5
+	var inner := piece.grow(-0.25)
+	var columns := maxi(1, ceili(piece.size.x / 6.0))
+	var rows := maxi(1, ceili(piece.size.y / 6.0))
+	for column in range(columns):
+		for row in range(rows):
+			var sample := piece.position + Vector2((column + 0.5) * piece.size.x / columns, (row + 0.5) * piece.size.y / rows)
+			# Pull points just outside the strip into it, so a thin overlap still counts.
+			var along := clampf((sample - point).dot(facing), -back, tip)
+			var across := clampf((sample - point).dot(side), -half, half)
+			sample = point + facing * along + side * across
+			if not inner.has_point(sample):
+				continue
+			var from := point + facing * minf(along, 0.0)
+			var hit := space.intersect_ray(PhysicsRayQueryParameters2D.create(from, sample, 1))
+			if hit.get("collider") == wall:
+				return true
+	return false
+
+
+func _hit_walls(area: Dictionary, counts: int, layers: int) -> void:
+	for wall in _walls_in_blast(area):
 		if wall.kind == LobangWall.Kind.SWING:
 			_swing(wall)
 		else:
+			var point: Vector2 = area.point
 			wall.take_hit(counts, layers, point)
 
 
@@ -823,10 +964,10 @@ func _swing(wall: LobangWall) -> void:
 			loot.velocity = (Vector2(signf(away.x), 0) if vertical else Vector2(0, signf(away.y))) * 260.0
 
 
-func _hit_switch(point: Vector2, radius: float, facing: Vector2) -> void:
+func _hit_switch(area: Dictionary) -> void:
 	if switch_cooldown > 0.0 or not arena.has_switch:
 		return
-	if _in_blast(point, arena.switch_point, radius + 12.0, facing) and _clear_line(point, arena.switch_point):
+	if _reaches(area, arena.switch_point, 12.0):
 		arena.set_gates_open(not arena.gates_open)
 		switch_cooldown = 0.5
 		_visual_blast(arena.switch_point, 30.0, Color("#e8c15a"), "OPEN" if arena.gates_open else "SHUT")
@@ -844,7 +985,7 @@ func _on_rammed_player(player: LobangPlayer, other: LobangPlayer) -> void:
 	if push == Vector2.ZERO:
 		push = player.position.direction_to(other.position)
 	other.receive_bang(push * player.ram_knock, player.ram_stun, true)
-	_drop_inventory(other, Vector2.ZERO, false, 0, true)
+	_drop_inventory(other, Vector2.ZERO, false, 0, true, player)
 	player.boost_left = 0.7 * player.hit_reward
 	shake = maxf(shake, 6.0)
 	_visual_blast(other.position, 26.0, Color("#ff9759"), "RAM!")
@@ -857,15 +998,15 @@ func _on_wall_broken(wall: LobangWall, from: Vector2) -> void:
 		_drop_item(wall.center(), _breaker)
 
 
-func _launch_loose(point: Vector2, radius: float, force: float, facing: Vector2) -> void:
+func _launch_loose(area: Dictionary, force: float) -> void:
 	for loot: LobangLoot in resources.get_children():
-		if loot.carrier == null and loot.reveal_left <= 0.0 and not loot.is_queued_for_deletion() and _in_blast(point, loot.position, radius, facing) and _clear_line(point, loot.position):
-			loot.velocity = point.direction_to(loot.position) * force
+		if loot.carrier == null and loot.reveal_left <= 0.0 and not loot.is_queued_for_deletion() and _reaches(area, loot.position, 0.0 if area.has("radius") else loot_radius):
+			loot.velocity = _push_dir(area, loot.position) * force
 
 
-func _trigger_barrels(point: Vector2, radius: float, facing: Vector2) -> void:
+func _trigger_barrels(area: Dictionary) -> void:
 	for barrel: Vector2 in arena.barrels.duplicate():
-		if _in_blast(point, barrel, radius, facing) and arena.barrels.has(barrel) and _clear_line(point, barrel):
+		if arena.barrels.has(barrel) and _reaches(area, barrel, 0.0 if area.has("radius") else 10.0):
 			arena.barrels.erase(barrel)
 			arena.queue_redraw()
 			_environment_blast(barrel, barrel_radius)
@@ -874,30 +1015,34 @@ func _trigger_barrels(point: Vector2, radius: float, facing: Vector2) -> void:
 ## Barrel explosion: throws people and gold in every direction and shatters any brick or thick wall it reaches.
 func _environment_blast(point: Vector2, radius: float) -> void:
 	_visual_blast(point, radius, Color("#ff8157"), "BOOM!")
-	_launch_loose(point, radius, 480.0, Vector2.ZERO)
+	var area := _round(point, radius)
+	_launch_loose(area, 480.0)
 	for player in players:
-		if _in_blast(point, player.position, radius, Vector2.ZERO) and not banks[player.player_number - 1].contains_player(player) and _clear_line(point, player.position):
+		if _reaches(area, player.position, 0.0) and not banks[player.player_number - 1].contains_player(player):
 			if player.try_block():
 				continue
 			var impulse := point.direction_to(player.position) * 480.0
 			player.receive_bang(impulse, 0.35, true)
-			_drop_inventory(player, impulse)
-	for wall in _walls_in_blast(point, radius, Vector2.ZERO):
+			_drop_inventory(player, impulse, false, 0, false, _breaker)
+	for wall in _walls_in_blast(area):
 		if wall.kind == LobangWall.Kind.SWING:
 			_swing(wall)
 		else:
 			wall.shatter(point)
-	_trigger_barrels(point, radius, Vector2.ZERO)
+	_trigger_barrels(area)
 
 
-func _visual_blast(point: Vector2, radius: float, color: Color, caption: String, facing := Vector2.ZERO) -> LobangBang:
-	blast_shown.emit(point, radius, color, caption, facing)
+func _visual_blast(point: Vector2, radius: float, color: Color, caption: String, facing := Vector2.ZERO, beam := Vector3.ZERO) -> LobangBang:
+	blast_shown.emit(point, radius, color, caption, facing, beam)
 	var blast := BANG.instantiate() as LobangBang
 	blast.position = point
 	blast.radius = radius
 	blast.color = color
 	blast.caption = caption
 	blast.facing = facing
+	blast.beam_back = beam.x
+	blast.beam_tip = beam.y
+	blast.beam_width = beam.z
 	effects.add_child(blast)
 	shake = maxf(shake, clampf(radius / 20.0, 3.0, 10.0))
 	blast_sound.pitch_scale = lerpf(1.18, 0.8, clampf(radius / 180.0, 0.0, 1.0))

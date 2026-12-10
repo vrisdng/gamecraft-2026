@@ -1,0 +1,143 @@
+extends SceneTree
+## Straight-line BANG (user 12-09, replaces the fan) and the short pickup lock on knocked-off parts.
+## The strip runs from where the lunge started to one body radius past its planned end, bang_width wide; Heavy
+## charges slower, lunges shorter and hits wider, Agile the other way round. Knocked-off parts can't be picked up
+## at once: the one who lost them waits longest, the attacker shortest.
+
+var failures := 0
+
+
+func check(ok: bool, what: String) -> void:
+	print(("PASS " if ok else "FAIL ") + what)
+	if not ok:
+		failures += 1
+
+
+func give_gold(m, p, n: int) -> void:
+	for i in n:
+		var loot = load("res://gameplay/loot.tscn").instantiate()
+		loot.position = p.position
+		loot.origin = p.position
+		loot.reveal_left = 0.0
+		loot.refill_triggered = true
+		loot.carrier = p
+		loot.hide()
+		m.resources.add_child(loot)
+		p.inventory.append(loot)
+
+
+func clear_loot(m) -> void:
+	for c in m.resources.get_children():
+		m.resources.remove_child(c)
+		c.free()
+
+
+func shot(p, power: float) -> Dictionary:
+	return {"player": p, "point": p.position, "power": power, "perfect": false, "facing": p.facing, "left": 0.0}
+
+
+func _initialize() -> void:
+	var K := LobangCharacters.Kind
+	var m = load("res://main.tscn").instantiate()
+	root.add_child(m)
+	await process_frame
+	m.arena.level_path = "res://levels/level_1.gd"
+	m.arena.build()
+	m._on_level_built()
+	m.start_match()
+	clear_loot(m)
+	var p1 = m.players[0]
+	var p2 = m.players[1]
+	p1.is_bot = true
+	p2.is_bot = true
+
+	# 1. Per-character numbers, all charge tiers stretched with the full-charge time.
+	var expect := {K.AGILE: [1.2, 350.0, 40.0], K.BALANCED: [1.5, 280.0, 56.0], K.HEAVY: [1.9, 230.0, 80.0]}
+	for kind in expect:
+		p1.apply_kind(kind)
+		var e: Array = expect[kind]
+		var stretch: float = e[0] / 1.5
+		check(is_equal_approx(p1.full_charge_time, e[0]) and is_equal_approx(p1.perfect_start, 1.35 * stretch) and is_equal_approx(p1.overcharge_time, 2.0 * stretch),
+			"%s: full charge %.2f s, PERFECT from %.2f s, misfire at %.2f s" % [LobangCharacters.DATA[kind].name, p1.full_charge_time, p1.perfect_start, p1.overcharge_time])
+		check(absf(p1.lunge_distance(p1.full_charge_time) - e[1]) < 0.01 and is_equal_approx(p1.bang_width, e[2]),
+			"%s: full lunge %.0f px, strip %.0f px wide" % [LobangCharacters.DATA[kind].name, p1.lunge_distance(p1.full_charge_time), p1.bang_width])
+	check(absf(p1.lunge_distance(0.0) - 80.0) < 0.01, "a tap lunges 30 + 50 = 80 px")
+
+	# 2. The lunge goes exactly as far as planned (it used to overshoot ~7%).
+	p1.apply_kind(K.BALANCED)
+	p1.reset_at(Vector2(300, 760))
+	p2.reset_at(Vector2(1300, 200))
+	p1.facing = Vector2.RIGHT
+	p1.bot_press(&"charge")
+	for i in 95:
+		await physics_frame
+	var x0: float = p1.position.x
+	p1.bot_press(&"release")
+	for i in 20:
+		await physics_frame
+	check(absf(p1.position.x - x0 - 280.0) < 4.0, "Balanced full charge lunges %.0f px (planned 280)" % (p1.position.x - x0))
+
+	# 3. The strip: straight ahead hits, off to the side misses, behind the start misses.
+	for case in [["straight ahead, far end", Vector2(270, 0), true], ["beside the strip", Vector2(120, -50), false],
+			["behind", Vector2(-40, 0), false], ["just past the end", Vector2(320, 0), false]]:
+		clear_loot(m)
+		p1.apply_kind(K.BALANCED)
+		p2.apply_kind(K.BALANCED)
+		p1.reset_at(Vector2(300, 760))
+		p1.facing = Vector2.RIGHT
+		p2.reset_at(Vector2(300, 760) + case[1])
+		give_gold(m, p2, 1)
+		m._fire(shot(p1, 1.0))
+		check(p2.inventory.is_empty() == case[2], "full Balanced BANG, target %s: %s" % [case[0], "hit" if case[2] else "missed"])
+	# 4. Heavy hits wider than Agile: a target 36 px off the middle line.
+	for kind in [K.HEAVY, K.AGILE]:
+		clear_loot(m)
+		p1.apply_kind(kind)
+		p2.apply_kind(K.BALANCED)
+		p1.reset_at(Vector2(300, 760))
+		p1.facing = Vector2.RIGHT
+		p2.reset_at(Vector2(400, 724))
+		give_gold(m, p2, 1)
+		m._fire(shot(p1, 0.5))
+		var should: bool = kind == K.HEAVY
+		check(p2.inventory.is_empty() == should, "%s BANG, target 36 px off the line: %s" % [LobangCharacters.DATA[kind].name, "hit" if should else "missed"])
+	# 5. A full hit throws the target along the strip, pushed a little away from the middle line.
+	clear_loot(m)
+	p1.apply_kind(K.BALANCED)
+	p1.reset_at(Vector2(300, 760))
+	p1.facing = Vector2.RIGHT
+	p2.reset_at(Vector2(400, 740))
+	m._fire(shot(p1, 1.0))
+	var dir: Vector2 = p2.knockback.normalized()
+	check(dir.x > 0.9 and dir.y < -0.05, "knocked along the strip and a little to the side (%.2f, %.2f)" % [dir.x, dir.y])
+
+	# 6. Pickup lock: the victim waits drop_lockout, the attacker drop_lock_attacker.
+	clear_loot(m)
+	p1.apply_kind(K.BALANCED)
+	p2.apply_kind(K.BALANCED)
+	p1.reset_at(Vector2(300, 760))
+	p1.facing = Vector2.RIGHT
+	p2.reset_at(Vector2(400, 760))
+	give_gold(m, p2, 1)
+	m._fire(shot(p1, 0.1))
+	var part = m.resources.get_child(0)
+	check(is_equal_approx(part.lock_for(p2), m.drop_lockout) and is_equal_approx(part.lock_for(p1), m.drop_lock_attacker) and m.drop_lock_attacker < m.drop_lockout,
+		"knocked-off part: victim locked %.2f s, attacker %.2f s" % [part.lock_for(p2), part.lock_for(p1)])
+	part.velocity = Vector2.ZERO
+	p1.position = part.position + Vector2(5, 0)
+	p2.position = part.position - Vector2(5, 0)
+	m._step_loot(0.1)
+	check(part.carrier == null, "nobody can take it in the first 0.1 s, even standing on it")
+	m._step_loot(0.2)
+	check(part.carrier == p1, "the attacker can take it after %.2f s" % m.drop_lock_attacker)
+	# Nobody knocked it off (a misfire): the other player waits drop_lock_others.
+	clear_loot(m)
+	p1.reset_at(Vector2(300, 760))
+	p2.reset_at(Vector2(330, 760))
+	give_gold(m, p1, 1)
+	m._drop_inventory(p1, Vector2.ZERO)
+	part = m.resources.get_child(0)
+	check(is_equal_approx(part.lock_for(p1), m.drop_lockout) and is_equal_approx(part.lock_for(p2), m.drop_lock_others), "misfire drop: own lock %.2f s, the other player %.2f s" % [part.lock_for(p1), part.lock_for(p2)])
+
+	print("FAILURES: %d" % failures)
+	quit(failures)

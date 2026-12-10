@@ -265,7 +265,7 @@ func _client_message(packet: Dictionary) -> void:
 				game.ui.show_victory(game.players[winner])
 				game.ui.instructions.text = "BLUE  %d   /   %d  ORANGE\nBoth players must choose Rematch." % game.scores
 		"blast":
-			game._visual_blast(packet.point, packet.radius, packet.color, packet.caption, packet.facing)
+			game._visual_blast(packet.point, packet.radius, packet.color, packet.caption, packet.facing, packet.get("beam", Vector3.ZERO))
 		"error":
 			leave_room(packet.message)
 
@@ -299,8 +299,8 @@ func leave_room(message := "") -> void:
 		menu.set_status(message, false)
 
 
-func _broadcast_blast(point: Vector2, radius: float, color: Color, caption: String, facing: Vector2) -> void:
-	_broadcast({"type": "blast", "point": point, "radius": radius, "color": color, "caption": caption, "facing": facing})
+func _broadcast_blast(point: Vector2, radius: float, color: Color, caption: String, facing: Vector2, beam: Vector3) -> void:
+	_broadcast({"type": "blast", "point": point, "radius": radius, "color": color, "caption": caption, "facing": facing, "beam": beam})
 
 
 func _broadcast(packet: Dictionary) -> void:

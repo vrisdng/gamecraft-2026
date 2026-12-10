@@ -103,7 +103,7 @@ func _exit_tree() -> void:
 
 func show_victory(player: LobangPlayer) -> void:
 	victory = true
-	title.text = "%s wins!" % ("Blue" if player.player_number == 1 else "Orange")
+	title.text = "%s rocket lifts off!" % ("Blue" if player.player_number == 1 else "Orange")
 	title.modulate = player.team_color
 	button.text = "Rematch"
 	secondary_button.text = "Main menu" if online_slot < 0 else "Leave room"
@@ -145,7 +145,7 @@ func _draw() -> void:
 	var font := ThemeDB.fallback_font
 	# Layout for the 1280 x 720 screen (12-08): HUD on top, field 70-630, control cards at the bottom.
 	draw_string(font, Vector2(540, 36), "L O B A N G !", HORIZONTAL_ALIGNMENT_CENTER, 200, 26, Color("#ffcf59"))
-	draw_string(font, Vector2(540, 57), "FIRST TO %d" % target_score, HORIZONTAL_ALIGNMENT_CENTER, 200, 13, Color("#b0bfd0"))
+	draw_string(font, Vector2(540, 57), "ROCKET: %d PARTS" % target_score, HORIZONTAL_ALIGNMENT_CENTER, 200, 13, Color("#b0bfd0"))
 	if online_slot < 0:
 		draw_string(font, Vector2(420, 36), "[P] Pause", HORIZONTAL_ALIGNMENT_CENTER, 112, 15, PLAY_MENU.MUTED)
 		if players[0].mouse_controls:

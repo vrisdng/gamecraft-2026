@@ -1,8 +1,9 @@
 class_name LobangPlayer
 extends CharacterBody2D
 
-## Hold BANG to charge, then release to lunge and blast in the aimed direction.
-## Charging slows you down more the longer you hold; the lunge gives that distance back (see lunge_distance()).
+## Hold BANG to charge, then release to lunge in the aimed direction. The BANG is a straight strip (user 12-09, it
+## replaces the fan): from where the lunge started to radius_at(power) past where it stopped, bang_width wide.
+## Charging slows you down; how far the lunge goes is lunge_distance().
 
 signal detonated(player: LobangPlayer, power: float, overcharged: bool, perfect: bool, facing: Vector2)
 ## The heavy character's lunge ran into a brick wall or crate (match breaks it).
@@ -23,11 +24,19 @@ signal shield_blocked(player: LobangPlayer)
 @export var strip_boost := 1.5
 
 @export_group("BANG")
-@export var min_radius := 65.0
-@export var max_radius := 180.0
-@export var fan_angle := TAU / 3.0
-@export var full_charge_time := 1.5
-@export var overcharge_time := 2.0
+## The BANG's reach on top of the dash: tip_min for a tap, growing to tip_max at full (radius_at()).
+## dash_to_end on (user 12-09, hit lab): the lunge carries you all the way, dash + reach, and the strip runs from
+## where the lunge started to one body radius past where it stopped. Off: the lunge is only the dash and the strip
+## reaches tip past where it stopped. The strip is as wide as the character's bang_width (characters.gd).
+@export var dash_to_end := true
+@export var tip_min := 50.0
+@export var tip_max := 130.0
+## Sideways part of the push: the target flies along the strip, plus this much away from its middle line.
+@export var side_push := 0.3
+## Charge timings for a 1.5 s full charge (Balanced). Each character stretches all of them by its charge_time / 1.5,
+## like the hit lab does: base_overcharge_time, base_perfect_start and base_perfect_window below.
+@export var base_charge_time := 1.5
+@export var base_overcharge_time := 2.0
 @export var medium_power := 0.28
 @export var min_knockback := 250.0
 @export var max_knockback := 650.0
@@ -36,12 +45,13 @@ signal shield_blocked(player: LobangPlayer)
 @export var hit_stun_duration := 0.35
 @export var self_stun_duration := 0.75
 ## PERFECT is a short zone just before full charge.
-@export var perfect_start := 1.35
-@export var perfect_window := 0.1
+@export var base_perfect_start := 1.35
+@export var base_perfect_window := 0.1
 @export var cancel_cooldown := 0.45
 
 @export_group("Lunge")
-## Every BANG lunges at least this far.
+## Every BANG lunges at least this far. Charging adds the rest up to the character's dash_full, growing with the
+## square of the charge (lunge_distance()).
 @export var lunge_base := 30.0
 @export var lunge_duration := 0.14
 ## Heavy only (user 12-08: the big one gets more out of ramming). Starting numbers.
@@ -69,6 +79,17 @@ var rams := false
 var hit_force := 1.0
 var hit_reward := 1.0
 var light_hit_drop := 0
+## Per character (characters.gd), stretched timings included. See the BANG group above.
+var full_charge_time := 1.5
+var overcharge_time := 2.0
+var perfect_start := 1.35
+var perfect_window := 0.1
+var dash_full := 150.0
+var bang_width := 56.0
+## Where the current (or last) lunge started, and how far it was meant to go: the BANG strip runs from there to the
+## planned end (plus strip_reach), even if a wall or hatch stopped the lunge short (walls still block the hit).
+var lunge_from := Vector2.ZERO
+var lunge_planned := 0.0
 var strip_dir := Vector2.ZERO
 ## Set by the match (arena.pit_at). A lunge stops at a pit's edge instead of carrying you in.
 var pit_check: Callable
@@ -152,6 +173,13 @@ func apply_kind(new_kind: int) -> void:
 	hit_force = data.get("hit_force", 1.0)
 	hit_reward = data.get("hit_reward", 1.0)
 	light_hit_drop = data.get("light_hit_drop", 0)
+	full_charge_time = data.get("charge_time", base_charge_time)
+	var stretch := full_charge_time / base_charge_time
+	overcharge_time = base_overcharge_time * stretch
+	perfect_start = base_perfect_start * stretch
+	perfect_window = base_perfect_window * stretch
+	dash_full = data.get("dash_full", 150.0)
+	bang_width = data.get("bang_width", 56.0)
 	var circle := CircleShape2D.new()
 	circle.radius = body_radius
 	$CollisionShape2D.shape = circle
@@ -189,6 +217,8 @@ func bot_press(action: StringName, aim := Vector2.INF) -> void:
 
 func reset_at(spawn_position: Vector2) -> void:
 	position = spawn_position
+	lunge_from = spawn_position
+	lunge_planned = 0.0
 	velocity = Vector2.ZERO
 	knockback = Vector2.ZERO
 	inventory.clear()
@@ -243,15 +273,30 @@ func in_perfect(t: float = -1.0) -> bool:
 	return t >= perfect_start and t < perfect_start + perfect_window
 
 
+## How far the BANG strip reaches past the point where the lunge stops (the name is from the old round blast;
+## bots and the art skin still call it).
 func radius_at(power: float) -> float:
-	return lerpf(min_radius, max_radius, power)
+	return lerpf(tip_min, tip_max, clampf(power, 0.0, 1.0))
 
 
-## Distance the charge slowdown cost you (compared with walking at full speed), plus lunge_base.
+## lunge_base, plus the rest of dash_full growing with the square of the charge, plus the reach (dash_to_end).
 ## Capped at full charge, so holding a full charge longer does not grow the lunge.
 func lunge_distance(held: float) -> float:
-	var t := minf(held, full_charge_time)
-	return lunge_base + move_speed * (1.0 - full_charge_speed_scale) * t * t / (2.0 * full_charge_time)
+	var power := clampf(held / maxf(full_charge_time, 0.01), 0.0, 1.0)
+	var dash := lunge_base + maxf(dash_full - lunge_base, 0.0) * power * power
+	return dash + (radius_at(power) if dash_to_end else 0.0)
+
+
+## How far the strip runs past the point where the lunge stops. With dash_to_end, one body radius (plus a pixel so
+## someone you ran into always counts).
+func strip_reach(power: float) -> float:
+	return body_radius + 1.0 if dash_to_end else radius_at(power)
+
+
+## True when a BANG released now, straight ahead, would reach a body at `target` sideways (bots use it to aim).
+func lined_up(target: Vector2, target_radius: float) -> bool:
+	var local := target - position
+	return local.dot(facing) > 0.0 and absf(local.dot(facing.orthogonal())) <= bang_width * 0.5 + target_radius * 0.7
 
 
 func current_speed() -> float:
@@ -341,12 +386,15 @@ func step(delta: float) -> void:
 	velocity = knockback
 	var lunging := lunge_left > 0.0
 	if lunging:
+		# The last frame only moves for the time left, so the lunge goes exactly lunge_distance (it used to go ~7%
+		# further; fixed 12-09 together with the hit lab).
+		var share := minf(lunge_left, delta) / maxf(delta, 0.0001)
 		lunge_left = maxf(0.0, lunge_left - delta)
 		# The lunge can't take you over or into a pit: it ends at the edge and the blast goes off there.
-		if pit_check.is_valid() and not pit_check.call(position) and pit_check.call(position + (velocity + lunge_velocity) * delta):
+		if pit_check.is_valid() and not pit_check.call(position) and pit_check.call(position + (velocity + lunge_velocity * share) * delta):
 			lunge_left = 0.0
 		else:
-			velocity += lunge_velocity
+			velocity += lunge_velocity * share
 	elif stun_left == 0.0:
 		velocity += movement * speed
 	move_and_slide()
@@ -417,47 +465,59 @@ func _release() -> void:
 	_queued_shot = {"power": power, "perfect": perfect, "facing": facing}
 	interrupt_charge()
 	cooldown_left = cooldown_duration * (0.65 if perfect else 1.0)
+	lunge_from = position
+	lunge_planned = distance
 	lunge_left = lunge_duration
 	lunge_velocity = facing * distance / lunge_duration
 	_rammed_someone = false
 
 
-## FULL item: the press itself fires a full BANG (no charging, so the lunge is only lunge_base).
+## FULL item: the press itself fires a full BANG (no charging, so the lunge skips the dash part: lunge_base plus
+## the full reach with dash_to_end, otherwise lunge_base only).
 func _release_full() -> void:
 	full_ready = false
 	_queued_shot = {"power": 1.0, "perfect": false, "facing": facing}
 	cooldown_left = cooldown_duration
+	lunge_from = position
+	lunge_planned = lunge_base + (radius_at(1.0) if dash_to_end else 0.0)
 	lunge_left = lunge_duration
-	lunge_velocity = facing * lunge_base / lunge_duration
+	lunge_velocity = facing * lunge_planned / lunge_duration
 	_rammed_someone = false
 
 
 func _misfire() -> void:
 	interrupt_charge()
+	lunge_from = position
+	lunge_planned = 0.0
 	cooldown_left = cooldown_duration
 	stun_left = self_stun_duration
 	detonated.emit(self, 1.0, true, false, facing)
 
 
-## Show the current charge radius around the player while they aim.
+## Show the strip the BANG would hit if released now, drawn as an arrow (user 12-09, same as the hit lab): the
+## shaft is bang_width wide, the head 1.6 x that, and its point is the far end of the strip. The hit itself is still
+## the plain strip. The small chevron marks where the lunge stops.
 func draw_bang_preview(canvas: CanvasItem, center: Vector2, draw_scale: float) -> void:
-	var radius := radius_at(charge_fraction()) * draw_scale
-	var start := facing.angle() - fan_angle * 0.5
-	const ARC_STEPS := 32
-	var sector := PackedVector2Array([center])
-	for index in range(ARC_STEPS + 1):
-		var angle := start + fan_angle * float(index) / ARC_STEPS
-		sector.append(center + Vector2.from_angle(angle) * radius)
+	var dash := lunge_distance(charge_time) * draw_scale
+	var length := dash + strip_reach(charge_fraction()) * draw_scale
+	var width := bang_width * draw_scale
+	var head := minf(0.75 * width, length * 0.45)
+	var side := facing.orthogonal()
+	var neck := center + facing * (length - head)
+	var tip := center + facing * length
+	var arrow := PackedVector2Array([
+		center + side * width * 0.5, neck + side * width * 0.5, neck + side * width * 0.8, tip,
+		neck - side * width * 0.8, neck - side * width * 0.5, center - side * width * 0.5])
 	var accent := team_color.lightened(0.25)
-	canvas.draw_colored_polygon(sector, Color(team_color, 0.26))
-	sector.append(center)
-	canvas.draw_polyline(sector, Color("#101722", 0.85), 5.0 * draw_scale, true)
-	canvas.draw_dashed_line(center, sector[1], accent, 2.5 * draw_scale, 9.0 * draw_scale, true, true)
-	canvas.draw_dashed_line(center, sector[sector.size() - 2], accent, 2.5 * draw_scale, 9.0 * draw_scale, true, true)
-	for index in range(0, ARC_STEPS, 4):
-		var dash_start := start + fan_angle * float(index) / ARC_STEPS
-		var dash_end := dash_start + fan_angle * 2.5 / ARC_STEPS
-		canvas.draw_arc(center, radius, dash_start, dash_end, 5, accent, 2.5 * draw_scale, true)
+	canvas.draw_colored_polygon(arrow, Color(team_color, 0.26))
+	var outline := arrow.duplicate()
+	outline.append(arrow[0])
+	canvas.draw_polyline(outline, Color("#101722", 0.85), 5.0 * draw_scale, true)
+	for index in range(outline.size() - 1):
+		canvas.draw_dashed_line(outline[index], outline[index + 1], accent, 2.5 * draw_scale, 9.0 * draw_scale, true, true)
+	var stop := center + facing * dash
+	var mark := 7.0 * draw_scale
+	canvas.draw_polyline(PackedVector2Array([stop - facing * mark + side * mark, stop, stop - facing * mark - side * mark]), accent, 2.5 * draw_scale, true)
 
 
 func draw_facing_arrow(canvas: CanvasItem, center: Vector2, draw_scale: float) -> void:
@@ -492,9 +552,7 @@ func _draw() -> void:
 	var top := -r - (46 if charging else 18)
 	var gold_count := inventory.size() if replica_gold < 0 else replica_gold
 	for index in range(gold_count):
-		var gold := Rect2(-8 * gold_count + index * 16, top - 13, 13, 13)
-		draw_rect(gold, Color("#ffcf59"))
-		draw_rect(gold, Color("#fff0a6"), false, 1)
+		LobangLoot.draw_wreck(self, Vector2(-8 * gold_count + index * 16 + 6.5, top - 6.5), 0.6)
 	if stun_left > 0:
 		draw_string(font, Vector2(-6, -r - 4), "✦", HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color("#fff0a6"))
 	_draw_items(font, r)

@@ -21,7 +21,7 @@ func capture() -> Dictionary:
 	var loot: Array = []
 	for gold: LobangLoot in game.resources.get_children():
 		if gold.carrier == null and not gold.is_queued_for_deletion():
-			loot.append([gold.position, gold.reveal_left, gold.final_gold])
+			loot.append([gold.position, gold.reveal_left, gold.final_gold, gold.locks, gold.lock_totals])
 	var items: Array = []
 	for item: LobangItem in game.items.get_children():
 		if not item.is_queued_for_deletion():
@@ -83,6 +83,9 @@ func apply(state: Dictionary) -> void:
 		gold.position = values[0]
 		gold.reveal_left = values[1]
 		gold.final_gold = values[2]
+		if values.size() > 4:
+			gold.locks = values[3]
+			gold.lock_totals = values[4]
 		gold.queue_redraw()
 	_trim(game.resources, state.loot.size())
 	for index in range(state.items.size()):

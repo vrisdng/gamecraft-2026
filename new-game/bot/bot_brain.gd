@@ -264,7 +264,7 @@ func _available_gold() -> Array:
 	for loot in m.resources.get_children():
 		if loot.is_queued_for_deletion() or loot.carrier != null:
 			continue
-		if loot.blocked_player == player and loot.lock_left > 0.3:
+		if loot.lock_for(player) > 0.3:
 			continue
 		if loot.reveal_left > 1.5:
 			continue
@@ -441,7 +441,7 @@ func _fight(delta: float, move: Vector2) -> Vector2:
 		return move
 	# A FULL item is waiting: one press is a full BANG at once, so save it for a carrier inside full range.
 	if "full_ready" in player and player.full_ready:
-		if clear and opp_n > 0 and dist < player.radius_at(1.0) * 0.85 + opponent.body_radius and player.facing.dot(to_opp.normalized()) > 0.8:
+		if clear and opp_n > 0 and dist < player.radius_at(1.0) * 0.85 + opponent.body_radius and player.lined_up(opponent.position, opponent.body_radius):
 			_press(&"charge")
 			return to_opp.normalized()
 		if opp_n > 0 and dist < 260.0:
@@ -462,7 +462,8 @@ func _fight(delta: float, move: Vector2) -> Vector2:
 		var face := to_opp.normalized()
 		if dist < tap_reach:
 			_in_reach += delta
-			if _in_reach >= style.reaction and player.facing.dot(face) > 0.8:
+			# The BANG is a straight strip now (12-09): it has to be lined up, not just roughly facing.
+			if _in_reach >= style.reaction and player.lined_up(opponent.position, opponent.body_radius):
 				_tap()
 				_in_reach = 0.0
 		return face

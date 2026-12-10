@@ -140,6 +140,9 @@ func _initialize() -> void:
 	p1.detonated.connect(shots)
 	p2.detonated.connect(shots)
 	var start_gap: float = p1.position.distance_to(p2.position)
+	# Straight-line BANG (12-09): the strip covers the planned lunge, released from where they stand.
+	p1.lunge_planned = p1.lunge_distance(p1.full_charge_time)
+	p2.lunge_planned = p2.lunge_distance(p2.full_charge_time)
 	m._on_detonated(p1, 1.0, false, false, Vector2.RIGHT)
 	m._on_detonated(p2, 1.0, false, false, Vector2.LEFT)
 	for i in 30:
@@ -153,6 +156,8 @@ func _initialize() -> void:
 	p1.reset_at(Vector2(500, 760))
 	p2.reset_at(Vector2(560, 760))
 	m.pending.clear()
+	p1.lunge_planned = p1.lunge_distance(0.1 * p1.full_charge_time)
+	p2.lunge_planned = p2.lunge_distance(0.1 * p2.full_charge_time)
 	m._on_detonated(p1, 0.1, false, false, Vector2.RIGHT)
 	m._on_detonated(p2, 0.1, false, false, Vector2.LEFT)
 	for i in 30:

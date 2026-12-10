@@ -1,8 +1,19 @@
 class_name LobangLoot
 extends Area2D
 
+## Who lost it last (knocked off, misfire, barrel).
 var blocked_player: LobangPlayer
-var lock_left := 0.0
+## Seconds before each player (index player_number - 1) may pick it up, and the full times for the countdown rings
+## (user 12-09: knocked-off parts sometimes landed at someone's feet and were gone at once). The match sets them.
+var locks := PackedFloat32Array([0.0, 0.0])
+var lock_totals := PackedFloat32Array([0.0, 0.0])
+## The lock of the one who lost it (older code reads and sets this).
+var lock_left: float:
+	get:
+		return lock_for(blocked_player) if blocked_player != null else 0.0
+	set(value):
+		if blocked_player != null:
+			locks[blocked_player.player_number - 1] = value
 var carrier: LobangPlayer
 var velocity := Vector2.ZERO
 var final_gold := false
@@ -15,18 +26,69 @@ var refill_triggered := false
 
 ## How close a player's centre has to be to pick it up.
 const REACH := 28.0
+## Graybox placeholder for a piece of spaceship wreckage (12-09: it replaces the gold): a torn hull panel with a
+## stripe and rivets, so it reads as a machine part and not a rock. Also used, scaled down, over a carrier's head.
+## Ring colours for the lock countdown: blue player, orange player (graybox team colours).
+const LOCK_COLORS := [Color("#61bfff"), Color(1, 0.592, 0.349)]
+const WRECK := [Vector2(-11, -4), Vector2(-4, -11), Vector2(3, -8), Vector2(8, -10), Vector2(11, -1), Vector2(6, 9), Vector2(-3, 11), Vector2(-10, 5)]
 
 
 func can_pick_up(player: LobangPlayer) -> bool:
-	return reveal_left <= 0.0 and (player != blocked_player or lock_left <= 0.0) and player.position.distance_squared_to(position) <= REACH * REACH
+	return reveal_left <= 0.0 and lock_for(player) <= 0.0 and player.position.distance_squared_to(position) <= REACH * REACH
+
+
+func lock_for(player: LobangPlayer) -> float:
+	var index := player.player_number - 1
+	return locks[index] if index >= 0 and index < locks.size() else 0.0
+
+
+func lock_player(index: int, seconds: float) -> void:
+	locks[index] = seconds
+	lock_totals[index] = seconds
+
+
+func tick_locks(delta: float) -> void:
+	for index in range(locks.size()):
+		locks[index] = maxf(0.0, locks[index] - delta)
+
+
+func locked() -> bool:
+	for left in locks:
+		if left > 0.0:
+			return true
+	return false
 
 
 func _draw() -> void:
 	if reveal_left > 0.0:
-		var color := Color("#fff5ad") if final_gold else Color("#ffcd53")
+		var color := Color("#fff5ad") if final_gold else Color("#d7e0ea")
 		draw_arc(Vector2.ZERO, 14 + 10 * reveal_left, 0, TAU, 32, Color(color, 0.5 + 0.5 * absf(sin(reveal_left * 22))), 3, true)
 		return
 	if final_gold:
-		draw_circle(Vector2.ZERO, 16, Color("#fff5ad"), false, 2, true)
-	draw_rect(Rect2(-9, -10, 18, 18), Color("#ffcd53"))
-	draw_rect(Rect2(-5, -6, 10, 10), Color("#fff0a6"), false, 2)
+		draw_circle(Vector2.ZERO, 17, Color("#fff5ad"), false, 2, true)
+	# Locked: the part blinks, and a ring per player who can't take it yet runs down in their colour.
+	self_modulate.a = 1.0
+	if locked():
+		var slowest := 0.0
+		for left in locks:
+			slowest = maxf(slowest, left)
+		self_modulate.a = 0.45 + 0.55 * absf(cos(slowest * 11.0))
+		for index in range(locks.size()):
+			if locks[index] <= 0.0:
+				continue
+			var share := locks[index] / maxf(lock_totals[index], 0.01)
+			draw_arc(Vector2.ZERO, 17.0 + 5.0 * index, -PI / 2.0, -PI / 2.0 + TAU * share, 24, LOCK_COLORS[index % LOCK_COLORS.size()], 3.0, true)
+	draw_wreck(self, Vector2.ZERO, 1.0)
+
+
+static func draw_wreck(canvas: CanvasItem, at: Vector2, size: float) -> void:
+	var points := PackedVector2Array()
+	for point: Vector2 in WRECK:
+		points.append(at + point * size)
+	var closed := points.duplicate()
+	closed.append(points[0])
+	canvas.draw_colored_polygon(points, Color("#d7e0ea"))
+	canvas.draw_line(at + Vector2(-9, 2) * size, at + Vector2(4, -9) * size, Color("#ff9f43"), 3.0 * size)
+	canvas.draw_polyline(closed, Color("#4f5e70"), maxf(1.0, 2.0 * size), true)
+	for rivet in [Vector2(-5, 6), Vector2(5, 4)]:
+		canvas.draw_circle(at + rivet * size, maxf(1.0, 1.6 * size), Color("#4f5e70"))

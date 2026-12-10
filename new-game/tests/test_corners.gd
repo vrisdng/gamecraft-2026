@@ -235,7 +235,13 @@ func _initialize() -> void:
 	var adoor = a.corner_doors[2]
 	put(m.players[0], Vector2(700, 204))
 	press("p1_right", true)
-	await frames(16)
+	# 12-09 straight-line BANG: from straight above, the door's own hinge post hides it, so the runner has to be a
+	# little past the hinge (x about 786-796 for Agile, the belt adds ~6 px before the tap lands) to reach the door's
+	# open side with a tap down. Run until x 779 instead of a fixed 16 frames (running speed varies between runs).
+	for i in range(40):
+		if m.players[0].position.x >= 779.0:
+			break
+		await frames(1)
 	release_all()
 	var from_at: Vector2 = m.players[0].position
 	await tap("p1_down")
@@ -271,7 +277,13 @@ func _initialize() -> void:
 	await fresh(K.AGILE)
 	put(m.players[0], Vector2(700, 204))
 	press("p1_right", true)
-	await frames(16)
+	# 12-09 straight-line BANG: from straight above, the door's own hinge post hides it, so the runner has to be a
+	# little past the hinge (x about 786-796 for Agile, the belt adds ~6 px before the tap lands) to reach the door's
+	# open side with a tap down. Run until x 779 instead of a fixed 16 frames (running speed varies between runs).
+	for i in range(40):
+		if m.players[0].position.x >= 779.0:
+			break
+		await frames(1)
 	release_all()
 	await tap("p1_down")
 	check(int(a.corner_doors[2].index) == 0, "the alley door is swung across the express lane")
@@ -429,7 +441,7 @@ func _initialize() -> void:
 	var before: int = int(door.index)
 	put(m.players[0], Vector2(344, 200))
 	put(m.players[1], Vector2(236, 260))
-	m._trigger_barrels(Vector2(404, 292), 10.0, Vector2.ZERO)
+	m._trigger_barrels(m._round(Vector2(404, 292), 10.0))
 	await frames(1)
 	check(not a.barrels.has(Vector2(404, 292)) and hw2.alive and kw.alive, "the NW barrel goes off and breaks no home wall")
 	check(m.players[0].stun_left > 0.0 and m.players[1].stun_left == 0.0, "it catches someone on the east bridge, not someone inside the vault")

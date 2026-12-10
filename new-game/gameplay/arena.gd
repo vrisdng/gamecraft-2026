@@ -571,7 +571,7 @@ func _draw() -> void:
 	for gold_court in courts:
 		draw_rect(gold_court, Color("#28261f"))
 		draw_rect(gold_court, Color("#4a3b26"), false, 2)
-		_label(font, Vector2(gold_court.get_center().x, gold_court.position.y + 6), "GOLD", Color("#6b5634"))
+		_label(font, Vector2(gold_court.get_center().x, gold_court.position.y + 6), "WRECK", Color("#6b5634"))
 	# Room names, so playtesters can talk about places.
 	for entry in labels:
 		_label(font, entry[0], entry[1], Color("#3e4e63"))

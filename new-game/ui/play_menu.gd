@@ -15,11 +15,13 @@ const SURFACE := Color("#18232e")
 const BORDER := Color("#415061")
 const MODE_NAMES := ["", "Shared-screen Play (beta)", "PvE", "PvP (online)"]
 const MAP_NOTES := {
-	"level_3_four_corners.gd": "Four gold vaults around two central banks.",
-	"level_2_back_to_back.gd": "Central banks with gold at opposite ends.",
+	"level_3_four_corners.gd": "Four wreck sites around two central bases.",
+	"level_2_back_to_back.gd": "Central bases with wreckage at opposite ends.",
 	"level_1_wide.gd": "Wide lanes, corner doors and serving hatches.",
-	"level_1.gd": "The original house with banks at opposite ends.",
+	"level_1.gd": "The original house with bases at opposite ends.",
 }
+## Rocket sizes to pick from in local play (12-09: the person wants to try 3 and 5).
+const ROCKET_PARTS := [3, 4, 5]
 const CLASS_NOTES := ["Fast and small enough to slip through narrow gaps.", "An all-rounder who can break brick walls.", "Slow but hard to knock back. Can ram through brick."]
 const PORTRAITS := [
 	[preload("res://art/img/agile_blue_idle_32x32_2f.png"), preload("res://art/img/mid_blue_idle_32x32_2f.png"), preload("res://art/img/heavyA_blue_idle_32x32_2f.png")],
@@ -83,7 +85,7 @@ func _build_home() -> void:
 	_add_portrait(logo, 0, LobangCharacters.Kind.AGILE, 110)
 	logo.add_child(label("LOBANG!", 82, GOLD))
 	_add_portrait(logo, 1, LobangCharacters.Kind.HEAVY, 110)
-	var objective := label("Grab the gold. First to bank %d wins." % target_score, 24, MUTED)
+	var objective := label("Grab the wreckage. First to build a %d-part rocket wins." % target_score, 24, MUTED)
 	objective.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	content.add_child(objective)
 	var divider := Control.new()
@@ -149,6 +151,20 @@ func _build_setup() -> void:
 	map_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	maps.add_child(map_note)
 	_select_map(map_paths[mode])
+	if mode != Mode.PVP:
+		maps.add_child(label("Rocket parts to win", 19, INK))
+		var parts_row := HBoxContainer.new()
+		parts_row.add_theme_constant_override("separation", 7)
+		maps.add_child(parts_row)
+		for parts: int in ROCKET_PARTS:
+			var option := make_button(str(parts))
+			option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			parts_row.add_child(option)
+			option.pressed.connect(func() -> void:
+				target_score = parts
+				_show_parts(parts_row)
+			)
+		_show_parts(parts_row)
 
 	var roster := section(columns)
 	roster.add_child(label("Characters" if mode != Mode.PVP else "Your character", 25, INK))
@@ -228,6 +244,11 @@ func _submit() -> void:
 		online_requested.emit(map_paths[mode], character_picks[mode][0])
 	else:
 		local_requested.emit(mode == Mode.PVE, map_paths[mode], character_picks[mode], shared_bots)
+
+
+func _show_parts(row: HBoxContainer) -> void:
+	for index in range(row.get_child_count()):
+		style_button(row.get_child(index), GOLD, ROCKET_PARTS[index] == target_score)
 
 
 func _select_map(path: String) -> void:

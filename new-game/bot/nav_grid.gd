@@ -15,6 +15,8 @@ var radius := 14.0
 ## Cell -> the LobangWall that sits there (only breakable walls this bot can break).
 var wall_at: Dictionary = {}
 var signature := ""
+
+
 ## Cells that never change during a match (floor edges, speed strips, pits), per map and body radius. They used to be
 ## worked out again on every wall change, about 60 ms per grid with up to four grids at once: a visible hitch right
 ## after a BANG broke or chipped a wall (user 12-09). The result is the same.

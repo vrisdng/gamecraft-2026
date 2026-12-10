@@ -72,7 +72,7 @@ position = Vector2(104, 423)
 [node name="OrangeBase" parent="World/Arena" instance=ExtResource("3")]
 position = Vector2(1328, 423)
 team_color = Color(1, 0.592, 0.349, 1)
-bank_label = "ORANGE BANK"
+bank_label = "ORANGE BASE"
 
 [node name="Resources" type="Node2D" parent="World"]
 

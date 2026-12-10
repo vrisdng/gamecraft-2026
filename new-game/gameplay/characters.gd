@@ -10,6 +10,10 @@ extends RefCounted
 ## light_hit_drop: how many gold pieces a tap or medium BANG knocks loose (0 = all). Full and PERFECT always knock all loose.
 ## Heavy slowed 12-08 (user: still too fast): empty 185 -> 170, carrying 124 -> 110, so with 1, 2 or 3 pieces it is now
 ## a little slower than Balanced (110 / 99 / 89 against 142 / 114 / 91).
+## Straight-line BANG (user 12-09): charge_time is how long a full charge takes (every charge tier stretches with it),
+## dash_full how far a full charge lunges, bang_width how wide the strip it hits is. Balanced is the baseline; Heavy
+## charges slower, lunges shorter and hits wider; Agile charges faster, lunges further and hits narrower. Same numbers
+## as the hit lab's line defaults (12-09).
 
 enum Kind { AGILE, BALANCED, HEAVY }
 
@@ -19,16 +23,19 @@ const DATA := {
 	Kind.AGILE: {
 		"name": "AGILE", "radius": 9.0, "move_speed": 235.0, "carry_speed": 142.0, "carry_factor": 0.7,
 		"knock_distance": 1.3, "wall_layers": 0, "rams": false, "hit_force": 1.0, "hit_reward": 1.0,
+		"charge_time": 1.2, "dash_full": 220.0, "bang_width": 40.0,
 		"blurb": "Fits through slits. Fast, fragile, can't break any wall.",
 	},
 	Kind.BALANCED: {
 		"name": "BALANCED", "radius": 14.0, "move_speed": 215.0, "carry_speed": 142.0, "carry_factor": 0.8,
 		"knock_distance": 1.0, "wall_layers": 1, "rams": false, "hit_force": 1.0, "hit_reward": 1.0,
+		"charge_time": 1.5, "dash_full": 150.0, "bang_width": 56.0,
 		"blurb": "No slits. Breaks brick, one layer of a thick wall per hit.",
 	},
 	Kind.HEAVY: {
 		"name": "HEAVY", "radius": 19.0, "move_speed": 170.0, "carry_speed": 110.0, "carry_factor": 0.9,
 		"knock_distance": 0.7, "wall_layers": 3, "rams": true, "hit_force": 1.4, "hit_reward": 1.5, "light_hit_drop": 1,
+		"charge_time": 1.9, "dash_full": 100.0, "bang_width": 80.0,
 		"blurb": "Slow, carries well, hits hardest. Breaks a thick wall in one hit, lunges through brick and people.",
 	},
 }
