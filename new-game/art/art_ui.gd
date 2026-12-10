@@ -40,12 +40,12 @@ const TIPS := [
 	"WET CEMENT BREAKS ON ANY HIT, EVEN AGILE'S.",
 	"CEMENT LEFT ALONE HARDENS. COUNT THE HOOPS.",
 	"LET GO IN THE CYAN ZONE FOR A PERFECT HIT.",
-	"MORE GOLD ON YOUR BACK = SLOWER.",
+	"MORE PARTS ON YOUR BACK = SLOWER.",
 	"AGILE SQUEEZES THROUGH THE BARRED SLITS.",
 	"HOLD TOO LONG AND YOUR BANG BLOWS UP ON YOU.",
 	"BREAK A CRATE FOR AN ITEM.",
 ]
-const INTENTS := {"GET GOLD": "GOLD", "MORE GOLD": "MORE GOLD", "HOME": "CARRY HOME", "WAIT": "WAITING", "GET ITEM": "AN ITEM", "BREAK CRATE": "A CRATE", "IDLE": "THINKING"}
+const INTENTS := {"GET GOLD": "PARTS", "MORE GOLD": "MORE PARTS", "HOME": "CARRY HOME", "WAIT": "WAITING", "GET ITEM": "AN ITEM", "BREAK CRATE": "A CRATE", "IDLE": "THINKING"}
 
 enum Screen { MAIN, LOBBY, ONLINE, PLAY, PAUSE, RESULTS, SETTINGS, HOWTO }
 
@@ -197,20 +197,39 @@ func _step_match(_delta: float) -> void:
 			_go(Screen.ONLINE)
 			return
 		if online.shown_winner >= 0 and screen == Screen.PLAY:
+			if _hold_for_liftoff(_delta):
+				return
 			_winner = online.shown_winner
 			_show_results()
 			return
 	elif screen == Screen.PLAY and not m.playing and m.ui.victory:
+		if _hold_for_liftoff(_delta):
+			return
 		_winner = 0 if String(m.ui.title.text).begins_with("Blue") else 1
 		_show_results()
 		return
 	# Banners from score changes (works for local and online).
 	for i in 2:
 		if m.scores[i] > _last_scores[i]:
-			_show_banner("match_point" if m.scores[i] == m.target_score - 1 else "gold")
+			# Space cast (v3.1): wreckage, not gold ("PART!"), and the band moves off the homes (_banner_y).
+			_show_banner("match_point" if m.scores[i] == m.target_score - 1 else ("part" if SpaceCast.on else "gold"))
 	_last_scores.assign(m.scores)
 	if int(_clock / 7.0) != _tip:
 		_tip = int(_clock / 7.0)
+
+
+## Space cast (12-10): the last part finishes the rocket at home and its engine fires; hold on that for a moment
+## before the results cover the map.
+const LIFTOFF_HOLD := 1.4
+var _liftoff_wait := 0.0
+
+
+func _hold_for_liftoff(delta: float) -> bool:
+	if not SpaceCast.on or _liftoff_wait >= LIFTOFF_HOLD:
+		_liftoff_wait = 0.0
+		return false
+	_liftoff_wait += delta / maxf(0.01, Engine.time_scale)
+	return true
 
 
 func _show_results() -> void:
@@ -561,6 +580,7 @@ func _step_countdown(delta: float) -> void:
 
 func _start_local() -> void:
 	get_tree().paused = false
+	_liftoff_wait = 0.0
 	_online_match = false
 	m.bots[0] = _bot[0]
 	m.bots[1] = _bot[1]
@@ -588,6 +608,23 @@ func _set_speed(at: int) -> void:
 	Engine.time_scale = s
 	Engine.physics_ticks_per_second = 60 * int(s)
 	Engine.max_physics_steps_per_frame = 8 * int(s)
+
+
+## Where the announcement band goes (UI pixels): the middle of the screen, unless a home is there (space cast: the
+## rocket being built there must stay in view). On the default map both homes sit in the middle, so it goes lower.
+func _banner_y() -> float:
+	if not SpaceCast.on or screen != Screen.PLAY:
+		return 158.0
+	var xf: Transform2D = m.arena.get_global_transform_with_canvas()
+	for y in [158.0, 236.0, 80.0]:
+		var band := Rect2(0, y * 2.0, 1280, 88)
+		var clear := true
+		for home: Rect2 in m.arena.homes:
+			if (xf * home).intersects(band):
+				clear = false
+		if clear:
+			return y
+	return 158.0
 
 
 func _show_banner(name: String) -> void:
@@ -1180,7 +1217,7 @@ func _anim(fps: float, n: int, offset := 0.0) -> int:
 func _draw_main() -> void:
 	_pic("menu_bg", 0, 0)
 	var t := _title("lobang", 34, 48, 4, "left")
-	_t("GRAB THE GOLD. BANG YOUR MATE. BRING IT HOME.", 36, 48 + t.y + 6, C.mut)
+	_t("GRAB THE PARTS. BANG YOUR MATE. BUILD YOUR ROCKET.", 36, 48 + t.y + 6, C.mut)
 	var bots: bool = m.ui.bot_ready
 	var modes := [["local", "LOCAL 2P", "ONE KEYBOARD", true], ["bot", "VS BOT", "YOU + MOUSE AIM", bots], ["botbot", "BOT VS BOT", "WATCH TWO BOTS", bots], ["online", "ONLINE 1V1", "ROOM CODE", m.online.menu != null]]
 	for i in modes.size():
@@ -1534,7 +1571,7 @@ func _hud_side(i: int) -> void:
 	for k in target:
 		if k < m.scores[i]:
 			if step >= 8:
-				_pic("icon_coin", x + k * step, 5)
+				_pic("icon_part" if SpaceCast.on else "icon_coin", x + k * step, 5)
 			else:
 				_r(x + k * step, 6, step - 1, 4, C.G)
 		else:
@@ -1558,7 +1595,7 @@ func _going_for(i: int) -> String:
 				return "CHASING " + TEAM[1 - i].name
 			var what: String = INTENTS.get(intent, intent)
 			if intent in ["GET GOLD", "MORE GOLD"] and brain.goal != Vector2.ZERO:
-				return "GOLD, " + _compass(brain.goal)
+				return "PARTS, " + _compass(brain.goal)
 			return what
 	return "…"
 
@@ -1619,7 +1656,7 @@ func _draw_play(frozen := false) -> void:
 func _draw_banner() -> void:
 	var t: float = _banner.t
 	var a := clampf(t / 0.12, 0.0, 1.0) * clampf((1.5 - t) / 0.4, 0.0, 1.0)
-	var y := 158.0
+	var y := _banner_y()
 	_r(0, y, 640, 44, Color("#05080c", 0.85 * a))
 	_r(0, y, 640, 1, Color(C.G, 0.5 * a))
 	_r(0, y + 43, 640, 1, Color(C.G, 0.5 * a))
@@ -1645,6 +1682,10 @@ func _draw_banner() -> void:
 			_title("gold", 320, y + 3, 3, "center", tint)
 			_pic("icon_coin_big", 250, y + 14, 2, tint)
 			_pic("icon_coin_big", 374, y + 14, 2, tint)
+		"part":
+			_title("part", 320, y + 3, 3, "center", tint)
+			_pic("icon_debris_gear", 246, y + 10, 1.0, tint)
+			_pic("icon_debris_battery", 378, y + 10, 1.0, tint)
 		"match_point":
 			_title("match_point", 320, y + 3, 3, "center", tint)
 
@@ -1789,7 +1830,7 @@ func _draw_results() -> void:
 	var top := 14 if wk == LobangCharacters.Kind.AGILE else (11 if wk == LobangCharacters.Kind.BALANCED else 8)
 	_pic("icon_crown", wx + 69, py + 120 - 26 * ws + top * ws - 18 + roundf(sin(_clock * 3.0)), 2)
 	for d in [[-46, 0], [-38, 2], [44, 1], [52, -1], [36, 4]]:
-		_pic("icon_coin_big", wx + 80 + d[0] - 4, py + 116 + d[1] - 4)
+		_pic("icon_part_big" if SpaceCast.on else "icon_coin_big", wx + 80 + d[0] - 4, py + 116 + d[1] - 4)
 	for i in 4:
 		var sp := Vector2([wx + 30, wx + 130, wx + 120, wx + 40][i], [py + 40, py + 50, py + 30, py + 74][i])
 		if int(_clock * 4.0 + i) % 3 != 0:
@@ -1806,12 +1847,12 @@ func _draw_results() -> void:
 	_tr("ORANGE", sx + sw - 14, py + 10, TEAM[1].M)
 	_r(sx + 8, py + 21, sw - 16, 1, C.line)
 	if _online_match:
-		_tc("GOLD BANKED", sx + sw / 2.0, py + 35, C.txt, false, false)
+		_tc("PARTS BANKED", sx + sw / 2.0, py + 35, C.txt, false, false)
 		_t(str(m.scores[0]), sx + 16, py + 31, C.G if m.scores[0] > m.scores[1] else C.dim, true, true, 2)
 		_tr(str(m.scores[1]), sx + sw - 16, py + 31, C.G if m.scores[1] > m.scores[0] else C.dim, true, true, 2)
 		_para("THE OTHER NUMBERS ARE ONLY COUNTED IN LOCAL GAMES FOR NOW.", sx + 24, py + 70, int(sw - 48), C.dim, false, 7, true)
 	else:
-		var rows := [["GOLD BANKED", "bank"], ["BANG HITS", "hits"], ["GOLD KNOCKED LOOSE", "loose"], ["PERFECTS", "perfect"], ["WALLS SMASHED", "walls"]]
+		var rows := [["PARTS BANKED", "bank"], ["BANG HITS", "hits"], ["PARTS KNOCKED LOOSE", "loose"], ["PERFECTS", "perfect"], ["WALLS SMASHED", "walls"]]
 		for i in rows.size():
 			var ry := py + 28 + i * 26
 			if i % 2 == 0:

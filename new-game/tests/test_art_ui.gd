@@ -97,6 +97,10 @@ func _initialize() -> void:
 	m.playing = false
 	m.ui.show_victory(m.players[1])
 	await wait(2)
+	# Space cast (12-10): the finished rocket fires for LIFTOFF_HOLD seconds before the results.
+	if ui.SpaceCast.on:
+		check(ui.screen == ui.Screen.PLAY, "the finished rocket gets a moment on screen before the results")
+		await wait(ceili(ui.LIFTOFF_HOLD * 60.0) + 2)
 	check(ui.screen == ui.Screen.RESULTS and ui._winner == 1, "the results screen opens when someone wins")
 	await key(KEY_E)
 	check(ui.screen == ui.Screen.RESULTS, "keys in the first moment after the win do nothing (no mashing past it)")
@@ -125,7 +129,7 @@ func _initialize() -> void:
 	await wait(120)
 	m.playing = false
 	m.ui.show_victory(m.players[0])
-	await wait(3)
+	await wait(3 + (ceili(ui.LIFTOFF_HOLD * 60.0) + 2 if ui.SpaceCast.on else 0))
 	check(ui.screen == ui.Screen.RESULTS and ui._series[0] == 1, "a bot game ends: results, series 1 - 0")
 	await wait(200)
 	check(ui.screen == ui.Screen.PLAY and ui._game_no == 2 and m.playing, "the next bot game starts on its own")

@@ -9,6 +9,7 @@ extends Node2D
 const Cement := preload("res://art/art_cement.gd")
 const Walls := preload("res://art/art_walls.gd")
 const SpaceCast := preload("res://art/art_cast.gd")
+const Lava := preload("res://art/art_lava.gd")
 const IMG := "res://art/img/"
 const SND := "res://art/snd/"
 const M := 12
@@ -54,6 +55,8 @@ const SHADOW := {"agile": 5, "mid": 7, "heavyA": 10}
 var m: Node2D
 var arena: LobangArena
 var _floor_sprite: Sprite2D
+var _lava_sprite: Sprite2D
+var _lava_bubbles: Array = []
 var _actors: Node2D
 var _top: Node2D
 var _floor_key := ""
@@ -117,6 +120,13 @@ func setup(game: Node2D) -> void:
 	_floor_sprite.centered = false
 	_floor_sprite.scale = Vector2(2, 2)
 	add_child(_floor_sprite)
+	# The molten surface of the lava pits (art_lava.gd): a shader over a mask, between the floor and the actors.
+	_lava_sprite = Sprite2D.new()
+	_lava_sprite.centered = false
+	_lava_sprite.scale = Vector2(2, 2)
+	_lava_sprite.material = Lava.make_material()
+	_lava_sprite.visible = false
+	add_child(_lava_sprite)
 	_actors = Node2D.new()
 	_actors.scale = Vector2(2, 2)
 	_actors.draw.connect(_draw_actors)
@@ -126,7 +136,7 @@ func setup(game: Node2D) -> void:
 	_top.draw.connect(_draw_top)
 	add_child(_top)
 	Walls.floor_col = COL.floor
-	for name in ["bang_s", "bang_m", "bang_l", "bonk", "clash", "crumble", "fall", "gold", "hit", "perfect_go", "perfect_in", "respawn", "splat", "glass", "item_pop", "item_get", "item_get_big", "shield_break"]:
+	for name in ["bang_s", "bang_m", "bang_l", "bonk", "clash", "crumble", "fall", "gold", "hit", "perfect_go", "perfect_in", "respawn", "splat", "glass", "item_pop", "item_get", "item_get_big", "shield_break", "rocket_part", "rocket_full"]:
 		if ResourceLoader.exists(SND + name + ".wav"):
 			_sounds[name] = load(SND + name + ".wav")
 	for i in 8:
@@ -157,6 +167,8 @@ func _process(delta: float) -> void:
 		_floor_key = key
 		_build_floor()
 	_watch_events(delta)
+	if _lava_sprite.visible:
+		(_lava_sprite.material as ShaderMaterial).set_shader_parameter("t", Lava.phase(_clock))
 	_actors.queue_redraw()
 	_top.queue_redraw()
 
@@ -1016,22 +1028,30 @@ func _build_floor() -> void:
 			for i in 6:
 				_blend(img, corner[0] + corner[2] * i, corner[1], COL.G)
 				_blend(img, corner[0], corner[1] + corner[3] * i, COL.G)
-		var label := "VAULT %d" % (k + 1) if arena.courts.size() > 1 else "GOLD"
+		var label := "VAULT %d" % (k + 1) if arena.courts.size() > 1 else "PARTS"
 		_img_text(img, label, r.position.x + (r.size.x - _text_w(label)) / 2, r.position.y + 5 if court.get_center().y < arena.center.y else r.end.y - 10, Color(COL.O, 0.75))
 		k += 1
-	# Homes: team colour, dashed edge, name.
+	# Homes: team colour, dashed edge, name. With the space cast on (12-10) the home is the comic thread's launch deck
+	# (scene.py home()): team-coloured steel plates, seams every 12, halftone dots, a yellow-black hazard edge and corner
+	# lights. The rocket on it is drawn every frame (_draw_rockets), since it grows as parts are banked.
 	for t in arena.homes.size():
 		var r: Rect2i = to_img.call(arena.homes[t])
 		var tm: Dictionary = TEAMS[t]
-		for yy in r.size.y:
-			for xx in r.size.x:
-				_blend(img, r.position.x + xx, r.position.y + yy, Color(tm.E, 0.55))
-		for i in range(0, r.size.x, 3):
-			_blend(img, r.position.x + i, r.position.y, Color(tm.M, 0.8))
-			_blend(img, r.position.x + i, r.end.y - 1, Color(tm.M, 0.8))
-		for i in range(0, r.size.y, 3):
-			_blend(img, r.position.x, r.position.y + i, Color(tm.M, 0.8))
-			_blend(img, r.end.x - 1, r.position.y + i, Color(tm.M, 0.8))
+		if SpaceCast.on:
+			_deck(img, r, tm)
+			# The name only where the rocket leaves room for it (tall homes); a wide home is all rocket.
+			if r.size.y < ROCKET_SIZE.y + 16:
+				continue
+		else:
+			for yy in r.size.y:
+				for xx in r.size.x:
+					_blend(img, r.position.x + xx, r.position.y + yy, Color(tm.E, 0.55))
+			for i in range(0, r.size.x, 3):
+				_blend(img, r.position.x + i, r.position.y, Color(tm.M, 0.8))
+				_blend(img, r.position.x + i, r.end.y - 1, Color(tm.M, 0.8))
+			for i in range(0, r.size.y, 3):
+				_blend(img, r.position.x, r.position.y + i, Color(tm.M, 0.8))
+				_blend(img, r.end.x - 1, r.position.y + i, Color(tm.M, 0.8))
 		var label := "ORANGE" if t else "BLUE"
 		# On the edge away from the middle, so the player standing at the spawn doesn't hide it.
 		var label_y: int = r.end.y - 10 if r.get_center().y > to_img.call(Rect2(arena.center, Vector2.ZERO)).position.y else r.position.y + 5
@@ -1082,9 +1102,21 @@ func _build_floor() -> void:
 				for i in 3:
 					_blend(img, x + c[0] + i, y + c[1], Color(COL.s, 0.5))
 					_blend(img, x + c[0] + (2 if c[0] else 0), y + c[1] + i, Color(COL.s, 0.5))
-	# Pits: a moat with a visible stone back wall at the top, fading to black.
+	# Pits: lava (12-10, art_lava.gd), or the old moat with a stone back wall at the top, fading to black.
+	_lava_bubbles.clear()
+	_lava_sprite.visible = false
+	if Lava.on and not arena.pits.is_empty():
+		var rects: Array = []
+		for pit: Rect2 in arena.pits:
+			rects.append(to_img.call(pit))
+		var baked: Dictionary = Lava.bake(img, rects)
+		_lava_sprite.texture = ImageTexture.create_from_image(baked.mask)
+		_lava_sprite.position = Vector2(ox, oy) * 2.0
+		_lava_sprite.visible = true
+		for b: Array in baked.bubbles:
+			_lava_bubbles.append([Vector2(b[0]) + Vector2(ox, oy), b[1]])
 	var pit_mask := {}
-	for pit: Rect2 in arena.pits:
+	for pit: Rect2 in (arena.pits if not _lava_sprite.visible else []):
 		var r: Rect2i = to_img.call(pit)
 		for y in range(r.position.y, r.end.y):
 			for x in range(r.position.x, r.end.x):
@@ -1765,6 +1797,9 @@ func _draw_actors() -> void:
 	for strip in arena.strips:
 		if strip.get("belt", false):
 			_draw_belt(ci, strip)
+	_draw_bubbles(ci)
+	if SpaceCast.on:
+		_draw_rockets(ci)
 	for r in _rubble:
 		_frame(ci, "rubble_" + r.kind, r.v, r.at)
 	for c in _rest:
@@ -2043,3 +2078,141 @@ func _draw_top() -> void:
 	for i in 2:
 		_draw_daze(ci, i)
 		_draw_hit(ci, i)
+
+
+# ---------------------------------------------------------------- the rocket in each home (12-10)
+
+## User 12-10: "the rocket doesn't get built". Each home shows the comic thread's rocket lying on its two cradles (scene.py rocket_lying), one
+## piece per banked part: engine, tank, window, fins, nose. Unbuilt pieces are cyan blueprint dashes. Wide homes lay it
+## along x (orange's points the other way, as in scene.py); tall homes stand it nose up. Read from the base's parts_built
+## and parts_total, which gameplay keeps in step with the score; with 3 parts a bank adds about two pieces.
+## Sheets: art/img/rocket_{lying,up}_{blue,orange}_*_6f.png (frame = pieces built) and rocket_{lying,up}_seg_*_5f.png
+## (frame = one piece's white silhouette, for the flash). Made by art/pixel/rocket_home.py.
+const ROCKET_SIZE := Vector2(90, 30)
+const ROCKET_SNAP := 0.5
+## Each piece's centre on the lying sheet (engine, tank, window, fins, nose), for the sparks.
+const ROCKET_PIECE_AT := [Vector2(11, 15), Vector2(31, 15), Vector2(52, 15), Vector2(25, 15), Vector2(72, 15)]
+const ROCKET_FIRE := 11
+var _rocket_seen: Array[int] = [0, 0]
+var _rocket_t: Array[float] = [-9.0, -9.0]
+var _rocket_from: Array[int] = [0, 0]
+
+
+## Pieces shown (0-5) for `built` of `total` parts: all five only when the rocket is complete.
+static func rocket_stage(built: int, total: int) -> int:
+	if total <= 0 or built <= 0:
+		return 0
+	if built >= total:
+		return 5
+	return mini(4, ceili(built * 5.0 / total))
+
+
+## The launch deck under the rocket (scene.py home()), baked into the floor image.
+func _deck(img: Image, r: Rect2i, tm: Dictionary) -> void:
+	img.fill_rect(r, tm.E)
+	var seam: Color = tm.E.darkened(0.35)
+	for x in range(r.position.x, r.end.x, 12):
+		for y in range(r.position.y, r.end.y):
+			_put(img, x, y, seam)
+	for y in range(r.position.y, r.end.y, 12):
+		for x in range(r.position.x, r.end.x):
+			_put(img, x, y, seam)
+	for y in range(r.position.y + 2, r.end.y - 2, 4):
+		for x in range(r.position.x + 2 + ((y - r.position.y) / 4 % 2) * 2, r.end.x - 2, 4):
+			_put(img, x, y, tm.D)
+	# Hazard edge all round: 2 px blocks every 4 px, yellow and black by turns.
+	for x in range(r.position.x, r.end.x, 4):
+		var c: Color = COL.h if ((x - r.position.x) / 4) % 2 else K
+		img.fill_rect(Rect2i(x, r.position.y, mini(2, r.end.x - x), 2), c)
+		img.fill_rect(Rect2i(x, r.end.y - 2, mini(2, r.end.x - x), 2), c)
+	for y in range(r.position.y + 4, r.end.y - 4, 4):
+		var c: Color = COL.h if ((y - r.position.y) / 4) % 2 else K
+		img.fill_rect(Rect2i(r.position.x, y, 2, mini(2, r.end.y - y)), c)
+		img.fill_rect(Rect2i(r.end.x - 2, y, 2, mini(2, r.end.y - y)), c)
+	# Corner lights in the team colour.
+	for p: Vector2i in [Vector2i(r.position.x + 4, r.position.y + 4), Vector2i(r.end.x - 5, r.position.y + 4), Vector2i(r.position.x + 4, r.end.y - 5), Vector2i(r.end.x - 5, r.end.y - 5)]:
+		_put(img, p.x, p.y, tm.L)
+		_put(img, p.x - 1, p.y, tm.M)
+		_put(img, p.x + 1, p.y, tm.M)
+
+
+func _draw_rockets(ci: CanvasItem) -> void:
+	for t in mini(arena.homes.size(), 2):
+		var built := int(m.scores[t])
+		var total := int(m.target_score)
+		if t < m.banks.size() and "parts_built" in m.banks[t]:
+			built = m.banks[t].parts_built
+			total = m.banks[t].parts_total
+		var stage := rocket_stage(built, total)
+		if stage < _rocket_seen[t]:
+			_rocket_seen[t] = stage  # a new match
+			_rocket_t[t] = -9.0
+		elif stage > _rocket_seen[t]:
+			_rocket_from[t] = _rocket_seen[t]
+			_rocket_seen[t] = stage
+			_rocket_t[t] = _clock
+			_play("rocket_full" if stage == 5 else "rocket_part")
+		var home := _a(arena.homes[t])
+		var up := home.size.y > home.size.x
+		var flip := t == 1 and not up
+		var size := Vector2(ROCKET_SIZE.y, ROCKET_SIZE.x) if up else ROCKET_SIZE
+		var at := (home.get_center() - size * 0.5).round()
+		var u := (_clock - _rocket_t[t]) / ROCKET_SNAP
+		# A new piece lands with a 1 px drop.
+		if u >= 0.0 and u < 0.12:
+			at.y += 1.0
+		if stage == 5:
+			_rocket_fire(ci, at, up, flip)
+		_frame(ci, ("rocket_up_" if up else "rocket_lying_") + ("orange" if t else "blue"), stage, at, flip)
+		if u < 0.0 or u >= 1.0:
+			continue
+		for piece in range(_rocket_from[t], stage):
+			_frame(ci, "rocket_up_seg" if up else "rocket_lying_seg", piece, at, flip, Color(1, 1, 1, pow(1.0 - u, 1.5)))
+			var c := _rocket_point(ROCKET_PIECE_AT[piece], at, up, flip)
+			for k in 6:
+				var p := (c + Vector2.from_angle(k * TAU / 6.0 + piece) * (5.0 + 13.0 * u)).round()
+				var col := Color(COL.w if k % 2 else COL.u, 1.0 - u)
+				_r(ci, p.x, p.y, 1, 1, col)
+				if u < 0.45:
+					for d: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+						_r(ci, p.x + d.x, p.y + d.y, 1, 1, Color(col, col.a * 0.6))
+
+
+## A point on the lying sheet moved to where the sheet is drawn (mirrored for orange; tall homes turn it nose up,
+## like PIL's rotate(90): (x, y) -> (y, 89 - x)).
+static func _rocket_point(p: Vector2, at: Vector2, up: bool, flip: bool) -> Vector2:
+	if up:
+		return at + Vector2(p.y, ROCKET_SIZE.x - 1.0 - p.x)
+	if flip:
+		return at + Vector2(ROCKET_SIZE.x - 1.0 - p.x, p.y)
+	return at + p
+
+
+## The complete rocket's engine fires (it has won): a short flickering flame out of the nozzle, darker at the edges.
+func _rocket_fire(ci: CanvasItem, at: Vector2, up: bool, flip: bool) -> void:
+	var flick := int(_clock * 12.0) % 2
+	var length := ROCKET_FIRE + flick * 2
+	for dx in range(1, length + 1):
+		var f := float(dx) / length
+		var half := lerpf(6.0, 1.0, f)
+		for dy in range(-int(half), int(half) + 1):
+			var edge := absf(dy) / maxf(half, 1.0)
+			var c: Color = COL.w if edge < 0.35 and f < 0.4 else (COL.Y if edge < 0.6 and f < 0.75 else (COL.h if edge < 0.85 else COL.r))
+			if f > 0.7 and (dx + dy + flick) % 2:
+				continue
+			var p := _rocket_point(Vector2(4 - dx, 15 + dy), at, up, flip)
+			_r(ci, p.x, p.y, 1, 1, c)
+
+
+## Lava bubbles (art_lava.gd): swell for half the loop, pop, splash two drops, rest. Never the brightest yellow.
+func _draw_bubbles(ci: CanvasItem) -> void:
+	var t := Lava.phase(_clock)
+	for b: Array in _lava_bubbles:
+		var p: Vector2 = b[0]
+		var ph := fmod(t / TAU * 4.0 + float(b[1]) * 4.0, 4.0)
+		if ph < 2.0:
+			_ellipse(ci, p.x, p.y, 1.0 + ph * 0.6, 1.0 + ph * 0.4, Lava.LV.hi)
+			_r(ci, p.x - 1, p.y - 1, 1, 1, Lava.LV.hot)
+		elif ph < 2.4:
+			_r(ci, p.x - 2, p.y - 1, 1, 1, Lava.LV.hot)
+			_r(ci, p.x + 2, p.y - 2, 1, 1, Lava.LV.hot)

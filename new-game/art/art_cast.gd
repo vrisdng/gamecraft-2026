@@ -1,6 +1,6 @@
 ## (preloaded as SpaceCast by art_skin.gd and art_ui.gd; no class_name, so a stale class cache can't break it)
 ## Which sprite sheets draw the three body types.
-## 12-10 (user: "太空角色出游戏内动画"): the space cast. Agile = small alien ZIP and mid = astronaut PUFF
+## 12-10 (user: "in-game animations for the space characters"): the space cast. Agile = small alien ZIP and mid = astronaut PUFF
 ## (art/pixel/space_cast.py), heavy = robot BOLT (space comic thread, art/comic/robot_anim.py).
 ## Turn `on` off to get the old round characters back.
 
