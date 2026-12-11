@@ -20,7 +20,11 @@ var erupt_first := 8.0                  ## first eruption after the start (s)
 var erupt_every := Vector2(14.0, 20.0)  ## then one every this many seconds (random between)
 var rumble_time := 1.3                  ## the pit glows and bubbles before it goes
 var erupt_time := 5.0                   ## user 12-11: a pit keeps erupting this long, throwing blobs one after another
-var blob_count := Vector2i(6, 8)        ## blobs over the whole eruption
+var blob_count := Vector2i(4, 6)        ## throws from each erupting pit over the whole eruption (6-8 when only one went)
+## User 12-11 ("not just one lava vent"): each eruption sets off this many pit groups at once, one in each half of
+## the map when it can (bigger pits go more often), the later ones a moment after the first.
+var erupt_vents := 2
+var vent_delay := Vector2(0.4, 1.0)
 var blob_flight := 1.1                  ## seconds in the air (its landing spot is marked the whole time)
 var blob_reach := Vector2(50.0, 190.0)  ## how far past the pit's edge they land
 var blob_radius := 26.0                 ## splash size (world px)
@@ -110,11 +114,11 @@ func step(delta: float) -> void:
 	if enabled_lava():
 		if clock >= _next_erupt:
 			_next_erupt = clock + randf_range(erupt_every.x, erupt_every.y)
-			var groups: Array[Rect2] = m.arena._pit_groups
-			if not groups.is_empty():
-				var pit: Rect2 = groups[randi() % groups.size()]
-				rumbles.append({"pit": pit, "left": rumble_time, "total": rumble_time})
+			var wait := 0.0
+			for pit in _pick_vents():
+				rumbles.append({"pit": pit, "left": rumble_time + wait, "total": rumble_time + wait})
 				rumbled.emit(pit)
+				wait += randf_range(vent_delay.x, vent_delay.y)
 		for r in rumbles.duplicate():
 			r.left -= delta
 			if r.left <= 0.0:
@@ -169,6 +173,34 @@ func _pit_pieces(group: Rect2) -> Array[Rect2]:
 	for pit: Rect2 in m.arena.pits:
 		if group.grow(1.0).encloses(pit):
 			out.append(pit)
+	return out
+
+
+## The pit groups that go this time: up to erupt_vents of them, different ones, taking turns between the left and
+## the right half of the map so both sides get lava; within a half, a bigger group is likelier.
+func _pick_vents() -> Array[Rect2]:
+	var halves: Array = [[], []]
+	for g: Rect2 in m.arena._pit_groups:
+		halves[0 if g.get_center().x < m.arena.center.x else 1].append(g)
+	var out: Array[Rect2] = []
+	var side := randi() % 2
+	for i in erupt_vents:
+		var pool: Array = halves[side] if not halves[side].is_empty() else halves[1 - side]
+		if pool.is_empty():
+			break
+		var total := 0.0
+		for g: Rect2 in pool:
+			total += g.get_area()
+		var roll := randf() * total
+		var pick: Rect2 = pool[pool.size() - 1]
+		for g: Rect2 in pool:
+			roll -= g.get_area()
+			if roll <= 0.0:
+				pick = g
+				break
+		pool.erase(pick)
+		out.append(pick)
+		side = 1 - side
 	return out
 
 

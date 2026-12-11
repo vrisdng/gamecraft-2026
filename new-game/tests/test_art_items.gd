@@ -40,7 +40,7 @@ func _initialize() -> void:
 	await _aim_bands()
 	await _walls()
 	await _beam_and_locks()
-	_chargebar()
+	await _chargebar()
 	print("art items test: %d failure(s)" % failures)
 	quit(1 if failures > 0 else 0)
 
@@ -168,30 +168,51 @@ func _beam_and_locks() -> void:
 
 
 
-## 12-11 (user: "the PERFECT position looks wrong"): the pixel charge bar's cyan PERFECT frames (27-28) line up with
-## in_perfect() for all three, though ZIP and the robot charge faster or slower than the 1.5 s the bar was drawn for.
+## 12-11 (user: "the PERFECT position looks wrong", then "make PERFECT 0.3 s"): the charge bar's PERFECT zone and cyan
+## fill line up with in_perfect() for all three, though ZIP and the robot charge faster or slower than PUFF.
 func _chargebar() -> void:
+	# User 12-11: PERFECT is 0.3 s for every character; the bar is drawn per character so its cyan zone, the cyan fill
+	# and the PERFECT sound all follow player.in_perfect().
 	var p: LobangPlayer = m.players[0]
 	var keep := p.kind
 	for kind in [LobangCharacters.Kind.AGILE, LobangCharacters.Kind.BALANCED, LobangCharacters.Kind.HEAVY]:
 		p.apply_kind(kind)
 		var ok := true
+		var front_ok := true
 		var t := 0.0
+		var zone: Array = []
 		while t < p.overcharge_time:
 			p.charge_time = t
-			var f: int = skin._chargebar_frame(p)
-			var cyan := f == 27 or f == 28
-			# Inside the window (a frame's width in from each end) the bar is cyan; well outside it is not.
-			var edge := 0.05 * p.full_charge_time / p.base_charge_time
-			if p.in_perfect(t) and t > p.perfect_start + 0.001 and t < p.perfect_start + p.perfect_window - 0.001 and not cyan:
+			var bar: Dictionary = skin._chargebar_layout(p)
+			zone = bar.zone
+			if (bar.tier == "perfect") != p.in_perfect():
 				ok = false
-			if (t < p.perfect_start - edge or t > p.perfect_start + p.perfect_window + edge) and cyan:
-				ok = false
-			t += 0.01
+			if p.in_perfect() and (bar.fill < zone[0] or bar.fill > zone[1]):
+				front_ok = false
+			t += 0.005
+		var step := 0.05 * p.full_charge_time / p.base_charge_time
+		var cols: int = zone[1] - zone[0] + 1
 		p.charge_time = p.full_charge_time + 0.001
-		var full_f: int = skin._chargebar_frame(p)
+		var full_fill: int = skin._chargebar_layout(p).fill
 		p.charge_time = p.overcharge_time - 0.001
-		var last_f: int = skin._chargebar_frame(p)
-		check(ok and full_f == 30 and last_f == 39, "%s: charge bar cyan exactly while PERFECT (%.2f-%.2f s), full at frame %d, last frame %d before the misfire" % [LobangCharacters.Kind.keys()[kind], p.perfect_start, p.perfect_start + p.perfect_window, full_f, last_f])
+		var last_fill: int = skin._chargebar_layout(p).fill
+		check(ok and front_ok and absf(cols - 0.3 / step) <= 1.0 and full_fill == 31 and last_fill == 40,
+			"%s: PERFECT %.2f-%.2f s, cyan exactly then, zone %d columns (0.3 s = %.1f), full at column %d, %d before the misfire" % [LobangCharacters.Kind.keys()[kind], p.perfect_start, p.perfect_start + p.perfect_window, cols, 0.3 / step, full_fill, last_fill])
+	# The PERFECT cue (the skin plays its sound when perfect_cues goes up): once per charge, right as the zone starts.
+	p.apply_kind(LobangCharacters.Kind.AGILE)
+	p.cooldown_left = 0.0
+	p.stun_left = 0.0
+	var cues := p.perfect_cues
+	p.charging = true
+	p.charge_time = 0.0
+	var cue_at := -1.0
+	for i in int(p.full_charge_time * 60.0) + 6:
+		await physics_frame
+		if p.perfect_cues != cues and cue_at < 0.0:
+			cue_at = p.charge_time
+	check(p.perfect_cues == cues + 1 and cue_at >= p.perfect_start and cue_at < p.perfect_start + 1.5 / 60.0,
+		"PERFECT sound cue once, at %.2f s (zone starts %.2f s)" % [cue_at, p.perfect_start])
+	p.charging = false
+	p.charge_time = 0.0
 	p.apply_kind(keep)
 	p.charge_time = 0.0

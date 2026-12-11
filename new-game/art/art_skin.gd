@@ -1694,11 +1694,86 @@ func _anim(player: LobangPlayer, st: Dictionary) -> Array:
 	return ["idle", int(t * 2.0) % 2]
 
 
-## The charge bar's frame: 41 frames of 0.05 s drawn for the 1.5 s charge (PERFECT cyan 1.35-1.45, full, red before
-## the misfire). ZIP and the robot charge faster or slower and every tier stretches with them, so the time is scaled to
-## match (12-11: the cyan used to show at the wrong moment for them).
-static func _chargebar_frame(player: LobangPlayer) -> int:
-	return int(player.charge_time * player.base_charge_time / maxf(player.full_charge_time, 0.01) / 0.05)
+## The charge bar over a charging player, 44 x 10 art px, drawn here instead of from the old 41-frame sprite strip
+## (user 12-11: PERFECT is 0.3 s for every character, so its zone can't sit at the same place on one strip). One column
+## is 0.05 s of the 1.5 s charge, stretched per character like the tiers, so the medium mark, full, the hold zone and
+## the red end sit at the same columns for everyone; only the PERFECT zone differs: wider for quick ZIP, narrower for the
+## slow robot. The fill takes the tier colour from the player itself, so it is cyan exactly while in_perfect() (the
+## PERFECT sound is cued from the same test).
+const BAR_FILL := {
+	"tap": [Color("#eff3fa"), Color("#e8edf3"), Color("#aeb2b6")],
+	"medium": [Color("#fae8b6"), Color("#ffd45d"), Color("#bf9f46")],
+	"perfect": [Color("#c0f3ff"), Color("#80edff"), Color("#60b2bf")],
+	"full": [Color("#f5d39c"), Color("#f5a524"), Color("#b87c1b")],
+	"red": [Color("#eca9a8"), Color("#e0483f"), Color("#a8362f")],
+}
+const BAR_EDGE := Color("#8a9bb0")
+const BAR_TICK := Color("#9ef4ff")
+const BAR_ZONE := Color("#2f9fb3")
+const BAR_FULL_COL := 31    ## the column that fills at full charge; 32 and 38 are dividers, 39-41 the red end
+
+
+## {fill: last filled column, zone: [first, last] PERFECT columns, mid: the medium divider, tier}.
+static func _chargebar_layout(player: LobangPlayer) -> Dictionary:
+	var step := 0.05 * player.full_charge_time / player.base_charge_time
+	var tier := "tap"
+	if player.charge_time >= player.overcharge_time * 0.9:
+		tier = "red"
+	elif player.in_perfect():
+		tier = "perfect"
+	elif player.charge_time >= player.full_charge_time:
+		tier = "full"
+	elif player.charge_fraction() >= player.medium_power:
+		tier = "medium"
+	var zone := [1 + int(player.perfect_start / step + 0.0001), 1 + int((player.perfect_start + player.perfect_window) / step - 0.0001)]
+	var fill := mini(1 + int(player.charge_time / step + 0.0001), 41)
+	if tier == "perfect":
+		fill = clampi(fill, zone[0], zone[1])
+	return {"fill": fill, "zone": zone, "mid": 2 + int(player.medium_power * player.full_charge_time / step + 0.0001), "tier": tier}
+
+
+func _draw_chargebar(ci: CanvasItem, player: LobangPlayer, o: Vector2) -> void:
+	var bar := _chargebar_layout(player)
+	var c: Array = BAR_FILL[bar.tier]
+	var fill: int = bar.fill
+	var zs: int = bar.zone[0]
+	var ze: int = bar.zone[1]
+	var mid: int = bar.mid
+	_r(ci, o.x + 1, o.y + 3, 42, 1, BAR_EDGE)
+	_r(ci, o.x + 1, o.y + 8, 42, 1, BAR_EDGE)
+	_r(ci, o.x, o.y + 4, 2, 4, BAR_EDGE)
+	_r(ci, o.x + 42, o.y + 4, 2, 4, BAR_EDGE)
+	for x in range(2, 42):
+		if x == mid or x == BAR_FULL_COL + 1 or x == BAR_FULL_COL + 7:
+			_r(ci, o.x + x, o.y + 4, 1, 4, BAR_EDGE)
+			continue
+		var edge := x == zs - 1 or x == ze + 1
+		var zone := x >= zs and x <= ze
+		if x <= fill:
+			_r(ci, o.x + x, o.y + 4, 1, 1, BAR_TICK if edge else c[0])
+			_r(ci, o.x + x, o.y + 5, 1, 2, c[1])
+			_r(ci, o.x + x, o.y + 7, 1, 1, BAR_ZONE if zone and bar.tier != "perfect" else c[2])
+		else:
+			var empty := Color("#0b111a")
+			if edge:
+				empty = BAR_TICK
+			elif zone:
+				empty = BAR_ZONE
+			elif x > BAR_FULL_COL + 7:
+				empty = Color("#3f1611")
+			elif x > BAR_FULL_COL + 1:
+				empty = Color("#3d3112")
+			_r(ci, o.x + x, o.y + 4, 1, 4, empty)
+	for x: int in [zs - 1, ze + 1]:
+		_r(ci, o.x + x, o.y + 2, 1, 2, BAR_TICK)
+		_r(ci, o.x + x, o.y + 8, 1, 2, BAR_TICK)
+	# Three pips on top: charging, medium reached, PERFECT or full.
+	var lit := [fill >= 2, bar.tier != "tap", bar.tier in ["perfect", "full", "red"]]
+	for k in 3:
+		var pip := Color("#2a3850")
+		if lit[k]:
+			pip = Color("#ffd45d") if bar.tier == "tap" else c[1]
+		_r(ci, o.x + 17 + 4 * k, o.y, 2, 2, pip)
 
 
 func _draw_player(ci: CanvasItem, i: int) -> void:
@@ -2157,9 +2232,20 @@ func _draw_actors() -> void:
 			list.append([arena.homes[t].get_center().y, _draw_rocket_stand.bind(ci, t)])
 	for fall in _falls:
 		list.append([fall.at.y, _draw_fall.bind(ci, fall)])
+	# User 12-11: wall chunks used to fly over everyone's heads. They skid along the floor, so they sort by where they
+	# are like everything else: behind someone they pass behind, in front only once they are past that one's feet.
+	for frag: Dictionary in m.debris.fragments:
+		list.append([(frag.pos as Vector2).y, _draw_fragment.bind(ci, frag)])
 	list.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
 	for entry in list:
 		(entry[1] as Callable).call()
+
+
+func _draw_fragment(ci: CanvasItem, frag: Dictionary) -> void:
+	var p: Vector2 = (frag.pos as Vector2) * 0.5
+	var age := 1.0 - clampf(frag.left / maxf(m.debris.life, 0.01), 0.0, 1.0)
+	var chunk_kind: String = frag.get("art_kind", "cement")
+	_frame(ci, chunk_kind + "_chunk" if chunk_kind in ["hard", "glass", "pod"] else "cement_chunk", int(age * 3.99), p - Vector2(3, 3))
 
 
 ## B and C: every standing wall casts a shadow on the floor, drawn before anything stands up so nothing sits under it.
@@ -2275,14 +2361,9 @@ func _draw_top() -> void:
 	_draw_planet_top(ci)
 	if SpaceCast.on and ROCKET_STANDS:
 		_draw_liftoffs(ci)
-	# Mud flying out of a wet wall, then flying bricks.
+	# Mud flying out of a wet wall. (Flying bricks stand in the actors' depth order, 12-11.)
 	for sp in _splashes:
 		Cement.draw_splash_blobs(ci, sp.rect, _clock - sp.t, sp.seed)
-	for frag in m.debris.fragments:
-		var p: Vector2 = (frag.pos as Vector2) * 0.5
-		var age := 1.0 - clampf(frag.left / maxf(m.debris.life, 0.01), 0.0, 1.0)
-		var chunk_kind: String = frag.get("art_kind", "cement")
-		_frame(ci, chunk_kind + "_chunk" if chunk_kind in ["hard", "glass", "pod"] else "cement_chunk", int(age * 3.99), p - Vector2(3, 3))
 	for spark in _sparks:
 		_frame(ci, "fx_spark", int((_clock - spark.t) / SPARK_LIFE * 1.99), spark.at - Vector2(5, 5))
 	# Blasts: a pixel ring (fan or full circle) and the pixel word.
@@ -2328,7 +2409,7 @@ func _draw_top() -> void:
 		if not m.ui.overlay.visible and not player.charging:
 			player.draw_facing_arrow(ci, player.position * 0.5, 0.5)
 		if player.charging:
-			_frame(ci, "chargebar", _chargebar_frame(player), Vector2(p.x - 22, p.y - CENTER_ROW[kind] - 6))
+			_draw_chargebar(ci, player, Vector2(p.x - 22, p.y - CENTER_ROW[kind] - 6))
 		if player.full_ready:
 			_crackle(ci, player)
 		# Items in effect: icon and seconds left under the body.

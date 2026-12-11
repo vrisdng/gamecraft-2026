@@ -61,8 +61,8 @@ func _initialize() -> void:
 		p1.apply_kind(kind)
 		var e: Array = expect[kind]
 		var stretch: float = e[0] / 1.5
-		check(is_equal_approx(p1.full_charge_time, e[0]) and is_equal_approx(p1.perfect_start, 1.35 * stretch) and is_equal_approx(p1.overcharge_time, 2.0 * stretch),
-			"%s: full charge %.2f s, PERFECT from %.2f s, misfire at %.2f s" % [LobangCharacters.DATA[kind].name, p1.full_charge_time, p1.perfect_start, p1.overcharge_time])
+		check(is_equal_approx(p1.full_charge_time, e[0]) and is_equal_approx(p1.perfect_start, 1.45 * stretch - 0.3) and is_equal_approx(p1.perfect_window, 0.3) and is_equal_approx(p1.overcharge_time, 2.0 * stretch),
+			"%s: full charge %.2f s, PERFECT %.2f-%.2f s (0.3 s for everyone), misfire at %.2f s" % [LobangCharacters.DATA[kind].name, p1.full_charge_time, p1.perfect_start, p1.perfect_start + p1.perfect_window, p1.overcharge_time])
 		check(absf(p1.lunge_distance(p1.full_charge_time) - e[1]) < 0.01 and is_equal_approx(p1.bang_width, e[2]),
 			"%s: full lunge %.0f px, strip %.0f px wide" % [LobangCharacters.DATA[kind].name, p1.lunge_distance(p1.full_charge_time), p1.bang_width])
 	check(absf(p1.lunge_distance(0.0) - 80.0) < 0.01, "a tap lunges 30 + 50 = 80 px")

@@ -92,19 +92,29 @@ func _initialize() -> void:
 	check(m.items.get_child_count() == 1, "a smashed pod drops an item")
 	park(m)
 
-	# 3. A pit rumbles, then erupts: lava blobs fly out to open floor and splash.
+	# 3. Pits rumble, then erupt: lava blobs fly out to open floor and splash. User 12-11: not just one vent; two pits
+	# go, one in each half of the map, the second a moment after the first.
+	var thrown := [0]
+	hz.lava_thrown.connect(func(_from: Vector2) -> void: thrown[0] += 1)
+	var landed := [0]
+	hz.lava_landed.connect(func(_at: Vector2) -> void: landed[0] += 1)
 	hz.clock = 0.0
 	hz._next_erupt = 0.0
 	hz.blob_count = Vector2i(6, 6)
 	await frames(2)
-	check(hz.rumbles.size() == 1, "a pit starts to rumble")
-	await frames(int(hz.rumble_time * 60.0) + 2)
-	check(hz.rumbles.is_empty() and hz.eruptions.size() == 1 and hz.blobs.size() >= 1, "then erupts: the first blob is out")
+	var vents: Array = hz.rumbles.map(func(r: Dictionary) -> Rect2: return r.pit)
+	var halves_ok: bool = vents.size() == 2 and ((vents[0] as Rect2).get_center().x < m.arena.center.x) != ((vents[1] as Rect2).get_center().x < m.arena.center.x)
+	check(hz.rumbles.size() == 2 and halves_ok and hz.rumbles[1].left > hz.rumbles[0].left + hz.vent_delay.x - 0.05,
+		"two pits start to rumble, one in each half of the map, the second %.1f s later" % (hz.rumbles[1].left - hz.rumbles[0].left))
+	await frames(int((hz.rumble_time + hz.vent_delay.y) * 60.0) + 2)
+	check(hz.rumbles.is_empty() and hz.eruptions.size() == 2 and hz.blobs.size() >= 2, "then both erupt: blobs are out")
+	var quiet := [true, true]
+	var on_throw := func(from: Vector2) -> void:
+		for k in 2:
+			if (vents[k] as Rect2).grow(1.0).has_point(from):
+				quiet[k] = false
+	hz.lava_thrown.connect(on_throw)
 	# It keeps erupting for erupt_time, throwing the rest one after another.
-	var thrown := [1]
-	hz.lava_thrown.connect(func(_from: Vector2) -> void: thrown[0] += 1)
-	var landed := [0]
-	hz.lava_landed.connect(func(_at: Vector2) -> void: landed[0] += 1)
 	var targets_ok := true
 	var most := 0
 	for i in int(hz.erupt_time * 60.0) + 4:
@@ -113,7 +123,8 @@ func _initialize() -> void:
 			if m.arena.pit_at(b.to) or not m.arena.floor_rect.has_point(b.to):
 				targets_ok = false
 		most = maxi(most, hz.blobs.size())
-	var erupted_ok: bool = hz.eruptions.is_empty() and thrown[0] >= 4
+	var erupted_ok: bool = hz.eruptions.is_empty() and thrown[0] >= 8
+	check(not quiet[0] and not quiet[1], "lava comes out of both pits")
 	check(targets_ok, "every blob lands on the floor, not in a pit")
 	await frames(int(hz.blob_flight * 1.2 * 60.0) + 4)
 	# A throw can be a cluster of 2-3 (12-11), so compare with the blobs, not the throws.
