@@ -1209,7 +1209,8 @@ func _draw_planet_floor(ci: CanvasItem) -> void:
 	if not m.playing and hz.clock == 0.0:
 		_pod_landed.clear()
 	for sp in hz.splats:
-		Planet.puddle(ci, ((sp.at as Vector2) * 0.5).round(), hz.blob_radius * 0.5, sp.age / sp.life, int(sp.seed) % 997)
+		Planet.puddle(ci, ((sp.at as Vector2) * 0.5).round(), float(sp.get("r", hz.blob_radius)) * 0.5, sp.age / sp.life, int(sp.seed) % 997,
+				float(sp.get("angle", 0.0)), float(sp.get("stretch", 1.0)))
 	for r in hz.rumbles:
 		var pieces := []
 		for pr: Rect2 in hz._pit_pieces(r.pit):
@@ -1243,7 +1244,7 @@ func _draw_planet_floor(ci: CanvasItem) -> void:
 	for f in hz.falling:
 		Planet.pod_warning(ci, _a(f.rect), f.t / f.total, _clock)
 	for b in hz.blobs:
-		Planet.target(ci, ((b.to as Vector2) * 0.5).round(), hz.blob_radius * 0.5, b.t / b.total, _clock)
+		Planet.target(ci, ((b.to as Vector2) * 0.5).round(), float(b.get("r", hz.blob_radius)) * 0.5, b.t / b.total, _clock)
 	_impacts = _impacts.filter(func(e: Dictionary) -> bool: return _clock - e.t < IMPACT_LIFE)
 	for e in _impacts:
 		Planet.pod_impact(ci, e.rect, (_clock - e.t) / IMPACT_LIFE, e.seed)
@@ -1265,7 +1266,7 @@ func _draw_planet_top(ci: CanvasItem) -> void:
 			past.t = maxf(0.0, b.t - i * 0.03)
 			var at: Array = LobangHazards.blob_at(past)
 			trail.append(((at[0] as Vector2) * 0.5 - Vector2(0, float(at[1]) * 0.5)).round())
-		Planet.blob(ci, ((now[0] as Vector2) * 0.5).round(), float(now[1]) * 0.5, trail, _clock)
+		Planet.blob(ci, ((now[0] as Vector2) * 0.5).round(), float(now[1]) * 0.5, trail, _clock, float(b.get("r", hz.blob_radius)) / hz.blob_radius)
 	for f in hz.falling:
 		var k: float = f.t / f.total
 		Planet.pod_falling(ci, _a(f.rect), pow(1.0 - k, 2.0) * 230.0, _clock)

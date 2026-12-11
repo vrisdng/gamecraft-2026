@@ -103,6 +103,8 @@ func _initialize() -> void:
 	# It keeps erupting for erupt_time, throwing the rest one after another.
 	var thrown := [1]
 	hz.lava_thrown.connect(func(_from: Vector2) -> void: thrown[0] += 1)
+	var landed := [0]
+	hz.lava_landed.connect(func(_at: Vector2) -> void: landed[0] += 1)
 	var targets_ok := true
 	var most := 0
 	for i in int(hz.erupt_time * 60.0) + 4:
@@ -111,12 +113,67 @@ func _initialize() -> void:
 			if m.arena.pit_at(b.to) or not m.arena.floor_rect.has_point(b.to):
 				targets_ok = false
 		most = maxi(most, hz.blobs.size())
-	check(hz.eruptions.is_empty() and thrown[0] >= 4 and most < thrown[0], "it erupts for %.0f s, %d blobs one after another (at most %d in the air at once)" % [hz.erupt_time, thrown[0], most])
+	check(hz.eruptions.is_empty() and thrown[0] >= 4 and most < thrown[0], "it erupts for %.0f s, %d throws one after another (at most %d blobs in the air at once)" % [hz.erupt_time, thrown[0], most])
 	check(targets_ok, "every blob lands on the floor, not in a pit")
 	await frames(int(hz.blob_flight * 1.2 * 60.0) + 4)
-	check(hz.blobs.is_empty() and hz.splats.size() == thrown[0], "they land and leave %d splashes" % hz.splats.size())
+	# A throw is one blob or (12-11) a cluster of 2-3 small ones, so at least one splash each.
+	check(hz.blobs.is_empty() and hz.splats.size() == landed[0] and landed[0] >= thrown[0],
+		"they land and leave %d splashes from %d throws" % [hz.splats.size(), thrown[0]])
 	await frames(int(hz.splat_life * 60.0) + 4)
 	check(hz.splats.is_empty(), "the splashes cool off after %.1f s" % hz.splat_life)
+
+	# 3b. User 12-11 ("the lava is not spread out, too even"): landings near, mid and deep into the map, in sizes,
+	# some in clusters, each stretched along its flight. 300 throws from one pit group, seeded.
+	seed(1211)
+	var group: Rect2 = m.arena._pit_groups[0]
+	var past: Array[float] = []
+	var radii: Array[float] = []
+	var clusters := 0
+	var open_ok := true
+	for i in 300:
+		hz.blobs.clear()
+		hz._throw_blob(group)
+		if hz.blobs.size() > 1:
+			clusters += 1
+		for b in hz.blobs:
+			var from: Vector2 = b.from
+			var to: Vector2 = b.to
+			past.append(from.distance_to(to) - hz._edge_distance(group, from, from.direction_to(to)))
+			radii.append(float(b.r))
+			if not hz._open_for_lava(to):
+				open_ok = false
+	hz.blobs.clear()
+	var near := past.filter(func(d: float) -> bool: return d < 90.0).size()
+	var deep := past.filter(func(d: float) -> bool: return d > 220.0).size()
+	check(near > past.size() / 8 and deep > past.size() / 10 and past.max() > 300.0,
+		"landings spread: %d near (< 90 px past the edge), %d deep (> 220), furthest %.0f" % [near, deep, past.max()])
+	check(open_ok, "and all on open floor")
+	var small := radii.filter(func(r: float) -> bool: return r < hz.blob_radius * 0.9).size()
+	var big := radii.filter(func(r: float) -> bool: return r > hz.blob_radius * 1.15).size()
+	check(radii.min() >= hz.blob_radius * 0.5 - 0.01 and radii.max() <= hz.blob_radius * hz.blob_size.y + 0.01 and small > big and big > 0,
+		"sizes %.0f-%.0f px, small ones (%d) more than big (%d)" % [radii.min(), radii.max(), small, big])
+	check(clusters > 50 and clusters < 130, "%d of 300 throws spray a cluster of small blobs" % clusters)
+	hz.splats.clear()
+	var lc: Vector2 = m.arena.floor_rect.get_center() + Vector2(-330, 120)
+	hz._land_lava(lc, 20.0, lc + Vector2(-100, 0))
+	var sp: Dictionary = hz.splats[0]
+	check(is_equal_approx(sp.r, 20.0) and absf(sp.angle) < 0.01 and sp.stretch >= hz.splat_stretch.x and sp.stretch <= hz.splat_stretch.y,
+		"a splash keeps its size and is stretched (x%.2f) along its flight" % sp.stretch)
+	sp.stretch = 1.4
+	check(hz.in_splat(sp, lc + Vector2(26, 0)) and not hz.in_splat(sp, lc + Vector2(0, 14)) and hz.in_splat(sp, lc + Vector2(0, 11)),
+		"its hot area is that stretched ellipse")
+	hz.lava_scatter = false
+	radii.clear()
+	for i in 40:
+		hz.blobs.clear()
+		hz._throw_blob(group)
+		for b in hz.blobs:
+			radii.append(float(b.r))
+	check(radii.size() == 40 and radii.min() == hz.blob_radius and radii.max() == hz.blob_radius, "lava_scatter = false: the old one-size ring")
+	hz.lava_scatter = true
+	hz.blobs.clear()
+	hz.splats.clear()
+	park(m)
 
 	# 4. A blob on someone: knocked away, stunned a moment, one part burnt off.
 	var at: Vector2 = m.arena.floor_rect.get_center() + Vector2(-330, 120)

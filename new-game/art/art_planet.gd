@@ -313,10 +313,21 @@ static func target(ci: CanvasItem, at: Vector2, radius: float, k: float, clock: 
 	_r(ci, at.x, at.y - 1, 1, 3, Color(LAVA.glow, 0.5 + 0.5 * pulse))
 
 
-## The blob in the air: ground point g, height z (art px); its shadow on the floor and an ember trail.
-static func blob(ci: CanvasItem, g: Vector2, z: float, trail: Array, clock: float) -> void:
+## The blob in the air: ground point g, height z (art px); its shadow on the floor and an ember trail. A small one
+## (size under 0.8, the clusters of 12-11) is a 5x5 drop.
+static func blob(ci: CanvasItem, g: Vector2, z: float, trail: Array, clock: float, size := 1.0) -> void:
 	var s := clampf(1.0 - z / 120.0, 0.3, 1.0)
-	_ellipse(ci, g, 3.0 * s + 1.0, 1.5 * s + 0.5, Color(0, 0, 0.02, 0.45 * s))
+	_ellipse(ci, g, (3.0 * s + 1.0) * size, (1.5 * s + 0.5) * size, Color(0, 0, 0.02, 0.45 * s))
+	if size < 0.8:
+		for i in trail.size():
+			var q: Vector2 = trail[i]
+			var u := float(i) / maxf(trail.size(), 1)
+			_r(ci, q.x, q.y, 1, 1, Color(LAVA.bright if u < 0.4 else LAVA.deep, 1.0 - u * 0.7))
+		var c := (g - Vector2(0, z)).round()
+		_r(ci, c.x - 2, c.y - 2, 5, 5, K)
+		_r(ci, c.x - 1, c.y - 1, 3, 3, LAVA.bright)
+		_r(ci, c.x, c.y - 1, 1, 1, LAVA.glow)
+		return
 	for i in trail.size():
 		var q: Vector2 = trail[i]
 		var u := float(i) / maxf(trail.size(), 1)
@@ -325,15 +336,18 @@ static func blob(ci: CanvasItem, g: Vector2, z: float, trail: Array, clock: floa
 	var p := (g - Vector2(0, z)).round()
 	_r(ci, p.x - 4, p.y - 3, 8, 7, K)
 	_r(ci, p.x - 3, p.y - 4, 6, 9, K)
-	_r(ci, p.x - 3, p.y - 3, 6, 7, LAVA.body)
-	_r(ci, p.x - 2, p.y - 4, 4, 1, LAVA.body)
-	_r(ci, p.x - 3, p.y - 2, 6, 3, LAVA.bright)
-	_r(ci, p.x - 1, p.y - 2, 3, 2, LAVA.glow)
-	if int(clock * 20.0) % 2 == 0:
-		_r(ci, p.x, p.y - 2, 1, 1, LAVA.core)
-	_r(ci, p.x + 1, p.y + 2, 2, 1, LAVA.crust)
-	_r(ci, p.x - 3, p.y + 1, 1, 1, LAVA.crust)
-
+	# 12-11 (user: more layers in the lava): dark red underside with crust bits, red body, a hot top, a bright
+	# spot up-left, a glint.
+	_r(ci, p.x - 3, p.y - 3, 6, 7, LAVA.deep)
+	_r(ci, p.x - 3, p.y - 3, 6, 4, LAVA.body)
+	_r(ci, p.x - 2, p.y - 4, 4, 1, LAVA.hot)
+	_r(ci, p.x - 2, p.y - 3, 3, 2, LAVA.bright)
+	_r(ci, p.x - 2, p.y - 2, 2, 1, LAVA.glow)
+	if int(clock * 6.0) % 3 != 0:
+		_r(ci, p.x - 2, p.y - 3, 1, 1, LAVA.core)
+	_r(ci, p.x, p.y + 2, 2, 1, LAVA.dark)
+	_r(ci, p.x + 1, p.y + 1, 2, 1, LAVA.crust)
+	_r(ci, p.x - 3, p.y + 2, 1, 1, LAVA.crust)
 
 ## A splash where a blob hit (u 0..1 over the first moment): droplets flying out and down.
 static func splash(ci: CanvasItem, at: Vector2, u: float, seed: int) -> void:
@@ -371,44 +385,97 @@ static func sizzle(ci: CanvasItem, at: Vector2, clock: float, seed: int) -> void
 		_r(ci, x, at.y + 1 - sin(u * PI) * 4.0, 1, 1, Color(LAVA.glow if u < 0.5 else LAVA.bright, 1.0 - u))
 
 
-## The puddle a blob leaves (age k 0..1 of its life): hot and red, then darkening to a crust with fading cracks.
-static func puddle(ci: CanvasItem, at: Vector2, radius: float, k: float, seed: int) -> void:
-	# v3.5 (user 12-11, "lasts about five seconds"): red-hot for the first 60% of its life, cooling over the next 20%,
-	# then a dark crust that fades out.
+## The puddle a blob leaves (age k 0..1 of its life), stretched `stretch` times along `angle` on the ground (the way it
+## flew) and seen at 0.6 height. 12-11 (user: more layers in the lava): drawn as nested shapes of one seeded outline:
+## a scorched ring on the ground and a faint warm glow while hot, a dark crust lip (thicker at the bottom: it stands up
+## a little), the body in deep red, a lighter red pool and a hot orange heart set up and left (light from above), a tiny
+## yellow core only while fresh, a light rim along the upper edge, slow bubbles that swell and pop, and as it cools dark
+## crust plates spreading in from the edge, until it is all crust and fades. Red-hot for the first 60% of its life
+## (v3.5, about five seconds), cooling over the next 20%.
+static func puddle(ci: CanvasItem, at: Vector2, radius: float, k: float, seed: int, angle := 0.0, stretch := 1.0) -> void:
+	var on_floor := func(v: Vector2) -> Vector2:
+		var w := Vector2(v.x * stretch, v.y).rotated(angle)
+		return at + Vector2(w.x, w.y * 0.6)
+	var n := 16
+	var radii := []
+	for i in n:
+		radii.append(radius * (0.72 + 0.42 * _h(i, seed)))
+	# One outline at a scale, shifted (ground px before the 0.6 squash) and rounded to whole pixels.
+	var shape := func(scale: float, shift: Vector2) -> PackedVector2Array:
+		var pts := PackedVector2Array()
+		for i in n:
+			var a := i * TAU / n
+			pts.append(((on_floor.call(Vector2(cos(a), sin(a)) * float(radii[i]) * scale + shift) as Vector2)).round())
+		return pts
 	var fade := clampf((1.0 - k) / 0.15, 0.0, 1.0)
-	var heat := clampf(1.0 - (k - 0.6) / 0.2, 0.0, 1.0)
-	var body: Color = LAVA.crust.lerp(LAVA.body, heat)
-	var rim: Color = K
-	var n := 14
-	var pts := PackedVector2Array()
+	var heat := clampf(1.0 - (k - 0.6) / 0.2, 0.0, 1.0)       # 1 while red-hot (the slowing 5 s), 0 once crusted
+	var fresh := clampf(1.0 - k / 0.3, 0.0, 1.0)              # the first moments
+	var cool := clampf((k - 0.4) / 0.45, 0.0, 1.0)            # crust plates spread over this
+	var up := Vector2(-0.35, -0.55) * radius                   # where the light comes from (ground px)
+	# Ground: scorch ring, and a faint warm glow round it while it is hot.
+	ci.draw_colored_polygon(shape.call(1.32, Vector2.ZERO), Color(G.scorch, 0.55 * fade))
+	if heat > 0.0:
+		ci.draw_colored_polygon(shape.call(1.2, Vector2.ZERO), Color(LAVA.dark, 0.35 * heat * fade))
+	# The lip: crust all round, a bit thicker at the bottom.
+	ci.draw_colored_polygon(shape.call(1.1, Vector2(0, radius * 0.18)), Color(LAVA.crust, fade))
+	ci.draw_colored_polygon(shape.call(1.08, Vector2.ZERO), Color(LAVA.crust, fade))
+	# Body, then a lighter pool and the hot heart, both set towards the light.
+	var body: Color = LAVA.crust.lerp(LAVA.deep, heat)
+	ci.draw_colored_polygon(shape.call(1.0, Vector2.ZERO), Color(body, fade))
+	if heat > 0.0:
+		ci.draw_colored_polygon(shape.call(0.8, up * 0.15), Color(LAVA.deep.lerp(LAVA.body, heat), fade))
+		ci.draw_colored_polygon(shape.call(0.55, up * 0.28), Color(LAVA.body.lerp(LAVA.hot, heat), fade))
+		ci.draw_colored_polygon(shape.call(0.32, up * 0.38), Color(LAVA.hot.lerp(LAVA.bright, fresh), heat * fade))
+	if fresh > 0.0:
+		ci.draw_colored_polygon(shape.call(0.14, up * 0.45), Color(LAVA.glow, fresh * 0.9))
+	# Crust plates: dark floating skins that grow and merge as it cools; the gaps between them glow.
+	if cool > 0.0:
+		for i in 5:
+			var a := _h(i + 80, seed) * TAU
+			var d := radius * (0.45 + 0.45 * _h(i + 90, seed))   # the edges crust first, the middle stays hot longest
+			var c: Vector2 = on_floor.call(Vector2(cos(a), sin(a)) * d)
+			var pr := radius * (0.08 + 0.42 * cool * cool) * (0.7 + 0.5 * _h(i + 100, seed))
+			var plate := PackedVector2Array()
+			for j in 6:
+				var b := j * TAU / 6.0 + _h(i + j, seed)
+				var rr := pr * (0.7 + 0.4 * _h(i * 7 + j, seed + 3))
+				plate.append((c + Vector2(cos(b) * rr * stretch, sin(b) * rr * 0.6)).round())
+			ci.draw_colored_polygon(plate, Color(LAVA.dark.lerp(LAVA.crust, cool), fade))
+			# Its sunlit top edge, one pixel lighter.
+			_r(ci, c.x - pr * 0.4, c.y - pr * 0.6 * 0.7, maxf(1.0, pr * 0.7), 1, Color(LAVA.deep.lerp(LAVA.dark, cool), fade))
+	# Light rim along the upper edge (the surface catching the light).
+	var rim: PackedVector2Array = shape.call(0.92, up * 0.05)
+	var rim_col := Color(LAVA.bright.lerp(LAVA.deep, cool), (0.4 + 0.5 * heat) * fade)
 	for i in n:
 		var a := i * TAU / n
-		var rr := radius * (0.7 + 0.45 * _h(i, seed))
-		pts.append((at + Vector2(cos(a) * rr, sin(a) * rr * 0.6)).round())
-	var rim_pts := PackedVector2Array()
-	for q in pts:
-		rim_pts.append(at + (q - at) * 1.15 + Vector2(0, 1))
-	ci.draw_colored_polygon(rim_pts, Color(rim, 0.8 * fade))
-	ci.draw_colored_polygon(pts, Color(body, fade))
-	# Cracks / hot veins.
-	var vein: Color = LAVA.glow.lerp(LAVA.hot, 1.0 - heat)
-	var va := (0.35 + 0.65 * heat) * fade * (1.0 if k < 0.85 else (1.0 - k) / 0.15)
-	for i in 4:
-		var a := _h(i + 20, seed) * TAU
-		var len := radius * (0.4 + 0.4 * _h(i + 30, seed))
-		for j in int(len):
-			var q := at + Vector2(cos(a + j * 0.15) * j, sin(a + j * 0.15) * j * 0.6)
-			_r(ci, q.x, q.y, 1, 1, Color(vein, va))
-	if heat > 0.0:
-		_ellipse(ci, at, radius * 0.35, radius * 0.2, Color(LAVA.bright, 0.8 * heat * fade))
-	# Satellite drops.
+		var facing := Vector2(cos(a), sin(a)).rotated(angle).dot(Vector2(-0.4, -0.9))
+		if facing > 0.35:
+			var q: Vector2 = rim[i]
+			var q2: Vector2 = rim[(i + 1) % n]
+			_r(ci, minf(q.x, q2.x), q.y, absf(q2.x - q.x) + 1.0, 1, rim_col)
+	# Bubbles while hot: a ring swells for 0.9 s, pops into two drops (slow, a few at a time).
+	if heat > 0.3:
+		for i in 3:
+			var life := 1.6 + 0.8 * _h(i + 120, seed)
+			var u := fposmod(k * 7.0 + _h(i + 130, seed) * life, life) / life
+			var a := _h(i + 140, seed + int((k * 7.0 + _h(i + 130, seed) * life) / life)) * TAU
+			var c: Vector2 = (on_floor.call(Vector2(cos(a), sin(a)) * radius * 0.45 + up * 0.2) as Vector2).round()
+			if u < 0.55:
+				var br := 0.5 + 1.5 * u / 0.55
+				_r(ci, c.x - br, c.y - br * 0.6, br * 2.0, 1, Color(LAVA.glow, 0.8 * heat * fade))
+				_r(ci, c.x - br, c.y + br * 0.6, br * 2.0, 1, Color(LAVA.deep, 0.8 * heat * fade))
+			elif u < 0.7:
+				_r(ci, c.x - 2, c.y - 1, 1, 1, Color(LAVA.glow, heat * fade))
+				_r(ci, c.x + 2, c.y - 1, 1, 1, Color(LAVA.glow, heat * fade))
+	# Satellite drops round it, with their own crust.
 	for i in 4:
 		var a := _h(i + 50, seed) * TAU
-		var q := at + Vector2(cos(a), sin(a) * 0.6) * radius * (1.25 + 0.3 * _h(i + 60, seed))
-		_r(ci, q.x, q.y, 2, 1, Color(body, fade))
-	# Steam over a hot puddle.
+		var q: Vector2 = on_floor.call(Vector2(cos(a), sin(a)) * radius * (1.3 + 0.3 * _h(i + 60, seed)))
+		_r(ci, q.x - 1, q.y, 3, 2, Color(LAVA.crust, fade))
+		_r(ci, q.x, q.y, 1, 1, Color(LAVA.body.lerp(LAVA.crust, cool), fade))
+	# Steam over a hot puddle (slow).
 	if heat > 0.2:
 		for i in 3:
-			var u := fposmod(k * 6.0 + i / 3.0, 1.0)
+			var u := fposmod(k * 5.0 + i / 3.0, 1.0)
 			var q := at + Vector2((_h(i + 70, seed) - 0.5) * radius, -u * 10.0)
 			_r(ci, q.x, q.y, 1, 1, Color(LAVA.smoke, 0.6 * (1.0 - u) * heat))

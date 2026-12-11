@@ -10,7 +10,7 @@ extends Node2D
 
 signal rumbled(pit: Rect2)
 signal erupted(pit: Rect2)
-signal lava_thrown(from: Vector2)   ## one blob leaves the pit (the eruption throws them one after another)
+signal lava_thrown(from: Vector2)   ## one throw leaves the pit (a blob or, 12-11, a cluster of small ones)
 signal lava_landed(at: Vector2)
 signal cargo_falling(rect: Rect2)
 signal cargo_landed(wall: LobangWall)
@@ -24,6 +24,16 @@ var blob_count := Vector2i(6, 8)        ## blobs over the whole eruption
 var blob_flight := 1.1                  ## seconds in the air (its landing spot is marked the whole time)
 var blob_reach := Vector2(50.0, 190.0)  ## how far past the pit's edge they land
 var blob_radius := 26.0                 ## splash size (world px)
+## User 12-11 ("the lava is not spread out, too even"): it was a tidy ring of same-size splashes 50-190 px round
+## the pit. With lava_scatter the blobs spread much further and less evenly: blob_bands = [chance, from, to] past the
+## pit's edge (near, mid, deep into the map), the splashes come in sizes (blob_size times blob_radius, small ones more
+## often), some throws spray a cluster of 2-3 small blobs, the throws come in bursts and pauses, and each splash is
+## stretched along its flight.
+var lava_scatter := true
+var blob_bands := [[0.3, 20.0, 90.0], [0.4, 90.0, 220.0], [0.3, 220.0, 420.0]]
+var blob_size := Vector2(0.65, 1.45)
+var blob_cluster := 0.3
+var splat_stretch := Vector2(1.0, 1.5)
 var blob_knock := 380.0
 var blob_stun := 0.45
 var blob_drop := 1                      ## parts burnt off the one hit (0 = all)
@@ -47,9 +57,9 @@ var clock := 0.0
 var rumbles: Array[Dictionary] = []
 ## Pits erupting now: {pit: Rect2, left, total, count, thrown, next}.
 var eruptions: Array[Dictionary] = []
-## Lava blobs in the air: {from: Vector2, to: Vector2, t, total, height}.
+## Lava blobs in the air: {from: Vector2, to: Vector2, t, total, height, r}.
 var blobs: Array[Dictionary] = []
-## Cooling splashes: {at: Vector2, age, life, seed}.
+## Cooling splashes: {at: Vector2, age, life, seed, r, angle, stretch}.
 var splats: Array[Dictionary] = []
 ## Pods on their way down: {rect: Rect2, t, total}.
 var falling: Array[Dictionary] = []
@@ -114,16 +124,21 @@ func step(delta: float) -> void:
 		e.left -= delta
 		e.next -= delta
 		if e.next <= 0.0 and e.thrown < e.count:
-			_throw_blob(e.pit)
+			_throw_blob(e.pit, e)
 			e.thrown += 1
-			e.next = e.total / e.count * randf_range(0.6, 1.3)
+			var gap: float = e.total / e.count
+			if lava_scatter:
+				# Bursts and pauses: a quick one now and then, otherwise a longer wait.
+				e.next = gap * (randf_range(0.12, 0.3) if randf() < 0.35 else randf_range(0.8, 1.7))
+			else:
+				e.next = gap * randf_range(0.6, 1.3)
 		if e.left <= 0.0:
 			eruptions.erase(e)
 	for b in blobs.duplicate():
 		b.t += delta
 		if b.t >= b.total:
 			blobs.erase(b)
-			_land_lava(b.to)
+			_land_lava(b.to, b.get("r", blob_radius), b.from)
 	for s in splats.duplicate():
 		s.age += delta
 		if s.age >= s.life:
@@ -164,8 +179,9 @@ func _erupt(group: Rect2) -> void:
 	m.shake = maxf(m.shake, 5.0)
 
 
-## One blob out of an erupting pit group, to open floor past its edge.
-func _throw_blob(group: Rect2) -> void:
+## One throw out of an erupting pit group, to open floor past its edge: one blob, or with lava_scatter sometimes a
+## cluster of 2-3 smaller ones landing close together.
+func _throw_blob(group: Rect2, e := {}) -> void:
 	var pieces := _pit_pieces(group)
 	if pieces.is_empty():
 		pieces = [group]
@@ -174,10 +190,27 @@ func _throw_blob(group: Rect2) -> void:
 	var to := _lava_target(group, from)
 	if to == Vector2.INF:
 		return
+	var sizes: Array[float] = [blob_radius]
+	if lava_scatter:
+		# Bigger ones are rarer: the square of a uniform number leans small.
+		sizes = [blob_radius * lerpf(blob_size.x, blob_size.y, pow(randf(), 1.6))]
+		if randf() < blob_cluster:
+			sizes = []
+			for k in randi_range(2, 3):
+				sizes.append(blob_radius * randf_range(0.5, 0.75))
 	var flight := blob_flight * randf_range(0.85, 1.15)
-	blobs.append({"from": from, "to": to, "t": 0.0, "total": flight, "height": 70.0 + from.distance_to(to) * 0.45})
+	for k in sizes.size():
+		var at := to
+		if k > 0:
+			at = _near_open(to + Vector2.from_angle(randf() * TAU) * randf_range(18.0, 38.0), to)
+		blobs.append({"from": from, "to": at, "t": 0.0, "total": flight * randf_range(0.95, 1.1), "height": 70.0 + from.distance_to(at) * 0.45, "r": sizes[k]})
 	lava_thrown.emit(from)
 	m.shake = maxf(m.shake, 2.0)
+
+
+## `at` if it is open floor a blob may land on, else `fallback`.
+func _near_open(at: Vector2, fallback: Vector2) -> Vector2:
+	return at if _open_for_lava(at) else fallback
 
 
 ## Is `at` on a splash that is still hot? The splash is an ellipse about blob_radius wide and 0.6 as deep.
@@ -185,33 +218,53 @@ func on_hot_lava(at: Vector2) -> bool:
 	for s in splats:
 		if s.age >= lava_hot:
 			continue
-		var d: Vector2 = at - (s.at as Vector2)
-		if pow(d.x / blob_radius, 2.0) + pow(d.y / (blob_radius * 0.6), 2.0) <= 1.0:
+		if in_splat(s, at):
 			return true
 	return false
 
 
-## A landing spot on open floor out from the pit, or INF when none turns up.
+## Is `at` inside splash `s`: an ellipse of radius r on the ground, stretched along its flight, seen at 0.6 height.
+func in_splat(s: Dictionary, at: Vector2) -> bool:
+	var d: Vector2 = at - (s.at as Vector2)
+	d.y /= 0.6
+	d = d.rotated(-float(s.get("angle", 0.0)))
+	d.x /= float(s.get("stretch", 1.0))
+	return d.length() <= float(s.get("r", blob_radius))
+
+
+## A landing spot on open floor out from the pit, or INF when none turns up. With lava_scatter the distance comes
+## from blob_bands (after a dozen misses on walls or the map's edge, from the old near range).
 func _lava_target(group: Rect2, from: Vector2) -> Vector2:
-	var arena = m.arena
-	var floor_rect: Rect2 = arena.floor_rect.grow(-20.0)
 	for attempt in 24:
 		var dir := Vector2.from_angle(randf() * TAU)
+		var reach := randf_range(blob_reach.x, blob_reach.y)
+		if lava_scatter and attempt < 12:
+			var roll := randf()
+			for band: Array in blob_bands:
+				if roll < float(band[0]):
+					reach = randf_range(band[1], band[2])
+					break
+				roll -= float(band[0])
 		# From the pit's edge outwards: start at the group's edge along dir.
 		var edge := _edge_distance(group, from, dir)
-		var at: Vector2 = from + dir * (edge + randf_range(blob_reach.x, blob_reach.y))
-		if not floor_rect.has_point(at) or arena.pit_at(at):
-			continue
-		var clear := true
-		for home: Rect2 in arena.homes:
-			if home.grow(8).has_point(at):
-				clear = false
-		for rect: Rect2 in arena.solid_rects():
-			if rect.grow(8).has_point(at):
-				clear = false
-		if clear:
+		var at: Vector2 = from + dir * (edge + reach)
+		if _open_for_lava(at):
 			return at
 	return Vector2.INF
+
+
+## Open floor a blob may land on: inside the floor, not in a pit, a home or a wall.
+func _open_for_lava(at: Vector2) -> bool:
+	var arena = m.arena
+	if not arena.floor_rect.grow(-20.0).has_point(at) or arena.pit_at(at):
+		return false
+	for home: Rect2 in arena.homes:
+		if home.grow(8).has_point(at):
+			return false
+	for rect: Rect2 in arena.solid_rects():
+		if rect.grow(8).has_point(at):
+			return false
+	return true
 
 
 static func _edge_distance(box: Rect2, from: Vector2, dir: Vector2) -> float:
@@ -221,13 +274,22 @@ static func _edge_distance(box: Rect2, from: Vector2, dir: Vector2) -> float:
 	return d
 
 
-func _land_lava(at: Vector2) -> void:
-	splats.append({"at": at, "age": 0.0, "life": splat_life, "seed": randi()})
+func _land_lava(at: Vector2, r := -1.0, from := Vector2.INF) -> void:
+	if r <= 0.0:
+		r = blob_radius
+	var angle := 0.0
+	var stretch := 1.0
+	if lava_scatter and from != Vector2.INF and from != at:
+		# Stretched along the flight, a little, measured on the ground (undo the 0.6 height squash).
+		var d := at - from
+		angle = Vector2(d.x, d.y / 0.6).angle()
+		stretch = randf_range(splat_stretch.x, splat_stretch.y)
+	splats.append({"at": at, "age": 0.0, "life": splat_life, "seed": randi(), "r": r, "angle": angle, "stretch": stretch})
 	lava_landed.emit(at)
 	for player: LobangPlayer in m.players:
 		if m.banks[player.player_number - 1].contains_player(player):
 			continue
-		if player.position.distance_to(at) > blob_radius + player.body_radius:
+		if player.position.distance_to(at) > r + player.body_radius:
 			continue
 		if player.try_block():
 			continue
@@ -237,7 +299,7 @@ func _land_lava(at: Vector2) -> void:
 		player.receive_bang(dir * blob_knock, blob_stun, true)
 		m._drop_inventory(player, Vector2.ZERO, false, blob_drop, true, null)
 		m.player_hurt.emit(player, "lava")
-	_shove_loot(at, blob_radius + 10.0, 260.0)
+	_shove_loot(at, r + 10.0, 260.0)
 	m.shake = maxf(m.shake, 4.0)
 
 
@@ -350,9 +412,9 @@ func _draw() -> void:
 		draw_rect((e.pit as Rect2).grow(4.0), Color(1.0, 0.35, 0.05, 0.6 + 0.3 * sin(clock * 12.0)), false, 4.0)
 	for s in splats:
 		var k: float = s.age / s.life
-		draw_circle(s.at, blob_radius * 0.8, Color(1.0, 0.35 - 0.2 * k, 0.1, 0.7 * (1.0 - k)))
+		draw_circle(s.at, float(s.get("r", blob_radius)) * 0.8, Color(1.0, 0.35 - 0.2 * k, 0.1, 0.7 * (1.0 - k)))
 	for b in blobs:
-		draw_arc(b.to, blob_radius, 0.0, TAU, 24, Color(1.0, 0.4, 0.1, 0.8), 2.0)
+		draw_arc(b.to, float(b.get("r", blob_radius)), 0.0, TAU, 24, Color(1.0, 0.4, 0.1, 0.8), 2.0)
 		var at := blob_at(b)
 		draw_circle((at[0] as Vector2) - Vector2(0, at[1]), 7.0, Color(1.0, 0.55, 0.15))
 	for f in falling:
