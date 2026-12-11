@@ -105,6 +105,8 @@ var _pause_online := false
 # Pages that come back to where they were opened from.
 var _back_to := Screen.MAIN
 var _page := 0
+## The training ground (art/art_tutorial.gd), reached from the main menu.
+var tut: Node
 var _cfg := {"music": 0.6, "sfx": 0.8, "full": false, "shake": 0, "cards": true}
 
 
@@ -145,6 +147,10 @@ func setup(game: Node2D) -> void:
 	for player in m.players:
 		player.detonated.connect(_on_detonated)
 	_reset_stats()
+	tut = preload("res://art/art_tutorial.gd").new()
+	tut.name = "Tutorial"
+	add_child(tut)
+	tut.setup(self)
 	screen = Screen.MAIN
 
 
@@ -201,6 +207,8 @@ func _process(delta: float) -> void:
 
 
 func _step_match(_delta: float) -> void:
+	if tut.frame(_delta):
+		return
 	var online = m.online
 	if _online_match:
 		if online.socket == null:
@@ -313,9 +321,9 @@ func _input(event: InputEvent) -> void:
 			if _is(event, ["ui_cancel"]):
 				_go(_back_to)
 			elif _is(event, ["p1_left", "p2_left"]):
-				_page = 0
+				_page = maxi(0, _page - 1)
 			elif _is(event, ["p1_right", "p2_right", "ui_accept"]) or event.physical_keycode == KEY_E:
-				_page = 1
+				_page = mini(_howto_pages() - 1, _page + 1)
 
 
 func _handled() -> void:
@@ -337,6 +345,15 @@ func _input_play(event: InputEvent) -> void:
 			_click(id)
 		return
 	if not (event is InputEventKey and event.pressed and not event.echo):
+		return
+	if tut.active and tut.finished:
+		_handled()
+		if tut.finish_t > tut.FINISH_HOLD and (event.physical_keycode in [KEY_E, KEY_ENTER, KEY_KP_ENTER, KEY_SPACE, KEY_ESCAPE]):
+			_leave_match(Screen.MAIN)
+		return
+	if tut.active and event.physical_keycode == KEY_TAB:
+		_handled()
+		tut.skip()
 		return
 	if event.physical_keycode == KEY_ESCAPE or _is(event, ["pause_match"]):
 		_handled()
@@ -406,6 +423,7 @@ func _click(id: String) -> void:
 	match screen:
 		Screen.MAIN:
 			match id:
+				"tutorial": tut.start()
 				"local": _enter_lobby([false, false], "local")
 				"bot": _enter_lobby([false, true], "bot")
 				"botbot": _enter_lobby([true, true], "botbot")
@@ -435,7 +453,10 @@ func _click(id: String) -> void:
 					_go(Screen.PLAY)
 				"restart":
 					get_tree().paused = false
-					_start_local()
+					if tut.active:
+						tut.start()
+					else:
+						_start_local()
 				"howto": _open_page(Screen.HOWTO)
 				"settings": _open_page(Screen.SETTINGS)
 				"fighters": _leave_match(Screen.LOBBY)
@@ -465,7 +486,7 @@ func _click(id: String) -> void:
 		Screen.HOWTO:
 			match id:
 				"back": _go(_back_to)
-				"page": _page = 1 - _page
+				"page": _page = (_page + 1) % _howto_pages()
 
 
 func _open_page(to: Screen) -> void:
@@ -484,6 +505,7 @@ func _open_pause() -> void:
 
 func _leave_match(to: Screen) -> void:
 	get_tree().paused = false
+	tut.stop()
 	_set_speed(0)
 	m.return_to_menu()
 	if to == Screen.LOBBY:
@@ -1271,10 +1293,11 @@ func _draw_main() -> void:
 	var t := _title("lobang", 34, 48, 4, "left")
 	_t("GRAB THE PARTS. BANG YOUR MATE. BUILD YOUR ROCKET.", 36, 48 + t.y + 6, C.mut)
 	var bots: bool = m.ui.bot_ready
-	var modes := [["local", "LOCAL 2P", "ONE KEYBOARD", true], ["bot", "VS BOT", "YOU + MOUSE AIM", bots], ["botbot", "BOT VS BOT", "WATCH TWO BOTS", bots], ["online", "ONLINE 1V1", "ROOM CODE", m.online.menu != null]]
+	var modes := [["tutorial", "TUTORIAL", "LEARN TO PLAY · 2 PLAYERS", true], ["local", "LOCAL 2P", "ONE KEYBOARD", true], ["bot", "VS BOT", "YOU + MOUSE AIM", bots], ["botbot", "BOT VS BOT", "WATCH TWO BOTS", bots], ["online", "ONLINE 1V1", "ROOM CODE", m.online.menu != null]]
 	for i in modes.size():
 		var md: Array = modes[i]
-		_button(md[0], 36, 132 + i * 27, 226, 22, md[1], {"align": "left", "icon": "icon_" + md[0], "sub": md[2], "on": md[3]})
+		var icon: String = "icon_local" if md[0] == "tutorial" else "icon_" + md[0]
+		_button(md[0], 36, 122 + i * 25, 226, 22, md[1], {"align": "left", "icon": icon, "sub": md[2], "on": md[3]})
 	var small := ["howto", "settings"] if OS.has_feature("web") else ["howto", "settings", "quit"]
 	var labels := {"howto": "HOW TO PLAY", "settings": "SETTINGS", "quit": "QUIT"}
 	var sw := floorf((226 - 4 * (small.size() - 1)) / small.size())
@@ -1705,6 +1728,7 @@ func _draw_play(frozen := false) -> void:
 		_draw_cards()
 	if not frozen:
 		_draw_cine()
+	tut.draw_ui()
 
 
 func _draw_banner() -> void:
@@ -1777,6 +1801,8 @@ func _draw_cards() -> void:
 			_hints(630 - _hints(0, 0, items, false, C.mut, 2, true) + 2, by + 18, items, false, C.mut, 2)
 	var notice: String = m.ui.notice
 	var tip: String = notice.to_upper() if notice != "" else "TIP: " + TIPS[_tip % TIPS.size()]
+	if tut.active:
+		tip = "TAB: SKIP THIS STEP"
 	var lines := _wrap(tip, 200)
 	_tc(lines[0], 320, by + 8, C.G if notice != "" else C.mut, false, false)
 	var esc := [[["ESC"], "MENU" if _online_match else "PAUSE"]]
@@ -1834,6 +1860,8 @@ func _draw_pause() -> void:
 	var items: Array = [["resume", "RESUME"], ["howto", "HOW TO PLAY"], ["settings", "SETTINGS"]]
 	if not _pause_online:
 		items = [["resume", "RESUME"], ["restart", "RESTART MATCH"], ["howto", "HOW TO PLAY"], ["settings", "SETTINGS"], ["fighters", "CHANGE FIGHTERS"]]
+		if tut.active:
+			items = [["resume", "RESUME"], ["restart", "RESTART TUTORIAL"], ["howto", "HOW TO PLAY"], ["settings", "SETTINGS"]]
 	for i in items.size():
 		_button(items[i][0], x + 16, y + 74 + i * 25, w - 32, 20, items[i][1], {"align": "left"})
 	_r(x + 16, y + 202, w - 32, 1, C.line)
@@ -2035,14 +2063,136 @@ func _draw_settings() -> void:
 
 # ---------------------------------------------------------------- how to play
 
+## Page 3 of HOW TO PLAY (12-11, with the tutorial): the cheat sheet for what the first two pages don't cover yet:
+## stealing, the two kinds of mash, the four items. Drawn live (fighters from the game's sheets). Off until the
+## person has seen it (their rule: art is shown before it goes in).
+const CHEAT_SHEET := false
+const ITEM_SHEETS := [["item_shoes", "SHOES", "6 S OF EXTRA SPEED."], ["item_magnet", "MAGNET", "PULLS LOOSE PARTS TO YOU FOR 5 S."],
+	["item_full", "FULL", "YOUR NEXT BANG IS FULLY CHARGED AT ONCE."], ["item_shield", "SHIELD", "BLOCKS THE NEXT HIT (UP TO 10 S)."]]
+
+
+func _howto_pages() -> int:
+	return 3 if CHEAT_SHEET else 2
+
+
 func _draw_howto() -> void:
 	if _back_to == Screen.PAUSE:
 		_dim(1.0)
-	_pic("howto1" if _page == 0 else "howto2", 0, 0)
+	if _page >= 2:
+		_draw_cheat_sheet()
+	else:
+		_pic("howto1" if _page == 0 else "howto2", 0, 0)
+		if CHEAT_SHEET:
+			# The baked pages say "PAGE n / 2": the badge is redrawn for three pages.
+			var label := "PAGE %d / 3" % (_page + 1)
+			var w := _tw(label, false) + 10
+			_r(560, 7, 70, 13, C.bar)
+			_r(628 - w, 8, w, 11, K)
+			_r(629 - w, 9, w - 2, 9, C.gd)
+			_r(629 - w, 9, w - 2, 1, C.gm)
+			_t(label, 633 - w, 11, C.G, false, false)
 	_hit("back", Rect2(6, 3, 80, 20))
 	_hit("page", Rect2(0, 30, 640, 300))
 	if Rect2(6, 3, 80, 20).has_point(_mouse):
 		_t("← BACK", 12, 10, C.ink)
+
+
+func _draw_cheat_sheet() -> void:
+	_r(0, 0, 640, 360, C.bg)
+	_header("HOW TO PLAY", "PAGE 3 / 3")
+	var cards := [
+		["1 · STEAL", "BANG SOMEONE WHO CARRIES PARTS: THEY FLY LOOSE. LOOSE PARTS BLINK FOR A MOMENT: THE ONE WHO WAS HIT CAN'T GRAB THEM BACK YET."],
+		["2 · EDGE MASH", "CATCH THEM ON THE EDGE OF A CHARGED BANG AND THE CAMERA ZOOMS IN: MASH YOUR BANG KEY! WIN = A HUGE HIT. LOSE = THEY DODGE."],
+		["3 · HEAD-ON MASH", "TWO CHARGED BANGS MEET HEAD-ON: MASH! THE WINNER'S BANG LANDS. A TIE BOUNCES YOU BOTH APART."],
+	]
+	for i in 3:
+		var x := 14.0 + i * 206
+		var y := 36.0
+		_panel(x, y, 198, 164, C.panel, C.line, C.line2)
+		_t(cards[i][0], x + 8, y + 7, C.G)
+		_r(x + 6, y + 20, 186, 86, Color("#0d1420"))
+		_r(x + 6, y + 105, 186, 1, C.line)
+		_cheat_vignette(i, x + 6, y + 20)
+		_para(cards[i][1], x + 8, y + 112, 182, C.txt)
+	# Items.
+	var iy := 208.0
+	_panel(14, iy, 404, 122, C.panel, C.line, C.line2)
+	_t("ITEMS", 22, iy + 7, C.G)
+	_t("SMASH A CARGO POD, GRAB THE ITEM. IT'S GONE AFTER 20 S.", 60, iy + 9, C.mut, false, false)
+	for k in 4:
+		var col := k % 2
+		var row := k / 2
+		var x := 22.0 + col * 198
+		var y := iy + 26 + row * 46
+		_r(x, y, 36, 36, Color("#0d1420"))
+		var sh: Dictionary = skin._sheet(ITEM_SHEETS[k][0]) if skin != null else {}
+		if not sh.is_empty():
+			var f := _anim(8, sh.n, k * 0.3)
+			_c.draw_texture_rect_region(sh.tex, Rect2(x + 2, y + 2, 32, 32), Rect2(f * sh.w, 0, sh.w, sh.h))
+		_t(ITEM_SHEETS[k][1], x + 42, y + 4, C.ink)
+		_para(ITEM_SHEETS[k][2], x + 42, y + 16, 140, C.mut)
+	# Tutorial pointer and the planet's two hazards that slow or stop you.
+	_panel(426, iy, 200, 122, C.panel, C.line, C.line2, C.G)
+	_t("NEW HERE?", 434, iy + 7, C.G)
+	_para("PLAY THE TUTORIAL ON THE MAIN MENU: EIGHT SHORT STEPS FOR TWO PLAYERS, THEN A REAL MATCH.", 434, iy + 22, 184, C.txt)
+	_hints(434, iy + 52, [[["TAB"], "SKIPS A STEP"]])
+	_r(432, iy + 68, 188, 1, C.line)
+	_t("ALSO GOOD TO KNOW", 434, iy + 74, C.G, false, false)
+	_para("HOT LAVA ON THE FLOOR SLOWS YOU. A POD LANDING ON YOU KNOCKS ALL YOUR PARTS OFF.", 434, iy + 86, 184, C.mut)
+	_footer([[["A", "D", "/", "←", "→"], "PAGE"], [["ESC"], "BACK"]])
+
+
+## The little scenes on the cheat sheet: fighters from the game's own sheets, parts, the tug bar.
+func _cheat_vignette(i: int, x: float, y: float) -> void:
+	var K2 := LobangCharacters.Kind.BALANCED
+	var foot := y + 74
+	var part := _img("icon_part")
+	match i:
+		0:
+			# Blue's BANG strip runs into orange; three parts fly out, blinking, with orange's lock ring.
+			for k in 76:
+				if k % 2 == 0:
+					_r(x + 40 + k, foot - 30, 1, 1, Color(TEAM[0].L, 0.8))
+					_r(x + 40 + k, foot - 4, 1, 1, Color(TEAM[0].L, 0.8))
+			_r(x + 40, foot - 29, 76, 25, Color(TEAM[0].M, 0.18))
+			_person(K2, 0, "burst", _anim(6, 4), x + 36, foot, false, 2.0)
+			_person(K2, 1, "hurt", _anim(6, 4), x + 130, foot, true, 2.0)
+			var blink := int(_clock * 6.0) % 2 == 0
+			for k in 3:
+				var a := -2.2 + k * 0.9
+				var pt := Vector2(x + 140, foot - 40) + Vector2.from_angle(a) * (30.0 + 4.0 * sin(_clock * 3.0 + k))
+				if part != null and blink:
+					_c.draw_texture(part, pt.round() - Vector2(4, 4))
+				for s in 10:
+					var ang := s * TAU / 10.0
+					if float(s) / 10.0 < 0.65:
+						_r(roundf(pt.x + cos(ang) * 7), roundf(pt.y + sin(ang) * 7), 1, 1, TEAM[1].M)
+		1:
+			# Orange only in the edge band (dotted), zoomed-in bars, the BANG key flashing.
+			_r(x, y, 186, 6, K)
+			_r(x, y + 80, 186, 6, K)
+			_r(x + 40, foot - 26, 86, 22, Color(TEAM[0].M, 0.18))
+			for k in 86:
+				if k % 3 == 0:
+					_r(x + 40 + k, foot - 40, 1, 1, C.G)
+					_r(x + 40 + k, foot + 10, 1, 1, C.G)
+			_person(K2, 0, "push", _anim(8, 4), x + 36, foot - 2, false, 2.0)
+			_person(K2, 1, "push", _anim(8, 4, 0.2), x + 108, foot - 30, true, 2.0)
+			var on := int(_clock * 8.0) % 2 == 0
+			_keycap(x + 140, y + 10, "E", true)
+			_t("MASH!", x + 140, y + 24, C.G if on else C.w)
+		2:
+			# Face to face, a tug bar over them.
+			_person(K2, 0, "push", _anim(8, 4), x + 70, foot, false, 2.0)
+			_person(K2, 1, "push", _anim(8, 4, 0.12), x + 118, foot, true, 2.0)
+			var tug := 0.5 + 0.25 * sin(_clock * 2.5)
+			var bx := x + 33
+			var by := y + 6
+			_r(bx, by, 120, 9, K)
+			_r(bx + 1, by + 1, roundf(118 * tug), 7, TEAM[0].M)
+			_r(bx + 1 + roundf(118 * tug), by + 1, 118 - roundf(118 * tug), 7, TEAM[1].M)
+			_r(bx + 59, by - 2, 2, 13, C.w)
+			_tc("CLASH!", x + 93, y + 18, C.G)
 
 
 # ---------------------------------------------------------------- camera moments (v3.4)
