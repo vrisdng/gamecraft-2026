@@ -8,6 +8,8 @@
 ## Switch: Lava.on = false brings back the old black pits.
 
 static var on := true
+## v3.8 (user 12-11: more layers in the lava, approved): the molten surface in layers (see SHADER, `layered`).
+static var layers := true
 const STEP := 0.13
 const STEPS := 24
 const BUBBLES := 10
@@ -21,6 +23,7 @@ const SHADER := """
 shader_type canvas_item;
 render_mode unshaded;
 uniform float t = 0.0;
+uniform float layered = 0.0;
 const vec3 CRUST = vec3(30.0, 13.0, 16.0) / 255.0;
 const vec3 CRUST2 = vec3(58.0, 22.0, 20.0) / 255.0;
 const vec3 DK = vec3(110.0, 20.0, 20.0) / 255.0;
@@ -28,8 +31,14 @@ const vec3 MD = vec3(184.0, 36.0, 28.0) / 255.0;
 const vec3 HI = vec3(217.0, 68.0, 28.0) / 255.0;
 const vec3 HOT = vec3(255.0, 162.0, 42.0) / 255.0;
 const vec3 CORE = vec3(255.0, 228.0, 138.0) / 255.0;
+// Crust plates: long flat shapes, a fixed pattern that drifts.
+float plate(vec2 q) {
+	return sin(q.x * 0.17 + 1.7 * sin(q.y * 0.13)) + sin(q.y * 0.45 + 1.3) + 0.8 * sin((q.x - q.y) * 0.21 + 0.7);
+}
+
 void fragment() {
-	if (texture(TEXTURE, UV).r < 0.5) {
+	vec4 m = texture(TEXTURE, UV);
+	if (m.r < 0.5) {
 		discard;
 	}
 	vec2 p = floor(UV * vec2(textureSize(TEXTURE, 0)));
@@ -37,7 +46,36 @@ void fragment() {
 	float y = p.y;
 	float v = sin(x * 0.21 + t) + sin(y * 0.33 - t) + sin((x + y) * 0.11 + t) + 0.6 * sin((x - 2.0 * y) * 0.19 - 2.0 * t);
 	vec3 c = CORE;
-	if (v < -1.9) {
+	bool done = false;
+	if (layered > 0.5) {
+		float d = floor(m.g * 15.0 + 0.5);     // px in from the edge of the molten surface
+		float s = floor(m.b * 15.0 + 0.5);     // px down from the rock lip
+		// Layers: a crust ring, a dark red band, then hotter towards the middle; in shadow under the lip.
+		v += mix(-1.4, 0.2, smoothstep(2.0, 10.0, d));
+		if (s < 4.0) {
+			v -= 0.9;
+		}
+		// Crust plates floating in the outer band, drifting slowly round a small loop; their cracks glow.
+		vec2 q = p + vec2(3.0 * cos(t), 2.0 * sin(t));
+		float pl = plate(q);
+		float pu = plate(q - vec2(0.0, 1.0));
+		float th = mix(2.4, 1.15, 1.0 - smoothstep(4.0, 11.0, d));
+		done = true;
+		if (d < 1.5) {
+			c = CRUST2;
+		} else if (d < 2.5) {
+			c = v > 0.8 ? MD : DK;
+		} else if (pl > th) {
+			c = pu > th ? CRUST2 : DK;           // a plate, its top edge catching the light
+		} else if (pu > th) {
+			c = HI;                              // the glowing seam under a plate
+		} else {
+			done = false;
+		}
+	}
+	if (done) {
+		// set by the layers above
+	} else if (v < -1.9) {
 		c = v > -2.3 ? CRUST2 : CRUST;
 	} else if (v < -0.4) {
 		c = DK;
@@ -132,7 +170,7 @@ static func bake(img: Image, rects: Array, seed := 5) -> Dictionary:
 					img.set_pixelv(p, LV.dk)
 			at = to
 	# Inside: a dark rock lip along the top (3 rows, the top one lighter), then halftone into the lava.
-	var mask := Image.create(w, h, false, Image.FORMAT_L8)
+	var mask := Image.create(w, h, false, Image.FORMAT_RGB8 if layers else Image.FORMAT_L8)
 	var inner: Array[Vector2i] = []
 	for p: Vector2i in inside:
 		var shown := true
@@ -150,6 +188,8 @@ static func bake(img: Image, rects: Array, seed := 5) -> Dictionary:
 			if inside.has(p - Vector2i(0, 6)) and p.x % 3 == 0 and p.y % 3 == 0:
 				inner.append(p)
 	inner.sort()
+	if layers:
+		_bake_depth(mask)
 	var bubbles: Array = []
 	for i in mini(BUBBLES, inner.size()):
 		bubbles.append([inner[rng.randi_range(0, inner.size() - 1)], rng.randf()])
@@ -167,3 +207,40 @@ static func _dot(p: Vector2i, step: int, level: int) -> bool:
 			if cy % step == 0 and (cx - (cy / step % 2) * (step / 2)) % step == 0:
 				return true
 	return false
+
+
+## Layers: green = px in from the edge of the molten surface, blue = px down from the rock lip (both /15).
+static func _bake_depth(mask: Image) -> void:
+	var w := mask.get_width()
+	var h := mask.get_height()
+	var lit := func(x: int, y: int) -> bool:
+		return x >= 0 and y >= 0 and x < w and y < h and mask.get_pixel(x, y).r > 0.5
+	var depth := {}
+	var front: Array[Vector2i] = []
+	for y in h:
+		for x in w:
+			if not lit.call(x, y):
+				continue
+			for n: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+				if not lit.call(x + n.x, y + n.y):
+					depth[Vector2i(x, y)] = 1
+					front.append(Vector2i(x, y))
+					break
+	for d in range(2, 16):
+		var next: Array[Vector2i] = []
+		for p in front:
+			for n: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+				var q := p + n
+				if depth.has(q) or not lit.call(q.x, q.y):
+					continue
+				depth[q] = d
+				next.append(q)
+		front = next
+	for y in h:
+		for x in w:
+			if not lit.call(x, y):
+				continue
+			var s := 0
+			while s < 15 and lit.call(x, y - s - 1):
+				s += 1
+			mask.set_pixel(x, y, Color(1.0, float(depth.get(Vector2i(x, y), 15)) / 15.0, float(s) / 15.0))

@@ -1125,6 +1125,7 @@ func _build_floor() -> void:
 			rects.append(to_img.call(pit))
 		var baked: Dictionary = Lava.bake(img, rects)
 		_lava_sprite.texture = ImageTexture.create_from_image(baked.mask)
+		(_lava_sprite.material as ShaderMaterial).set_shader_parameter("layered", 1.0 if Lava.layers else 0.0)
 		_lava_sprite.position = Vector2(ox, oy) * 2.0
 		_lava_sprite.visible = true
 		for b: Array in baked.bubbles:
@@ -1687,6 +1688,16 @@ func _anim(player: LobangPlayer, st: Dictionary) -> Array:
 		var hot := "%s_%s_hot" % [SpaceCast.sheet(SPRITE[player.kind]), "blue" if player.player_number == 1 else "orange"]
 		if not _sheet(hot).is_empty():
 			return ["hot", int(t * 10.0) % 4]
+	# v3.8 (user 12-11): carrying parts wears you out, one a bit, two more, three a lot (where the sheets exist).
+	var load := _carry_load(player)
+	if load > 0:
+		var carry := "%s_%s_carry%d" % [SpaceCast.sheet(SPRITE[player.kind]), "blue" if player.player_number == 1 else "orange", load]
+		var cs := _sheet(carry)
+		var ci_ := _sheet(carry + "_idle")
+		if not cs.is_empty() and not ci_.is_empty():
+			if st.idle < 0.08:
+				return ["carry%d" % load, int(st.phase / 9.0) % int(cs.n)]
+			return ["carry%d_idle" % load, int(t * (6.0 if load >= 3 else 3.0)) % int(ci_.n)]
 	if st.idle < 0.08:
 		return ["walk", int(st.phase / 9.0) % 4]
 	if st.idle > 6.0:
@@ -1863,6 +1874,20 @@ func _draw_player(ci: CanvasItem, i: int) -> void:
 	var head: float = p.y - CENTER_ROW[kind] + _top_row(name, anim[1])
 	var gold_count := player.inventory.size() if player.replica_gold < 0 else player.replica_gold
 	var stack_top := head
+	# v3.8: with the tired carry sheets the stack sways from side to side, more with every part (CARRY_SWAY).
+	var tired := (anim[0] as String).begins_with("carry")
+	var load := mini(gold_count, 3)
+	var sway_k: float = (CARRY_SWAY.get(kind, CARRY_SWAY["mid"]) as Array)[load] if tired else 0.0
+	var wave := sin(st.phase / 36.0 * TAU if st.idle < 0.08 else _clock * 4.0)
+	# ZIP holds the parts up by telekinesis (user 12-11): they float over the antennae, bobbing, and under three they
+	# keep dipping and getting caught again.
+	var psychic := tired and kind == "agile"
+	var lift := 0.0
+	if psychic:
+		lift = -float(PSY_GAP[load]) + roundf(sin(_clock * TAU * float(PSY_HZ[load])))
+		if load >= 3 and fmod(_clock, 0.9) < 0.18:
+			lift += 2.0
+	var held: Array = []
 	for g in gold_count:
 		var carried: Object = player.inventory[g] if g < player.inventory.size() else null
 		var ps := _sheet(_part_name(carried, g))
@@ -1872,11 +1897,18 @@ func _draw_player(ci: CanvasItem, i: int) -> void:
 		else:
 			# v3.4 (user 12-10: the parts over the head were too small): full size (16x20), each one CARRY_STEP higher
 			# and a little to the side in turn, bobbing a pixel with the walk; the top one slowly turns.
-			var bob := 1.0 if st.idle < 0.08 and int(st.phase / 9.0) % 2 == 1 else 0.0
-			var at := Vector2(p.x - 8 + (2 if g % 2 else -1), head - 17 - g * CARRY_STEP + bob)
+			var bob := 1.0 if not tired and st.idle < 0.08 and int(st.phase / 9.0) % 2 == 1 else 0.0
+			var sway := roundf(sway_k * (g + 1) * wave)
+			if psychic and load >= 3:
+				sway += roundf((_hash01(int(_clock * 12.0), g + 7) - 0.5) * 2.0)
+			var at := Vector2(p.x - 8 + (2 if g % 2 else -1) + sway, head - 17 - g * CARRY_STEP + bob + lift)
 			var f := int(fmod(_clock * 4.0 + g, 4.0)) if g == gold_count - 1 else 0
-			_frame(ci, _part_name(carried, g), f, at)
+			held.append([_part_name(carried, g), f, at])
 			stack_top = at.y + 3
+	if psychic and not held.is_empty():
+		_draw_psychic(ci, p.x, head, head + 2.0 + lift, load, held)
+	for h in held:
+		_frame(ci, h[0], h[1], h[2])
 	# What the top layer puts over the head (stars after a slam, a swirl while staggering).
 	st.over = Vector2(top.x + 16, (stack_top - 4.0) if gold_count > 0 else head - 4.0)
 	st.dazed = "slam" if player.stun_left > 0.0 and _clock - st.slam_t < 1.0 and anim[0] == "dizzy" else ("stagger" if staggering else "")
@@ -1909,6 +1941,49 @@ func _on_struggle_ended(_attacker: LobangPlayer, victim: LobangPlayer, won: bool
 
 ## Parts carried over the head (v3.4): each one this many art px above the one under it.
 const CARRY_STEP := 7.0
+## How far the stack sways with the tired carry walk, art px per part up the stack, by how many are carried (v3.8).
+const CARRY_SWAY := {"agile": [0.0, 0.3, 0.7, 1.2], "mid": [0.0, 0.3, 0.6, 1.2], "heavyA": [0.0, 0.15, 0.3, 0.6]}
+
+
+## ZIP's telekinesis (v3.8): how high the stack floats over the antennae, how fast it bobs, by load.
+const PSY_GAP := [0, 5, 4, 3]
+const PSY_HZ := [0.0, 0.8, 1.2, 1.8]
+const PSY_CYAN := Color("#80edff")
+
+
+## The lift under ZIP's floating parts: a dithered cyan wedge from the antenna tips (head) up to the bottom of the stack,
+## sparks rising through it, a cyan glow around each part; it flickers more the more parts there are, and under three
+## it crackles at the stack's lower corners.
+func _draw_psychic(ci: CanvasItem, x: float, head: float, bottom: float, load: int, held: Array) -> void:
+	var fl: float = [0.0, 1.0, 0.8 if int(_clock * 6.0) % 2 == 1 else 1.0, 0.4 + 0.6 * _hash01(int(_clock * 14.0), 1)][load]
+	var tick := int(_clock * 10.0)
+	var span := maxf(head - bottom, 1.0)
+	for y in range(int(bottom), int(head) + 1):
+		var half := int(roundf(6.0 - 3.0 * (y - bottom) / span))
+		for xx in range(int(x) - half, int(x) + half + 1):
+			if (xx + y + tick) % 2 == 0:
+				_r(ci, xx, y, 1, 1, Color(PSY_CYAN, 0.27 * fl))
+	var n := load + 1
+	for i in n:
+		var u := fmod(_clock * (1.6 + 0.3 * load) + float(i) / n, 1.0)
+		var sy := roundf(head - u * (head - bottom))
+		var sx := x + roundf(sin(i * 2.4 + _clock * 3.0) * (3.0 - 2.0 * u))
+		_r(ci, sx, sy, 1, 1, Color(COL.W if i % 2 == 0 else PSY_CYAN, 0.9 * fl))
+	var ga: float = [0.0, 0.6, 0.6 if int(_clock * 6.0) % 2 == 1 else 0.35, 0.25 + 0.6 * _hash01(int(_clock * 12.0), 3)][load]
+	for h in held:
+		for off: Vector2 in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]:
+			_frame_tex(ci, _white(h[0]), h[0], h[1], h[2] + off, false, Color(PSY_CYAN, ga))
+	if load >= 3 and int(_clock * 12.0) % 5 == 0:
+		for cx: float in [x - 6.0, x + 6.0]:
+			_r(ci, cx - 1, bottom, 3, 1, PSY_CYAN)
+			_r(ci, cx, bottom - 1, 1, 3, PSY_CYAN)
+			_r(ci, cx, bottom, 1, 1, COL.W)
+
+
+## How many parts the player has over the head (1 to 3 picks the carry sheet), 0 when empty-handed.
+static func _carry_load(player: LobangPlayer) -> int:
+	var n := player.inventory.size() if player.replica_gold < 0 else player.replica_gold
+	return clampi(n, 0, 3)
 
 
 ## First non-empty row of a frame (to stack gold on the head).
