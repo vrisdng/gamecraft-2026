@@ -40,6 +40,7 @@ func _initialize() -> void:
 	await _aim_bands()
 	await _walls()
 	await _beam_and_locks()
+	_chargebar()
 	print("art items test: %d failure(s)" % failures)
 	quit(1 if failures > 0 else 0)
 
@@ -165,3 +166,32 @@ func _beam_and_locks() -> void:
 	await frames(40)
 	check(not part.locked(), "the lock is over after a second")
 
+
+
+## 12-11 (user: "the PERFECT position looks wrong"): the pixel charge bar's cyan PERFECT frames (27-28) line up with
+## in_perfect() for all three, though ZIP and the robot charge faster or slower than the 1.5 s the bar was drawn for.
+func _chargebar() -> void:
+	var p: LobangPlayer = m.players[0]
+	var keep := p.kind
+	for kind in [LobangCharacters.Kind.AGILE, LobangCharacters.Kind.BALANCED, LobangCharacters.Kind.HEAVY]:
+		p.apply_kind(kind)
+		var ok := true
+		var t := 0.0
+		while t < p.overcharge_time:
+			p.charge_time = t
+			var f: int = skin._chargebar_frame(p)
+			var cyan := f == 27 or f == 28
+			# Inside the window (a frame's width in from each end) the bar is cyan; well outside it is not.
+			var edge := 0.05 * p.full_charge_time / p.base_charge_time
+			if p.in_perfect(t) and t > p.perfect_start + 0.001 and t < p.perfect_start + p.perfect_window - 0.001 and not cyan:
+				ok = false
+			if (t < p.perfect_start - edge or t > p.perfect_start + p.perfect_window + edge) and cyan:
+				ok = false
+			t += 0.01
+		p.charge_time = p.full_charge_time + 0.001
+		var full_f: int = skin._chargebar_frame(p)
+		p.charge_time = p.overcharge_time - 0.001
+		var last_f: int = skin._chargebar_frame(p)
+		check(ok and full_f == 30 and last_f == 39, "%s: charge bar cyan exactly while PERFECT (%.2f-%.2f s), full at frame %d, last frame %d before the misfire" % [LobangCharacters.Kind.keys()[kind], p.perfect_start, p.perfect_start + p.perfect_window, full_f, last_f])
+	p.apply_kind(keep)
+	p.charge_time = 0.0

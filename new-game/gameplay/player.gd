@@ -116,6 +116,9 @@ var shield_left := 0.0
 var full_ready := false
 
 var _queued_shot := {}
+## 12-11 (user: "you can't press to get the charge ready during the cooldown"): BANG pressed while it can't start yet
+## (cooldown, stunned, mid-lunge) and still held: the charge starts the moment it can.
+var _charge_held := false
 var _bang_action: StringName
 var _move_actions: Array[StringName] = []
 var _actions: Array[Dictionary] = []
@@ -212,6 +215,7 @@ func bang_action() -> StringName:
 func cancel_inputs() -> void:
 	interrupt_charge()
 	_actions.clear()
+	_charge_held = false
 
 
 ## The BANG this player is dashing out right now ({power, perfect, facing}), or empty.
@@ -231,6 +235,7 @@ func sync_charge_after_pause() -> void:
 	if not is_bot and not Input.is_action_pressed(bang_action):
 		_actions.clear()
 		interrupt_charge()
+		_charge_held = false
 
 
 ## Queue a BANG input. Mouse presses/releases can include their aim at the time of the click.
@@ -255,6 +260,7 @@ func reset_at(spawn_position: Vector2) -> void:
 	lunge_left = 0.0
 	_queued_shot = {}
 	_actions.clear()
+	_charge_held = false
 	_was_perfect = false
 	shoes_left = 0.0
 	floor_slow = 1.0
@@ -346,6 +352,17 @@ func _face_aim(target: Vector2) -> void:
 		facing = direction
 
 
+func _start_charge(aim: Vector2) -> void:
+	_charge_held = false
+	if aim.is_finite():
+		_face_aim(aim)
+	if full_ready:
+		_release_full()
+	else:
+		charging = true
+		charge_time = 0.0
+
+
 func step(delta: float) -> void:
 	cooldown_left = maxf(0.0, cooldown_left - delta)
 	stun_left = maxf(0.0, stun_left - delta)
@@ -370,14 +387,11 @@ func step(delta: float) -> void:
 		match command.action:
 			&"charge":
 				if cooldown_left == 0.0 and stun_left == 0.0 and lunge_left == 0.0:
-					if command.aim.is_finite():
-						_face_aim(command.aim)
-					if full_ready:
-						_release_full()
-					else:
-						charging = true
-						charge_time = 0.0
+					_start_charge(command.aim)
+				else:
+					_charge_held = true
 			&"release":
+				_charge_held = false
 				if charging:
 					if stun_left == 0.0:
 						if command.aim.is_finite():
@@ -386,10 +400,13 @@ func step(delta: float) -> void:
 					else:
 						interrupt_charge()
 			&"cancel":
+				_charge_held = false
 				if charging:
 					interrupt_charge()
 					cooldown_left = cancel_cooldown
 	_actions.clear()
+	if _charge_held and not charging and cooldown_left == 0.0 and stun_left == 0.0 and lunge_left == 0.0:
+		_start_charge(Vector2.INF)
 
 	if charging:
 		charge_time += delta

@@ -165,5 +165,40 @@ func _initialize() -> void:
 	part = m.resources.get_child(0)
 	check(is_equal_approx(part.lock_for(p1), m.drop_lockout) and is_equal_approx(part.lock_for(p2), m.drop_lock_others), "misfire drop: own lock %.2f s, the other player %.2f s" % [part.lock_for(p1), part.lock_for(p2)])
 
+	# 12-11 (user): BANG pressed during the cooldown and held starts charging the moment the cooldown ends; pressed and
+	# let go again during the cooldown, nothing.
+	m.edge_struggles = false
+	p1.apply_kind(K.BALANCED)
+	p1.interrupt_charge()
+	p1.stun_left = 0.0
+	p1.lunge_left = 0.0
+	p1.cooldown_left = 0.5
+	p1.bot_press(&"charge")
+	await physics_frame
+	var waited: bool = not p1.charging
+	for i in 40:
+		await physics_frame
+	check(waited and p1.cooldown_left == 0.0 and p1.charging and p1.charge_time > 0.0 and p1.charge_time < 0.25,
+		"BANG held through the cooldown: charging starts when it ends (%.2f s in)" % p1.charge_time)
+	p1.bot_press(&"release")
+	await physics_frame
+	for i in 30:
+		await physics_frame
+	p1.cooldown_left = 0.5
+	p1.bot_press(&"charge")
+	await physics_frame
+	p1.bot_press(&"release")
+	for i in 40:
+		await physics_frame
+	check(not p1.charging, "pressed and let go during the cooldown: no charge after it")
+	p1.cooldown_left = 0.0
+	p1.stun_left = 0.4
+	p1.bot_press(&"charge")
+	for i in 30:
+		await physics_frame
+	check(p1.stun_left == 0.0 and p1.charging, "held through a stun, too")
+	p1.bot_press(&"cancel")
+	await physics_frame
+	p1.cooldown_left = 0.0
 	print("FAILURES: %d" % failures)
 	quit(failures)

@@ -1686,6 +1686,13 @@ func _anim(player: LobangPlayer, st: Dictionary) -> Array:
 	return ["idle", int(t * 2.0) % 2]
 
 
+## The charge bar's frame: 41 frames of 0.05 s drawn for the 1.5 s charge (PERFECT cyan 1.35-1.45, full, red before
+## the misfire). ZIP and the robot charge faster or slower and every tier stretches with them, so the time is scaled to
+## match (12-11: the cyan used to show at the wrong moment for them).
+static func _chargebar_frame(player: LobangPlayer) -> int:
+	return int(player.charge_time * player.base_charge_time / maxf(player.full_charge_time, 0.01) / 0.05)
+
+
 func _draw_player(ci: CanvasItem, i: int) -> void:
 	var player: LobangPlayer = m.players[i]
 	var st: Dictionary = _state[i]
@@ -2301,7 +2308,7 @@ func _draw_top() -> void:
 		if not m.ui.overlay.visible and not player.charging:
 			player.draw_facing_arrow(ci, player.position * 0.5, 0.5)
 		if player.charging:
-			_frame(ci, "chargebar", int(player.charge_time / 0.05), Vector2(p.x - 22, p.y - CENTER_ROW[kind] - 6))
+			_frame(ci, "chargebar", _chargebar_frame(player), Vector2(p.x - 22, p.y - CENTER_ROW[kind] - 6))
 		if player.full_ready:
 			_crackle(ci, player)
 		# Items in effect: icon and seconds left under the body.
