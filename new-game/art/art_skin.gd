@@ -82,6 +82,10 @@ var _frag_last := {}
 var _frag_count := 0
 var _just_broken: Array[Dictionary] = []
 var _walls_sig := 0
+## v3.8 home props (see HOME_LAYOUTS): [{name, team, at (feet, art px), flip, broken, broke_t, phase, seed}], built per map.
+var _home_props: Array[Dictionary] = []
+var _home_extras: Array[Dictionary] = []
+var _home_key := ""
 const REST_MAX := 500
 # Cement walls (user 12-09): a wet one that gets hit leaves a mud splash instead of rubble.
 var _splashes: Array[Dictionary] = []
@@ -227,6 +231,7 @@ func _watch_events(delta: float) -> void:
 		if _seen_blasts.has(id):
 			continue
 		_seen_blasts[id] = true
+		_break_home_props(blast)
 		match blast.caption:
 			"PERFECT!":
 				_play("perfect_go")
@@ -255,6 +260,7 @@ func _watch_events(delta: float) -> void:
 		_splashes.clear()
 		_puffs.clear()
 		_sparks.clear()
+		_home_key = ""
 		_items_seen.clear()
 		_part_kinds.clear()
 		_gets.clear()
@@ -2337,8 +2343,10 @@ func _draw_actors() -> void:
 	for loot: LobangLoot in m.resources.get_children():
 		if loot.carrier == null and not loot.is_queued_for_deletion() and loot.reveal_left > 0.0:
 			_draw_gold(ci, loot)
+	_draw_home_floor(ci)
 	# Everything that stands up, back to front by its bottom edge.
 	var list: Array = []
+	_list_home_props(ci, list)
 	var snapshot = m.online.snapshot
 	var walls: Array = snapshot.wall_view.get_children() if snapshot.active else arena.walls
 	if Walls.style == 1:
@@ -2903,3 +2911,168 @@ func _draw_bubbles(ci: CanvasItem) -> void:
 		elif ph < 2.4:
 			_r(ci, p.x - 2, p.y - 1, 1, 1, Lava.LV.hot)
 			_r(ci, p.x + 2, p.y - 2, 1, 1, Lava.LV.hot)
+
+
+
+# ---------------------------------------------------------------- v3.8 home props
+
+## User 12-11: "the base is too empty, put some base things there so it looks like a base; make them breakable, but
+## they mustn't get in anyone's way". Props on each home deck, drawn like everything that stands (sorted by their feet)
+## but with no body: players walk through them. A BANG strip (or a misfire) that reaches one knocks it over with
+## sparks and dust, and they are all back for the next match. A HOME sign floats over each deck and lights up while
+## that team carries parts. Sheets from art_home/tools/bake_home_props.py: 8 idle frames + 2 broken.
+## Layouts by the shape of the home, [prop, feet (art px from the home's top-left, blue home), mirrored]; the orange
+## home is the blue one mirrored left to right. "wide" = the four-corners / back-to-back homes (120 x 38; the bottom
+## rows hide behind the wall's top face), "small" = the tutorial's 52 x 80 (scaled to other small homes), "tall" =
+## level 1's 72 x 336 side homes.
+const HOME_LAYOUTS := {
+	"wide": {"size": Vector2(120, 38), "props": [["console", Vector2(9, 12), false], ["canisters", Vector2(23, 11), false],
+		["toolbox", Vector2(8, 26), false], ["tanks", Vector2(100, 26), false], ["flood", Vector2(86, 12), true],
+		["dish", Vector2(103, 13), false], ["flag", Vector2(116, 22), false]],
+		"sign": Vector2(80, 26), "cable": [Vector2(15, 9), Vector2(24, 16), Vector2(42, 19), Vector2(48, 19)], "flood_to": Vector2(62, 12)},
+	"small": {"size": Vector2(52, 80), "props": [["canisters", Vector2(8, 22), false], ["flag", Vector2(47, 18), false],
+		["dish", Vector2(45, 36), false], ["console", Vector2(9, 78), false], ["toolbox", Vector2(8, 52), false],
+		["tanks", Vector2(42, 78), false]],
+		"sign": Vector2(44, 62), "cable": [Vector2(14, 74), Vector2(18, 62), Vector2(22, 50), Vector2(24, 46)]},
+	"tall": {"size": Vector2(72, 336), "props": [["console", Vector2(12, 40), false], ["canisters", Vector2(58, 36), false],
+		["flag", Vector2(64, 64), false], ["dish", Vector2(12, 74), false], ["flood", Vector2(58, 118), true],
+		["toolbox", Vector2(12, 252), false], ["tanks", Vector2(54, 300), false]],
+		"sign": Vector2(36, 128), "cable": [Vector2(17, 37), Vector2(22, 90), Vector2(30, 140), Vector2(34, 166)], "flood_to": Vector2(36, 160)},
+}
+const HOME_CABLE := Color("#2a4262")
+const HOME_DEBRIS := [Color("#8b9bb0"), Color("#4a6e94"), Color("#2a4262")]
+## How far past a BANG strip's edge (world px) a prop still gets knocked over.
+const HOME_PROP_REACH := 8.0
+
+
+func _home_layout(r: Rect2) -> Dictionary:
+	if r.size.x >= 100.0 and r.size.y < 60.0:
+		return HOME_LAYOUTS.wide
+	if r.size.y >= 200.0:
+		return HOME_LAYOUTS.tall
+	return HOME_LAYOUTS.small
+
+
+## Builds the props for the current map's homes (again when the map or the match changes).
+func _ensure_home_props() -> void:
+	var key := str(arena.homes)
+	if key == _home_key:
+		return
+	_home_key = key
+	_home_props.clear()
+	_home_extras.clear()
+	if not SpaceCast.on:
+		return
+	for t in mini(arena.homes.size(), 2):
+		var r := _a(arena.homes[t])
+		var lay: Dictionary = _home_layout(r)
+		var k: Vector2 = r.size / (lay.size as Vector2)
+		var place := func(v: Vector2) -> Vector2:
+			var q := (v * k).round()
+			return r.position + Vector2(r.size.x - q.x if t == 1 else q.x, q.y)
+		var n := 0
+		for entry: Array in lay.props:
+			_home_props.append({"name": entry[0], "team": t, "at": place.call(entry[1]), "flip": (entry[2] as bool) != (t == 1),
+				"broken": false, "broke_t": -9.0, "phase": n * 3, "seed": t * 31 + n * 7})
+			n += 1
+		var cable: Array = []
+		for v: Vector2 in lay.cable:
+			cable.append(place.call(v))
+		var extra := {"team": t, "sign": place.call(lay.sign), "cable": cable, "flood_to": null}
+		if lay.has("flood_to"):
+			extra.flood_to = place.call(lay.flood_to)
+		_home_extras.append(extra)
+
+
+## A new BANG (or misfire) knocks over every home prop its strip (or ring) reaches.
+func _break_home_props(blast: Node) -> void:
+	_ensure_home_props()
+	var beam := _is_beam(blast)
+	var caption: String = blast.caption
+	if not beam and caption != "MISFIRE!":
+		return
+	for prop in _home_props:
+		if prop.broken:
+			continue
+		var w: Vector2 = (prop.at as Vector2) * 2.0 + Vector2(0, -8)
+		var hit := false
+		if beam:
+			var d: Vector2 = (blast.facing as Vector2).normalized()
+			var o: Vector2 = blast.position - d * float(blast.beam_back)
+			var rel := w - o
+			var along := rel.dot(d)
+			var side := absf(rel.dot(Vector2(-d.y, d.x)))
+			hit = along > -HOME_PROP_REACH and along < float(blast.beam_back) + float(blast.beam_tip) + HOME_PROP_REACH \
+				and side < float(blast.beam_width) * 0.5 + HOME_PROP_REACH
+		else:
+			hit = w.distance_to(blast.position) < float(blast.radius) + HOME_PROP_REACH
+		if hit:
+			prop.broken = true
+			prop.broke_t = _clock
+			_sparks.append({"at": (prop.at as Vector2) + Vector2(0, -6), "t": _clock})
+			_puffs.append({"at": prop.at, "t": _clock, "flip": false})
+			_puffs.append({"at": (prop.at as Vector2) + Vector2(4, 0), "t": _clock, "flip": true})
+			_play("bonk")
+
+
+## Floor level: the cables from the console to the rocket pad, the floodlight's soft cone on the rocket, and the
+## bits lying around each broken prop.
+func _draw_home_floor(ci: CanvasItem) -> void:
+	_ensure_home_props()
+	for extra in _home_extras:
+		var pts: Array = extra.cable
+		for j in pts.size() - 1:
+			var a: Vector2 = pts[j]
+			var b: Vector2 = pts[j + 1]
+			var n := int(maxf(absf(b.x - a.x), absf(b.y - a.y)))
+			for k in n + 1:
+				var q := a.lerp(b, float(k) / maxf(n, 1)).round()
+				_r(ci, q.x, q.y, 1, 1, HOME_CABLE)
+		if extra.flood_to == null:
+			continue
+		for prop in _home_props:
+			if prop.name == "flood" and prop.team == extra.team and not prop.broken:
+				var apex: Vector2 = (prop.at as Vector2) + Vector2(-2 if prop.flip else 2, -10)
+				var to: Vector2 = extra.flood_to
+				ci.draw_colored_polygon(PackedVector2Array([apex, to + Vector2(-10, 6), to + Vector2(4, -8)]), Color(1.0, 0.98, 0.88, 0.16))
+	for prop in _home_props:
+		if not prop.broken:
+			continue
+		var rng := RandomNumberGenerator.new()
+		rng.seed = prop.seed
+		for k in 7:
+			var q: Vector2 = (prop.at as Vector2) + Vector2(rng.randi_range(-8, 8), rng.randi_range(-3, 3))
+			_r(ci, q.x, q.y, 1, 1, HOME_DEBRIS[rng.randi_range(0, 2)])
+
+
+## The props and the signs join the list of things that stand, sorted by their feet (world y).
+func _list_home_props(ci: CanvasItem, list: Array) -> void:
+	for prop in _home_props:
+		list.append([(prop.at as Vector2).y * 2.0, _draw_home_prop.bind(ci, prop)])
+	for extra in _home_extras:
+		list.append([(extra.sign as Vector2).y * 2.0, _draw_home_sign.bind(ci, extra)])
+
+
+func _draw_home_prop(ci: CanvasItem, prop: Dictionary) -> void:
+	var name := "home_%s_%s" % [prop.name, "orange" if prop.team == 1 else "blue"]
+	var s := _sheet(name)
+	if s.is_empty():
+		return
+	var f := 8 + int(_clock * 7.0) % 2 if prop.broken else (int(_clock * 8.0) + int(prop.phase)) % 8
+	var at: Vector2 = (prop.at as Vector2) - Vector2(int(s.w) / 2, int(s.h) - 1)
+	if prop.broken and _clock - float(prop.broke_t) < 0.12:
+		at.y -= 1.0   # knocked over: a little jolt
+	_frame(ci, name, f, at, prop.flip)
+
+
+## Lit (brighter, bobbing harder, the arrow bouncing) while anyone on that team carries parts.
+func _draw_home_sign(ci: CanvasItem, extra: Dictionary) -> void:
+	var active := false
+	for player: LobangPlayer in m.players:
+		if player.player_number - 1 == extra.team and _carry_load(player) > 0:
+			active = true
+	var name := "home_%s_%s" % ["signon" if active else "sign", "orange" if extra.team == 1 else "blue"]
+	var s := _sheet(name)
+	if s.is_empty():
+		return
+	_frame(ci, name, int(_clock * 8.0) % 8, (extra.sign as Vector2) - Vector2(int(s.w) / 2, int(s.h) - 1))

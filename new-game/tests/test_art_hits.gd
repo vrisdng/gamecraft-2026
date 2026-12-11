@@ -35,6 +35,7 @@ func _initialize() -> void:
 	await _tap()
 	await _big_hit()
 	await _carry()
+	await _home_props()
 	var player: LobangPlayer = m.players[0]
 	if not player.has_signal("slammed") or player.get("smash_slow_left") == null:
 		check(not skin._staggering(player), "no wall-slam rules in this build: no stagger shown")
@@ -214,3 +215,48 @@ func _carry() -> void:
 	check(skin._anim(p, st)[0] == "carry3", "walking with 3: carry3")
 	p.inventory.clear()
 	p.inventory.append_array(keep)
+
+
+## v3.8 (user 12-11): props on each home deck that nobody bumps into, knocked over by a BANG, back next match;
+## the HOME sign lights up while that team carries parts.
+func _home_props() -> void:
+	m.start_match()
+	await frames(3)
+	skin._ensure_home_props()
+	var per := [0, 0]
+	for prop: Dictionary in skin._home_props:
+		per[prop.team] += 1
+	check(per[0] == 7 and per[1] == 7 and skin._home_extras.size() == 2, "four corners: 7 props and a sign on each home (%s)" % str(per))
+	var a: LobangPlayer = m.players[0]
+	var h: Rect2 = m.arena.homes[0]
+	_park(a, h.position + Vector2(20, 24))
+	await frames(2)
+	m._fire({"player": a, "point": a.position, "power": 1.0, "perfect": false, "facing": Vector2.RIGHT, "left": 0.0})
+	await frames(2)
+	var broken := 0
+	var other := 0
+	for prop: Dictionary in skin._home_props:
+		if prop.broken:
+			if prop.team == 0:
+				broken += 1
+			else:
+				other += 1
+	check(broken >= 3 and other == 0, "a BANG across the blue deck knocks over what it reaches (%d), nothing on the other deck" % broken)
+	# Walking through them: from the console's spot across the deck past the canisters, nothing stops you.
+	await seconds(0.5)
+	a.is_bot = true
+	a.stun_left = 0.0
+	a.knockback = Vector2.ZERO
+	_park(a, h.position + Vector2(10, 22))
+	a.bot_move = Vector2.RIGHT
+	await seconds(0.35)
+	a.bot_move = Vector2.ZERO
+	check(a.position.x - (h.position.x + 10.0) > 40.0, "and the props stop nobody (walked %.0f px across them)" % (a.position.x - h.position.x - 10.0))
+	m.start_match()
+	await frames(3)
+	skin._ensure_home_props()
+	var still := 0
+	for prop: Dictionary in skin._home_props:
+		if prop.broken:
+			still += 1
+	check(still == 0 and skin._home_props.size() == 14, "a new match puts them all back")
