@@ -167,6 +167,8 @@ func setup(game: Node2D) -> void:
 	m.gold_knocked_loose.connect(func(_p, _n) -> void: _play("hit"))
 	if m.has_signal("struggle_ended"):
 		m.struggle_ended.connect(_on_struggle_ended)
+	if m.has_signal("player_hit"):
+		m.player_hit.connect(_on_hit_landed)
 	if m.get("hazards") != null:
 		var hz = m.hazards
 		hz.rumbled.connect(func(_pit: Rect2) -> void: _play("rumble", 1.0, -4.0))
@@ -441,6 +443,9 @@ const LOCK_BLINK := 11.0
 ## Hit feel (12-10): a knockback jump this big (world px/s) counts as a hit; the one hit is solid white for HIT_FLASH,
 ## shakes for HIT_SHAKE and gets an impact star for STAR_LIFE; the attacker glows CONFIRM_GLOW and holds its pose.
 const HIT_KICK := 150.0
+## A hit that barely moves them (a tap's shove, a medium BANG's stun): a short flinch with the white flash and the
+## impact star (user 12-11: a tap that lands should show).
+const FLINCH := 0.22
 const HIT_FLASH := 0.08
 const HIT_SHAKE := 0.16
 const STAR_LIFE := 0.2
@@ -1651,6 +1656,9 @@ func _anim(player: LobangPlayer, st: Dictionary) -> Array:
 		return ["impact", mini(int(since_slam / SLAM_SQUASH * 3.0), 2)]
 	if player.knockback.length() > 140.0:
 		return ["hurt", mini(int((t - st.get("hit_t", t)) * 14.0), 3)]
+	var since_flinch: float = t - st.get("flinch_t", -9.0)
+	if since_flinch < FLINCH:
+		return ["hurt", mini(int(since_flinch * 14.0), 1)]
 	if player.stun_left > 0.0:
 		return ["dizzy", int(t * 8.0) % 4]
 	if player.lunge_left > 0.0:
@@ -1775,6 +1783,18 @@ var _top_rows := {}
 
 ## How long a lucky dodge (v3.4 struggle) shows its dash pose and afterimages.
 const DODGE_LOOK := 0.45
+
+
+## Every BANG that lands (match.player_hit), however weak: the one hit flinches, flashes and gets the impact star even
+## when the knockback is too small to set them off by itself; the attacker gets the hit-confirm glow.
+func _on_hit_landed(attacker: LobangPlayer, victim: LobangPlayer, _power: float, _perfect: bool, _strong: bool) -> void:
+	var st: Dictionary = _state[victim.player_number - 1]
+	st.flinch_t = _clock
+	if _clock - st.get("hit_t", -9.0) > 0.05:
+		st.hit_t = _clock
+		st.hit_dir = attacker.facing if victim.knockback.length() < 1.0 else victim.knockback.normalized()
+		_sparks.append({"at": (victim.position * 0.5 - st.hit_dir * (victim.body_radius * 0.5)).round(), "t": _clock})
+	_state[attacker.player_number - 1].confirm_t = _clock
 
 
 func _on_struggle_ended(_attacker: LobangPlayer, victim: LobangPlayer, won: bool) -> void:

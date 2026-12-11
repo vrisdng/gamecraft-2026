@@ -137,6 +137,65 @@ func _initialize() -> void:
 		p1.cooldown_left = 0.0
 		p2.stun_left = 0.0
 
+	# 5c. User 12-11: off-centre but inside the strip, the lunge stops when it comes level with them (it used to carry
+	# on past to the end of the strip and the BANG went off from there); they're thrown, the attacker stays put.
+	for kind in [K.AGILE, K.BALANCED, K.HEAVY]:
+		clear_loot(m)
+		p1.apply_kind(K.BALANCED)
+		p2.apply_kind(kind)
+		var side: float = p1.bang_width * 0.5 - 2.0   # just inside the strip, the bodies don't touch
+		p1.reset_at(Vector2(300, 760))
+		p2.reset_at(Vector2(420, 760 - side))
+		p1.facing = Vector2.RIGHT
+		p1.charging = true
+		p1.charge_time = p1.full_charge_time
+		give_gold(m, p2, 1)
+		p1.bot_press(&"release")
+		var stop_x := 0.0
+		for i in 30:
+			await physics_frame
+			if p1.lunge_left == 0.0 and stop_x == 0.0:
+				stop_x = p1.position.x
+		var touch: float = p1.body_radius + p2.body_radius
+		check(stop_x > 0.0 and stop_x < 420.0 - touch + 8.0 and p2.inventory.is_empty() and p2.position.x > 440.0,
+			"off-centre %s, %.0f px off the line: the lunge stops at x %.0f (planned 580) and throws them to x %.0f" % [LobangCharacters.DATA[kind].name, side, stop_x, p2.position.x])
+		p2.knockback = Vector2.ZERO
+		p1.cooldown_left = 0.0
+		p2.stun_left = 0.0
+	# Out of the strip (beside it), the lunge goes all the way.
+	clear_loot(m)
+	p1.apply_kind(K.BALANCED)
+	p2.apply_kind(K.BALANCED)
+	p1.reset_at(Vector2(300, 760))
+	p2.reset_at(Vector2(420, 700))
+	p1.facing = Vector2.RIGHT
+	p1.charging = true
+	p1.charge_time = p1.full_charge_time
+	p1.bot_press(&"release")
+	for i in 30:
+		await physics_frame
+	check(absf(p1.position.x - 580.0) < 4.0, "someone beside the strip doesn't stop it (lunged to x %.0f)" % p1.position.x)
+	p1.cooldown_left = 0.0
+
+	# 5d. User 12-11: a tap that lands gives a little shove (about half a body), no stun, and still cancels a charge.
+	clear_loot(m)
+	p1.apply_kind(K.BALANCED)
+	p2.apply_kind(K.BALANCED)
+	p1.reset_at(Vector2(300, 760))
+	p2.reset_at(Vector2(380, 760))
+	p1.facing = Vector2.RIGHT
+	p2.charging = true
+	p2.charge_time = 0.5
+	m._fire(shot(p1, 0.1))
+	var tap_from: float = p2.position.x
+	var tap_cancelled: bool = not p2.charging
+	for i in 40:
+		await physics_frame
+	var shove: float = p2.position.x - tap_from
+	check(tap_cancelled and p2.stun_left == 0.0 and shove > p2.body_radius * 0.8 and shove < p2.body_radius * 2.5,
+		"a tap on Balanced: shoved %.0f px (body %.0f), not stunned, charge cancelled" % [shove, p2.body_radius * 2.0])
+	p2.knockback = Vector2.ZERO
+
 	# 6. Pickup lock: the victim waits drop_lockout, the attacker drop_lock_attacker.
 	clear_loot(m)
 	p1.apply_kind(K.BALANCED)

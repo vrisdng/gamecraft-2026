@@ -70,6 +70,9 @@ var _struggle_label: Label
 @export var carry_limit := 3
 ## Two BANGs that meet within this window both land, and the two players are knocked apart (no CLASH defence, user 12-08).
 @export var clash_window := 0.13
+## User 12-11 (a tap that lands should still show): a tap BANG gives a little shove, about half a body (no stun);
+## it still cancels the other one's charge and knocks parts loose as before.
+@export var tap_push := 200.0
 @export var clash_knock := 460.0
 ## Parts knocked off can't be picked up at once (user 12-09: some landed at someone's feet and were gone at once).
 ## The one who lost them waits drop_lockout, the one who knocked them off drop_lock_attacker (short, so the attacker
@@ -280,6 +283,7 @@ func _physics_process(delta: float) -> void:
 		player.strip_dir = arena.strip_dir_at(player.position)
 		player.step(delta)
 	_separate_players(before)
+	_stop_lunges_at_targets()
 
 	_resolve_pending(delta)
 	hazards.step(delta)
@@ -821,6 +825,31 @@ func _on_detonated(player: LobangPlayer, power: float, overcharged: bool, perfec
 	pending.append(shot)
 
 
+## User 12-11: a lunge stops when it reaches the other player inside its strip (or its edge band), even off-centre,
+## and the BANG goes off right there, instead of carrying the attacker on past them to the end of the strip.
+func _stop_lunges_at_targets() -> void:
+	for player in players:
+		var shot := _dash_shot(player)
+		if shot.is_empty():
+			continue
+		var area := _strip(shot)
+		var facing: Vector2 = shot.facing
+		for other in players:
+			if other == player or banks[other.player_number - 1].contains_player(other):
+				continue
+			if not _reaches(area, other.position, other.body_radius):
+				if not (_can_struggle(player, shot.power, shot.perfect) and _reaches(widened(area, edge_margin), other.position, other.body_radius)):
+					continue
+			var touch := player.body_radius + other.body_radius
+			var ahead := (other.position - player.position).dot(facing)
+			if ahead <= touch + 1.0 and ahead > -touch:
+				# A lunge moves ~30 px a frame: step back to where it first came level (ground it just crossed).
+				if ahead < touch:
+					player.position -= facing * minf(touch - ahead, player.lunge_velocity.length() / Engine.physics_ticks_per_second)
+				player.end_lunge()
+				break
+
+
 ## Recent BANGs, kept for clash_window so a BANG from the other player can meet them.
 func _resolve_pending(delta: float) -> void:
 	for index in range(pending.size() - 1, -1, -1):
@@ -927,9 +956,15 @@ func _fire(shot: Dictionary, hit_players := true) -> void:
 		if opponent.try_block():
 			continue
 		var stun := player.hit_stun_duration if perfect or (power >= player.medium_power and power < 1.0) else 0.0
-		var impulse := _push_dir(area, opponent.position) * force * player.hit_force if perfect or power >= 1.0 else Vector2.ZERO
+		var push := 0.0
+		if perfect or power >= 1.0:
+			push = force
+		elif power < player.medium_power:
+			push = tap_push
+		var impulse := _push_dir(area, opponent.position) * push * player.hit_force
 		opponent.receive_bang(impulse, stun, perfect or power < player.medium_power)
-		player_hit.emit(player, opponent, power, perfect, stun > 0.0 or impulse != Vector2.ZERO)
+		# strong: a stun or a real throw (the hit camera); a tap's shove isn't one.
+		player_hit.emit(player, opponent, power, perfect, stun > 0.0 or perfect or power >= 1.0)
 		# Heavy only loses one piece to a tap or medium BANG (user 12-08); full and PERFECT knock everything loose.
 		var drop := 0 if perfect or power >= 1.0 else opponent.light_hit_drop
 		# The gold scatters around the one who was hit (user 12-08); it no longer flies to the attacker.

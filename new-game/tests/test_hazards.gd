@@ -113,9 +113,11 @@ func _initialize() -> void:
 			if m.arena.pit_at(b.to) or not m.arena.floor_rect.has_point(b.to):
 				targets_ok = false
 		most = maxi(most, hz.blobs.size())
-	check(hz.eruptions.is_empty() and thrown[0] >= 4 and most < thrown[0], "it erupts for %.0f s, %d throws one after another (at most %d blobs in the air at once)" % [hz.erupt_time, thrown[0], most])
+	var erupted_ok: bool = hz.eruptions.is_empty() and thrown[0] >= 4
 	check(targets_ok, "every blob lands on the floor, not in a pit")
 	await frames(int(hz.blob_flight * 1.2 * 60.0) + 4)
+	# A throw can be a cluster of 2-3 (12-11), so compare with the blobs, not the throws.
+	check(erupted_ok and most < landed[0], "it erupts for %.0f s, %d throws one after another (at most %d of %d blobs in the air at once)" % [hz.erupt_time, thrown[0], most, landed[0]])
 	# A throw is one blob or (12-11) a cluster of 2-3 small ones, so at least one splash each.
 	check(hz.blobs.is_empty() and hz.splats.size() == landed[0] and landed[0] >= thrown[0],
 		"they land and leave %d splashes from %d throws" % [hz.splats.size(), thrown[0]])
@@ -183,8 +185,10 @@ func _initialize() -> void:
 	check(p1.stun_left >= hz.blob_stun - 0.01 and p1.inventory.size() == 2 and p1.knockback.x > 100.0, "lava on someone: knocked away, stunned, one part off")
 	park(m)
 
-	# 4b. Hot lava on the floor slows you down (user 12-11); once it has cooled it doesn't.
+	# 4b. Hot lava on the floor slows you down (user 12-11); once it has cooled it doesn't. (No pod may land on them.)
 	hz.splats.clear()
+	hz.falling.clear()
+	hz._next_cargo = 1e9
 	var lp: Vector2 = m.arena.floor_rect.get_center() + Vector2(-330, 120)
 	p1.reset_at(lp)
 	hz.splats.append({"at": lp, "age": 0.0, "life": hz.splat_life, "seed": 1})

@@ -451,6 +451,16 @@ func step(delta: float) -> void:
 	queue_redraw()
 
 
+## The lunge reached the other player (user 12-11): stop right here and let the BANG go off now.
+func end_lunge() -> void:
+	if lunge_left <= 0.0 or _queued_shot.is_empty():
+		return
+	lunge_left = 0.0
+	var shot := _queued_shot
+	_queued_shot = {}
+	detonated.emit(self, shot.power, false, shot.perfect, shot.facing)
+
+
 ## Heavy: a lunge into a brick wall or crate smashes it and keeps going a little further, with a speed boost.
 ## A lunge into the other player knocks them away (once per lunge).
 func _ram() -> void:

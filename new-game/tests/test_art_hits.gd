@@ -32,6 +32,7 @@ func _initialize() -> void:
 	check(not skin._sheet("fx_dust").is_empty() and not skin._sheet("fx_spark").is_empty(), "dust and spark sheets are there")
 	for kind in ["agile", "mid", "heavyA"]:
 		check(not skin._sheet(kind + "_blue_impact").is_empty(), "%s has impact frames" % kind)
+	await _tap()
 	var player: LobangPlayer = m.players[0]
 	if not player.has_signal("slammed") or player.get("smash_slow_left") == null:
 		check(not skin._staggering(player), "no wall-slam rules in this build: no stagger shown")
@@ -117,3 +118,38 @@ func _stagger() -> void:
 	check(not skin._staggering(big) and skin._anim(big, skin._state[0])[0] != "hurt", "the stagger ends")
 	await seconds(0.4)
 	check(skin._puffs.is_empty(), "and the dust settles")
+
+
+## User 12-11: a tap that lands shows on the one hit (it used to show nothing: the art only noticed a hit when the
+## knockback jumped): a flinch with the white flash and the impact star, a little shove; the attacker gets the glow.
+func _tap() -> void:
+	m.arena.level_path = "res://levels/level_3_four_corners.gd"
+	m.arena.build()
+	m._on_level_built()
+	m.picks[0] = LobangCharacters.Kind.BALANCED
+	m.picks[1] = LobangCharacters.Kind.BALANCED
+	m.bots.assign([false, false])
+	m.cargo_drops = false
+	m.lava_eruptions = false
+	m.start_match()
+	for pl in m.players:
+		pl.is_bot = true
+		pl.bot_move = Vector2.ZERO
+	await frames(3)
+	var a: LobangPlayer = m.players[0]
+	var v: LobangPlayer = m.players[1]
+	var c: Vector2 = m.arena.floor_rect.get_center()
+	_park(a, c + Vector2(-40, 0))
+	_park(v, c + Vector2(40, 0))
+	a.facing = Vector2.RIGHT
+	await frames(2)
+	var from := v.position.x
+	m._fire({"player": a, "point": a.position, "power": 0.1, "perfect": false, "facing": Vector2.RIGHT, "left": 0.0})
+	await frames(1)
+	var st: Dictionary = skin._state[1]
+	check(skin._anim(v, st)[0] == "hurt" and skin._clock - st.hit_t < 0.1 and (st.hit_dir as Vector2).x > 0.9,
+		"a tap: the one hit flinches, flashes and gets the star on the side it came from")
+	check(skin._clock - skin._state[0].get("confirm_t", -9.0) < 0.1, "the attacker gets the hit-confirm glow")
+	await seconds(0.4)
+	check(skin._anim(v, st)[0] != "hurt" and v.position.x - from > 10.0 and v.stun_left == 0.0,
+		"the flinch is short, shoved %.0f px, no stun" % (v.position.x - from))
