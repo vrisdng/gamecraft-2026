@@ -1694,12 +1694,12 @@ func _anim(player: LobangPlayer, st: Dictionary) -> Array:
 	return ["idle", int(t * 2.0) % 2]
 
 
-## The charge bar over a charging player, 44 x 10 art px, drawn here instead of from the old 41-frame sprite strip
-## (user 12-11: PERFECT is 0.3 s for every character, so its zone can't sit at the same place on one strip). One column
-## is 0.05 s of the 1.5 s charge, stretched per character like the tiers, so the medium mark, full, the hold zone and
-## the red end sit at the same columns for everyone; only the PERFECT zone differs: wider for quick ZIP, narrower for the
-## slow robot. The fill takes the tier colour from the player itself, so it is cyan exactly while in_perfect() (the
-## PERFECT sound is cued from the same test).
+## The charge bar over a charging player, 44 x 10 art px, drawn here instead of from the old 41-frame sprite strip.
+## One column is 0.05 s of the 1.5 s charge, stretched per character like the tiers, and every section sits exactly
+## where its tier starts (user 12-11): tap, the medium divider, the PERFECT zone (the last 0.3 s before full, the same
+## time for everyone, so it is wider for quick ZIP and narrower for the slow robot), full from column 31, then red from
+## the moment the bar turns red to the misfire at the end. The fill takes its colour from the player's own tier, so it
+## is cyan exactly while in_perfect() (the PERFECT sound is cued from the same test).
 const BAR_FILL := {
 	"tap": [Color("#eff3fa"), Color("#e8edf3"), Color("#aeb2b6")],
 	"medium": [Color("#fae8b6"), Color("#ffd45d"), Color("#bf9f46")],
@@ -1710,10 +1710,17 @@ const BAR_FILL := {
 const BAR_EDGE := Color("#8a9bb0")
 const BAR_TICK := Color("#9ef4ff")
 const BAR_ZONE := Color("#2f9fb3")
-const BAR_FULL_COL := 31    ## the column that fills at full charge; 32 and 38 are dividers, 39-41 the red end
+const BAR_HOLD := Color("#3d3112")
+const BAR_RED := Color("#3f1611")
+const BAR_RED_TICK := Color("#ff635e")
 
 
-## {fill: last filled column, zone: [first, last] PERFECT columns, mid: the medium divider, tier}.
+static func _bar_col(t: float, step: float) -> int:
+	return 1 + int(t / step + 0.0001)
+
+
+## {fill: last filled column, zone: [first, last] PERFECT columns, mid: the medium divider, full and red: first columns
+## of those sections, tier}.
 static func _chargebar_layout(player: LobangPlayer) -> Dictionary:
 	var step := 0.05 * player.full_charge_time / player.base_charge_time
 	var tier := "tap"
@@ -1725,11 +1732,19 @@ static func _chargebar_layout(player: LobangPlayer) -> Dictionary:
 		tier = "full"
 	elif player.charge_fraction() >= player.medium_power:
 		tier = "medium"
-	var zone := [1 + int(player.perfect_start / step + 0.0001), 1 + int((player.perfect_start + player.perfect_window) / step - 0.0001)]
-	var fill := mini(1 + int(player.charge_time / step + 0.0001), 41)
-	if tier == "perfect":
-		fill = clampi(fill, zone[0], zone[1])
-	return {"fill": fill, "zone": zone, "mid": 2 + int(player.medium_power * player.full_charge_time / step + 0.0001), "tier": tier}
+	var full := _bar_col(player.full_charge_time, step)
+	var red := mini(_bar_col(player.overcharge_time * 0.9, step), 41)
+	var zone := [_bar_col(player.perfect_start, step), full - 1]
+	var fill := mini(_bar_col(player.charge_time, step), 41)
+	# The front of the fill sits inside the section of the tier it shows (one column is a frame or three).
+	match tier:
+		"perfect":
+			fill = clampi(fill, zone[0], zone[1])
+		"full":
+			fill = clampi(fill, full, red - 1)
+		"red":
+			fill = maxi(fill, red)
+	return {"fill": fill, "zone": zone, "mid": _bar_col(player.medium_power * player.full_charge_time, step) + 1, "full": full, "red": red, "tier": tier}
 
 
 func _draw_chargebar(ci: CanvasItem, player: LobangPlayer, o: Vector2) -> void:
@@ -1739,34 +1754,35 @@ func _draw_chargebar(ci: CanvasItem, player: LobangPlayer, o: Vector2) -> void:
 	var zs: int = bar.zone[0]
 	var ze: int = bar.zone[1]
 	var mid: int = bar.mid
+	var red: int = bar.red
 	_r(ci, o.x + 1, o.y + 3, 42, 1, BAR_EDGE)
 	_r(ci, o.x + 1, o.y + 8, 42, 1, BAR_EDGE)
 	_r(ci, o.x, o.y + 4, 2, 4, BAR_EDGE)
 	_r(ci, o.x + 42, o.y + 4, 2, 4, BAR_EDGE)
 	for x in range(2, 42):
-		if x == mid or x == BAR_FULL_COL + 1 or x == BAR_FULL_COL + 7:
+		if x == mid:
 			_r(ci, o.x + x, o.y + 4, 1, 4, BAR_EDGE)
 			continue
-		var edge := x == zs - 1 or x == ze + 1
 		var zone := x >= zs and x <= ze
 		if x <= fill:
-			_r(ci, o.x + x, o.y + 4, 1, 1, BAR_TICK if edge else c[0])
+			_r(ci, o.x + x, o.y + 4, 1, 1, c[0])
 			_r(ci, o.x + x, o.y + 5, 1, 2, c[1])
 			_r(ci, o.x + x, o.y + 7, 1, 1, BAR_ZONE if zone and bar.tier != "perfect" else c[2])
 		else:
 			var empty := Color("#0b111a")
-			if edge:
-				empty = BAR_TICK
-			elif zone:
+			if zone:
 				empty = BAR_ZONE
-			elif x > BAR_FULL_COL + 7:
-				empty = Color("#3f1611")
-			elif x > BAR_FULL_COL + 1:
-				empty = Color("#3d3112")
+			elif x >= red:
+				empty = BAR_RED
+			elif x > ze:
+				empty = BAR_HOLD
 			_r(ci, o.x + x, o.y + 4, 1, 4, empty)
+	# Ticks above and below: the PERFECT zone's two ends (cyan), where red starts (red).
 	for x: int in [zs - 1, ze + 1]:
 		_r(ci, o.x + x, o.y + 2, 1, 2, BAR_TICK)
 		_r(ci, o.x + x, o.y + 8, 1, 2, BAR_TICK)
+	_r(ci, o.x + red, o.y + 2, 1, 2, BAR_RED_TICK)
+	_r(ci, o.x + red, o.y + 8, 1, 2, BAR_RED_TICK)
 	# Three pips on top: charging, medium reached, PERFECT or full.
 	var lit := [fill >= 2, bar.tier != "tap", bar.tier in ["perfect", "full", "red"]]
 	for k in 3:
@@ -1806,6 +1822,14 @@ func _draw_player(ci: CanvasItem, i: int) -> void:
 	if staggering:
 		top.x += roundf(sin(_clock * TAU * 3.0) * 1.5)
 	var tint := Color(1.6, 1.6, 1.6) if player.stun_left > 0.0 and int(_clock * 20.0) % 2 == 0 else Color.WHITE
+	var about_to_misfire := player.charging and player.charge_time >= player.overcharge_time * 0.9
+	if about_to_misfire:
+		# User 12-11: near the misfire only the bar and the strip warned, and the strip still pointed ahead as if a
+		# BANG were coming. Now the body itself shakes and flashes red, and a red ring closes in on it: what's coming
+		# is your own blast (stunned, parts dropped), it hits nobody else.
+		top.x += 1.0 if int(_clock * 30.0) % 2 == 0 else -1.0
+		if int(_clock * 12.0) % 2 == 0:
+			tint = Color(1.7, 0.75, 0.7)
 	var since_hit: float = _clock - st.get("hit_t", -9.0)
 	if since_hit < HIT_SHAKE:
 		var hd: Vector2 = st.hit_dir
@@ -1821,6 +1845,11 @@ func _draw_player(ci: CanvasItem, i: int) -> void:
 	else:
 		_frame(ci, name, anim[1], top, flip, tint)
 	st.sprite = {"name": name, "index": anim[1], "top": top, "flip": flip, "key": player.position.y + player.body_radius}
+	if about_to_misfire:
+		var left := clampf((player.overcharge_time - player.charge_time) / maxf(player.overcharge_time * 0.1, 0.01), 0.0, 1.0)
+		var rr := player.body_radius * 0.5 + 3.0 + 9.0 * left
+		_ring(ci, p, rr, Color(COL.r, 0.9))
+		_ring(ci, p, rr + 1.0, Color(COL.R, 0.35))
 	# Shield: a violet bubble (it blinks when about to run out). The magnet's field is drawn on the floor.
 	if player.shield_left > 0.0 and (player.shield_left > 2.0 or int(player.shield_left * 8.0) % 2 == 0):
 		var c: Color = ITEM_COL[3]

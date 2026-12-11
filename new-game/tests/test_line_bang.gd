@@ -61,8 +61,8 @@ func _initialize() -> void:
 		p1.apply_kind(kind)
 		var e: Array = expect[kind]
 		var stretch: float = e[0] / 1.5
-		check(is_equal_approx(p1.full_charge_time, e[0]) and is_equal_approx(p1.perfect_start, 1.45 * stretch - 0.3) and is_equal_approx(p1.perfect_window, 0.3) and is_equal_approx(p1.overcharge_time, 2.0 * stretch),
-			"%s: full charge %.2f s, PERFECT %.2f-%.2f s (0.3 s for everyone), misfire at %.2f s" % [LobangCharacters.DATA[kind].name, p1.full_charge_time, p1.perfect_start, p1.perfect_start + p1.perfect_window, p1.overcharge_time])
+		check(is_equal_approx(p1.full_charge_time, e[0]) and is_equal_approx(p1.perfect_start, p1.full_charge_time - 0.3) and is_equal_approx(p1.perfect_window, 0.3) and is_equal_approx(p1.overcharge_time, 2.0 * stretch),
+			"%s: full charge %.2f s, PERFECT %.2f-%.2f s (the last 0.3 s before full), misfire at %.2f s" % [LobangCharacters.DATA[kind].name, p1.full_charge_time, p1.perfect_start, p1.perfect_start + p1.perfect_window, p1.overcharge_time])
 		check(absf(p1.lunge_distance(p1.full_charge_time) - e[1]) < 0.01 and is_equal_approx(p1.bang_width, e[2]),
 			"%s: full lunge %.0f px, strip %.0f px wide" % [LobangCharacters.DATA[kind].name, p1.lunge_distance(p1.full_charge_time), p1.bang_width])
 	check(absf(p1.lunge_distance(0.0) - 80.0) < 0.01, "a tap lunges 30 + 50 = 80 px")
@@ -138,8 +138,14 @@ func _initialize() -> void:
 		p2.stun_left = 0.0
 
 	# 5c. User 12-11: off-centre but inside the strip, the lunge stops when it comes level with them (it used to carry
-	# on past to the end of the strip and the BANG went off from there); they're thrown, the attacker stays put.
+	# on past to the end of the strip and the BANG went off from there); they're thrown, the attacker stays put. The hit
+	# strip (and its drawn frame) stops there too: it reaches just past the attacker, not on along the planned path.
+	var tips: Array[float] = []
+	var on_blast := func(_point: Vector2, _radius: float, _color: Color, _caption: String, _facing: Vector2, beam: Vector3) -> void:
+		tips.append(beam.y)
+	m.blast_shown.connect(on_blast)
 	for kind in [K.AGILE, K.BALANCED, K.HEAVY]:
+		tips.clear()
 		clear_loot(m)
 		p1.apply_kind(K.BALANCED)
 		p2.apply_kind(kind)
@@ -159,6 +165,8 @@ func _initialize() -> void:
 		var touch: float = p1.body_radius + p2.body_radius
 		check(stop_x > 0.0 and stop_x < 420.0 - touch + 8.0 and p2.inventory.is_empty() and p2.position.x > 440.0,
 			"off-centre %s, %.0f px off the line: the lunge stops at x %.0f (planned 580) and throws them to x %.0f" % [LobangCharacters.DATA[kind].name, side, stop_x, p2.position.x])
+		check(tips.size() == 1 and tips[0] <= p1.strip_reach(1.0) + 1.0,
+			"and the hit strip ends %.0f px past the attacker (was the rest of the planned path)" % (tips[0] if not tips.is_empty() else -1.0))
 		p2.knockback = Vector2.ZERO
 		p1.cooldown_left = 0.0
 		p2.stun_left = 0.0
@@ -175,6 +183,7 @@ func _initialize() -> void:
 	for i in 30:
 		await physics_frame
 	check(absf(p1.position.x - 580.0) < 4.0, "someone beside the strip doesn't stop it (lunged to x %.0f)" % p1.position.x)
+	m.blast_shown.disconnect(on_blast)
 	p1.cooldown_left = 0.0
 
 	# 5d. User 12-11: a tap that lands gives a little shove (about half a body), no stun, and still cancels a charge.

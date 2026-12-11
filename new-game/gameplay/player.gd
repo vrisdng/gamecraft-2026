@@ -34,7 +34,7 @@ signal shield_blocked(player: LobangPlayer)
 ## Sideways part of the push: the target flies along the strip, plus this much away from its middle line.
 @export var side_push := 0.3
 ## Charge timings for a 1.5 s full charge (Balanced). Each character stretches all of them by its charge_time / 1.5,
-## like the hit lab does: base_overcharge_time and base_perfect_end below (the PERFECT window itself is not stretched).
+## like the hit lab does: base_overcharge_time below. The PERFECT window is not stretched (perfect_length).
 @export var base_charge_time := 1.5
 @export var base_overcharge_time := 2.0
 @export var medium_power := 0.28
@@ -44,10 +44,9 @@ signal shield_blocked(player: LobangPlayer)
 @export var cooldown_duration := 1.2
 @export var hit_stun_duration := 0.35
 @export var self_stun_duration := 0.75
-## PERFECT is a zone just before full charge. User 12-11: 0.3 s long for every character (it was 0.1 s, stretched
-## per character), not stretched; it still ends at base_perfect_end (stretched), so it starts perfect_length before
-## that: ZIP 0.86-1.16 s, PUFF 1.15-1.45 s, robot 1.54-1.84 s.
-@export var base_perfect_end := 1.45
+## PERFECT is the last stretch before full charge. User 12-11: 0.3 s long for every character (it was 0.1 s,
+## stretched per character), not stretched, and it runs right up to full: the moment it ends the charge counts as
+## full (no medium gap any more). ZIP 0.9-1.2 s, PUFF 1.2-1.5 s, robot 1.6-1.9 s.
 @export var perfect_length := 0.3
 @export var cancel_cooldown := 0.45
 
@@ -84,7 +83,7 @@ var light_hit_drop := 0
 ## Per character (characters.gd), stretched timings included. See the BANG group above.
 var full_charge_time := 1.5
 var overcharge_time := 2.0
-var perfect_start := 1.15
+var perfect_start := 1.2
 var perfect_window := 0.3
 var dash_full := 150.0
 var bang_width := 56.0
@@ -184,7 +183,7 @@ func apply_kind(new_kind: int) -> void:
 	var stretch := full_charge_time / base_charge_time
 	overcharge_time = base_overcharge_time * stretch
 	perfect_window = perfect_length
-	perfect_start = base_perfect_end * stretch - perfect_length
+	perfect_start = full_charge_time - perfect_length
 	dash_full = data.get("dash_full", 150.0)
 	bang_width = data.get("bang_width", 56.0)
 	var circle := CircleShape2D.new()

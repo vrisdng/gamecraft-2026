@@ -265,7 +265,7 @@ func _initialize() -> void:
 		await bang("p1", case[1])
 		check(p2.inventory.size() == case[2], "%s carrying 3, hit after holding %.2f s: keeps %d (expected %d)" % [LobangCharacters.DATA[case[0]].name, case[1], p2.inventory.size(), case[2]])
 
-	# --- PERFECT zone: 0.3 s (user 12-11), just before full, with a sound cue ---
+	# --- PERFECT zone: the last 0.3 s before full (user 12-11), then straight to full, with a sound cue ---
 	await fresh(K.BALANCED, K.BALANCED)
 	place(p1, Vector2(200, A.gy[3] - 24.0), Vector2.RIGHT)
 	place(p2, m.spawns[1], Vector2.LEFT)
@@ -273,15 +273,15 @@ func _initialize() -> void:
 	press("p1_bang", true)
 	await frames(66)
 	var t_mid: String = p1.tier_name()
-	await frames(5)
+	await frames(10)
 	var t_perfect: String = p1.tier_name()
-	await frames(18)
-	var t_after: String = p1.tier_name()
-	await frames(4)
+	await frames(11)
+	var t_late: String = p1.tier_name()
+	await frames(6)
 	var t_full: String = p1.tier_name()
 	press("p1_bang", false)
 	await frames(20)
-	check(t_mid == "MID" and t_perfect == "PERFECT" and t_after == "MID" and t_full == "FULL", "tiers before, inside and after PERFECT, then at Full: %s %s %s %s" % [t_mid, t_perfect, t_after, t_full])
+	check(t_mid == "MID" and t_perfect == "PERFECT" and t_late == "PERFECT" and t_full == "FULL", "tiers before PERFECT, early and late in it, then straight to Full: %s %s %s %s" % [t_mid, t_perfect, t_late, t_full])
 	check(p1.perfect_cues - cues_before == 1, "PERFECT cue plays once per charge (%d)" % (p1.perfect_cues - cues_before))
 
 	# --- thick wall layers per character ---

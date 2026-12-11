@@ -802,7 +802,9 @@ func _on_detonated(player: LobangPlayer, power: float, overcharged: bool, perfec
 		"planned": player.lunge_planned}
 	if overcharged:
 		_drop_inventory(player, Vector2.ZERO)
-		_visual_blast(player.position, blast_size(power), Color("#ff635e"), "MISFIRE!")
+		# Only the one who held too long is hit (stunned, parts dropped), so the burst is drawn round them, not as a
+		# full-size BANG ring (user 12-11: what it showed and what it did didn't match).
+		_visual_blast(player.position, player.body_radius * 2.0, Color("#ff635e"), "MISFIRE!")
 		return
 	if not struggle.is_empty():
 		return
@@ -846,6 +848,9 @@ func _stop_lunges_at_targets() -> void:
 				# A lunge moves ~30 px a frame: step back to where it first came level (ground it just crossed).
 				if ahead < touch:
 					player.position -= facing * minf(touch - ahead, player.lunge_velocity.length() / Engine.physics_ticks_per_second)
+				# User 12-11: the hit strip stops there too (it reaches just past them), it doesn't run on along the
+				# rest of the planned path.
+				player.lunge_planned = maxf((player.position - player.lunge_from).dot(facing), 0.0)
 				player.end_lunge()
 				break
 

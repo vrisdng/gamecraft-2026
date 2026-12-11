@@ -171,8 +171,8 @@ func _beam_and_locks() -> void:
 ## 12-11 (user: "the PERFECT position looks wrong", then "make PERFECT 0.3 s"): the charge bar's PERFECT zone and cyan
 ## fill line up with in_perfect() for all three, though ZIP and the robot charge faster or slower than PUFF.
 func _chargebar() -> void:
-	# User 12-11: PERFECT is 0.3 s for every character; the bar is drawn per character so its cyan zone, the cyan fill
-	# and the PERFECT sound all follow player.in_perfect().
+	# User 12-11: PERFECT is the last 0.3 s before full for every character; the bar is drawn per character so its
+	# sections sit where the tiers start and the fill front stays in the section of the tier it shows.
 	var p: LobangPlayer = m.players[0]
 	var keep := p.kind
 	for kind in [LobangCharacters.Kind.AGILE, LobangCharacters.Kind.BALANCED, LobangCharacters.Kind.HEAVY]:
@@ -180,24 +180,28 @@ func _chargebar() -> void:
 		var ok := true
 		var front_ok := true
 		var t := 0.0
-		var zone: Array = []
+		var bar: Dictionary = {}
 		while t < p.overcharge_time:
 			p.charge_time = t
-			var bar: Dictionary = skin._chargebar_layout(p)
-			zone = bar.zone
+			bar = skin._chargebar_layout(p)
 			if (bar.tier == "perfect") != p.in_perfect():
 				ok = false
-			if p.in_perfect() and (bar.fill < zone[0] or bar.fill > zone[1]):
-				front_ok = false
+			match bar.tier:
+				"perfect":
+					front_ok = front_ok and bar.fill >= bar.zone[0] and bar.fill <= bar.zone[1]
+				"full":
+					front_ok = front_ok and bar.fill >= bar.full and bar.fill < bar.red
+				"red":
+					front_ok = front_ok and bar.fill >= bar.red
+				_:
+					front_ok = front_ok and bar.fill < bar.zone[0] + 1
 			t += 0.005
 		var step := 0.05 * p.full_charge_time / p.base_charge_time
-		var cols: int = zone[1] - zone[0] + 1
-		p.charge_time = p.full_charge_time + 0.001
-		var full_fill: int = skin._chargebar_layout(p).fill
+		var cols: int = bar.zone[1] - bar.zone[0] + 1
 		p.charge_time = p.overcharge_time - 0.001
 		var last_fill: int = skin._chargebar_layout(p).fill
-		check(ok and front_ok and absf(cols - 0.3 / step) <= 1.0 and full_fill == 31 and last_fill == 40,
-			"%s: PERFECT %.2f-%.2f s, cyan exactly then, zone %d columns (0.3 s = %.1f), full at column %d, %d before the misfire" % [LobangCharacters.Kind.keys()[kind], p.perfect_start, p.perfect_start + p.perfect_window, cols, 0.3 / step, full_fill, last_fill])
+		check(ok and front_ok and absf(cols - 0.3 / step) <= 1.0 and bar.zone[1] == bar.full - 1 and bar.full == 31 and bar.red == 37 and last_fill == 40,
+			"%s: PERFECT %.2f-%.2f s right up to full, cyan exactly then, zone %d columns (0.3 s = %.1f), full from column %d, red from %d" % [LobangCharacters.Kind.keys()[kind], p.perfect_start, p.perfect_start + p.perfect_window, cols, 0.3 / step, bar.full, bar.red])
 	# The PERFECT cue (the skin plays its sound when perfect_cues goes up): once per charge, right as the zone starts.
 	p.apply_kind(LobangCharacters.Kind.AGILE)
 	p.cooldown_left = 0.0
