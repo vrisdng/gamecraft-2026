@@ -2102,8 +2102,8 @@ func _draw_cheat_sheet() -> void:
 	_header("HOW TO PLAY", "PAGE 3 / 3")
 	var cards := [
 		["1 · STEAL", "BANG SOMEONE WHO CARRIES PARTS: THEY FLY LOOSE. LOOSE PARTS BLINK FOR A MOMENT: THE ONE WHO WAS HIT CAN'T GRAB THEM BACK YET."],
-		["2 · EDGE MASH", "CATCH THEM ON THE EDGE OF A CHARGED BANG AND THE CAMERA ZOOMS IN: MASH YOUR BANG KEY! WIN = A HUGE HIT. LOSE = THEY DODGE."],
-		["3 · HEAD-ON MASH", "TWO CHARGED BANGS MEET HEAD-ON: MASH! THE WINNER'S BANG LANDS. A TIE BOUNCES YOU BOTH APART."],
+		["2 · EDGE MASH", "ONLY YOU ATTACK. YOUR CHARGED BANG JUST BRUSHES THEM WITH ITS STRIPED EDGE: MASH YOUR BANG KEY! WIN = A HUGE HIT. LOSE = THEY DODGE."],
+		["3 · HEAD-ON MASH", "YOU BOTH ATTACK. TWO CHARGED BANGS SLAM INTO EACH OTHER FACE TO FACE: MASH! THE WINNER'S BANG LANDS. A TIE BOUNCES YOU APART."],
 	]
 	for i in 3:
 		var x := 14.0 + i * 206
@@ -2168,31 +2168,70 @@ func _cheat_vignette(i: int, x: float, y: float) -> void:
 					if float(s) / 10.0 < 0.65:
 						_r(roundf(pt.x + cos(ang) * 7), roundf(pt.y + sin(ang) * 7), 1, 1, TEAM[1].M)
 		1:
-			# Orange only in the edge band (dotted), zoomed-in bars, the BANG key flashing.
-			_r(x, y, 186, 6, K)
-			_r(x, y + 80, 186, 6, K)
-			_r(x + 40, foot - 26, 86, 22, Color(TEAM[0].M, 0.18))
-			for k in 86:
-				if k % 3 == 0:
-					_r(x + 40 + k, foot - 40, 1, 1, C.G)
-					_r(x + 40 + k, foot + 10, 1, 1, C.G)
-			_person(K2, 0, "push", _anim(8, 4), x + 36, foot - 2, false, 2.0)
-			_person(K2, 1, "push", _anim(8, 4, 0.2), x + 108, foot - 30, true, 2.0)
-			var on := int(_clock * 8.0) % 2 == 0
-			_keycap(x + 140, y + 10, "E", true)
-			_t("MASH!", x + 140, y + 24, C.G if on else C.w)
+			# EDGE (user 12-11: must not look like the head-on one): only blue attacks. Blue's beam goes right past
+			# orange; orange is off to the side and only the striped edge band brushes them. A spark where it touches.
+			var by := y + 30.0
+			var bx := x + 34.0
+			var bw := 118.0
+			_r(bx, by, bw, 18, Color(TEAM[0].M, 0.35))
+			for k in range(0, int(bw), 2):
+				_r(bx + k, by + 4, 1, 10, Color(TEAM[0].L, 0.25))
+			_r(bx, by, bw, 1, TEAM[0].L)
+			_r(bx, by + 17, bw, 1, TEAM[0].L)
+			for k in 4:
+				_r(bx + bw + k, by + 4 + k, 1, 10 - 2 * k, TEAM[0].L)
+			# The edge bands, hazard stripes scrolling forward.
+			var roll := int(_clock * 12.0)
+			for band_y in [by - 7, by + 19]:
+				_r(bx, band_y, bw, 6, K)
+				for k in range(0, int(bw)):
+					if posmod(k - roll + (int(band_y) % 2), 6) < 3:
+						_r(bx + k, band_y + 1, 1, 4, C.G)
+			_person(K2, 0, "burst", _anim(6, 4), x + 22, by + 24, false, 1.5)
+			# Orange below the beam: only their head reaches the lower band.
+			var ox := x + 104.0
+			_person(K2, 1, "hurt", _anim(5, 4), ox, by + 50, true, 1.5)
+			var sp := Vector2(ox, by + 22)
+			var flash := int(_clock * 10.0) % 2 == 0
+			for d in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1), Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
+				for k in range(2, 6 if flash else 4):
+					_r(sp.x + d.x * k, sp.y + d.y * k, 1, 1, C.w)
+			_t("EDGE!", ox + 14, by + 28, C.G, false)
+			_keycap(x + 150, y + 62, "E", true)
+			_t("MASH!", x + 150, y + 75, C.G if flash else C.w, false)
 		2:
-			# Face to face, a tug bar over them.
-			_person(K2, 0, "push", _anim(8, 4), x + 70, foot, false, 2.0)
-			_person(K2, 1, "push", _anim(8, 4, 0.12), x + 118, foot, true, 2.0)
+			# HEAD-ON: both charged, both lunging at each other; the two beams meet in the middle in a big burst.
+			var my := y + 50.0
+			var mid := x + 93.0
+			for side in 2:
+				var tm: Dictionary = TEAM[side]
+				var sx := x + 8.0 if side == 0 else mid + 4.0
+				_r(sx, my - 9, 81, 18, Color(tm.M, 0.35))
+				_r(sx, my - 9, 81, 1, tm.L)
+				_r(sx, my + 8, 81, 1, tm.L)
+				for k in range(0, 81, 6):
+					var q := k + int(_clock * 30.0) % 6
+					if q < 81:
+						_r(sx + (q if side == 0 else 80 - q), my - 1, 3, 1, Color(tm.L, 0.7))
+			_person(K2, 0, "push", _anim(8, 4), mid - 15, my + 14, false, 1.5)
+			_person(K2, 1, "push", _anim(8, 4, 0.1), mid + 15, my + 14, true, 1.5)
+			# The burst where they meet, over their heads.
+			my -= 14.0
+			var big := 9.0 + 3.0 * absf(sin(_clock * 9.0))
+			for k in 16:
+				var ang := k * TAU / 16.0
+				var r := big if k % 2 == 0 else big * 0.5
+				for j in int(r):
+					_r(roundf(mid + cos(ang) * j), roundf(my + sin(ang) * j), 1, 1, C.w if j < r * 0.6 else C.G)
+			_tc("CLASH!", mid, y + 3, C.G)
+			# Tug bar under it.
 			var tug := 0.5 + 0.25 * sin(_clock * 2.5)
-			var bx := x + 33
-			var by := y + 6
-			_r(bx, by, 120, 9, K)
-			_r(bx + 1, by + 1, roundf(118 * tug), 7, TEAM[0].M)
-			_r(bx + 1 + roundf(118 * tug), by + 1, 118 - roundf(118 * tug), 7, TEAM[1].M)
-			_r(bx + 59, by - 2, 2, 13, C.w)
-			_tc("CLASH!", x + 93, y + 18, C.G)
+			var tx := x + 33.0
+			var ty := y + 16.0
+			_r(tx, ty, 120, 7, K)
+			_r(tx + 1, ty + 1, roundf(118 * tug), 5, TEAM[0].M)
+			_r(tx + 1 + roundf(118 * tug), ty + 1, 118 - roundf(118 * tug), 5, TEAM[1].M)
+			_r(tx + 59, ty - 2, 2, 11, C.w)
 
 
 # ---------------------------------------------------------------- camera moments (v3.4)
