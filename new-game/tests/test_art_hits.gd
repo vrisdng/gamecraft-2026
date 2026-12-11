@@ -33,6 +33,8 @@ func _initialize() -> void:
 	for kind in ["agile", "mid", "heavyA"]:
 		check(not skin._sheet(kind + "_blue_impact").is_empty(), "%s has impact frames" % kind)
 	await _tap()
+	await _big_hit()
+	await _carry()
 	var player: LobangPlayer = m.players[0]
 	if not player.has_signal("slammed") or player.get("smash_slow_left") == null:
 		check(not skin._staggering(player), "no wall-slam rules in this build: no stagger shown")
@@ -153,3 +155,62 @@ func _tap() -> void:
 	await seconds(0.4)
 	check(skin._anim(v, st)[0] != "hurt" and v.position.x - from > 10.0 and v.stun_left == 0.0,
 		"the flinch is short, shoved %.0f px, no stun" % (v.position.x - from))
+
+
+## v3.8 (user 12-11, PUFF first): a full BANG that throws a PUFF plays the 48 px hit sheet (eyes pop, tumble, land,
+## sit up) facing the hitter, and the attacker the smash sheet; ZIP and the robot keep the 32 px hurt / cheer.
+func _big_hit() -> void:
+	var a: LobangPlayer = m.players[0]
+	var v: LobangPlayer = m.players[1]
+	var c: Vector2 = m.arena.floor_rect.get_center()
+	await frames(30)
+	_park(a, c + Vector2(-40, 0))
+	_park(v, c + Vector2(40, 0))
+	a.facing = Vector2.RIGHT
+	a.cooldown_left = 0.0
+	v.stun_left = 0.0
+	await frames(2)
+	m._fire({"player": a, "point": a.position, "power": 1.0, "perfect": false, "facing": Vector2.RIGHT, "left": 0.0})
+	await frames(1)
+	var st: Dictionary = skin._state[1]
+	var anim: Array = skin._anim(v, st)
+	check(skin._sheet("puff_orange_hit").get("w", 0) == 48 and anim[0] == "hit" and anim[1] == 0,
+		"a full BANG on PUFF: the big hit sheet, eyes pop first (%s %d)" % [anim[0], anim[1]])
+	var seen := {}
+	for i in 90:
+		await frames(1)
+		var an: Array = skin._anim(v, st)
+		if an[0] == "hit":
+			seen[an[1]] = true
+	check(seen.size() >= 5 and seen.has(4) and seen.has(5) and seen.has(6), "it tumbles, lands and sits up (frames %s)" % str(seen.keys()))
+	var sa: Array = skin._anim(a, skin._state[0])
+	check(sa[0] != "smash", "the attacker's smash is over by then")
+
+
+## v3.8: carrying 1 to 3 parts picks the tired carry sheets for all three characters, walking and standing.
+func _carry() -> void:
+	var ok := true
+	for kind: String in ["zip", "puff", "robot"]:
+		for team: String in ["blue", "orange"]:
+			for n in [1, 2, 3]:
+				for a: String in ["carry%d" % n, "carry%d_idle" % n]:
+					ok = ok and not skin._sheet("%s_%s_%s" % [kind, team, a]).is_empty()
+	check(ok, "carry1-3 walk and idle sheets for ZIP, PUFF and the robot, both teams")
+	var p: LobangPlayer = m.players[0]
+	var st: Dictionary = skin._state[0]
+	st.confirm_t = -9.0
+	p.stun_left = 0.0
+	p.knockback = Vector2.ZERO
+	p.cooldown_left = 0.0
+	st.hit_big = false
+	st.idle = 1.0
+	var keep: Array = p.inventory.duplicate()
+	for n in [1, 2, 3]:
+		p.inventory.clear()
+		for k in n:
+			p.inventory.append(null)
+		check(skin._anim(p, st)[0] == "carry%d_idle" % n, "carrying %d, standing: carry%d_idle" % [n, n])
+	st.idle = 0.0
+	check(skin._anim(p, st)[0] == "carry3", "walking with 3: carry3")
+	p.inventory.clear()
+	p.inventory.append_array(keep)

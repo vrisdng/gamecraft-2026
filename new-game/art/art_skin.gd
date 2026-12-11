@@ -451,6 +451,16 @@ const HIT_SHAKE := 0.16
 const STAR_LIFE := 0.2
 const CONFIRM_GLOW := 0.3
 const CONFIRM_HOLD := 0.22
+## v3.8 big hit and smash sheets (48 x 48, the 32 px body at (8, 8)): the eyes-pop frame, then a tumble frame every
+## HIT_TUMBLE while flung back; on landing a squash for HIT_LAND and sitting up for HIT_SIT. The attacker's smash
+## frames change at SMASH_TIMES after the hit lands.
+const HIT_BIG_KB := 300.0
+const HIT_POP := 0.1
+const HIT_TUMBLE := 0.07
+const HIT_LAND := 0.14
+const HIT_SIT := 0.16
+const SMASH_TIMES := [0.08, 0.16, 0.3, 0.42, 0.54, 0.62]
+const SMASH_FRAMES := [0, 1, 2, 3, 4, 3]
 const BAYER := [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
 
 
@@ -677,6 +687,8 @@ func _draw_hit(ci: CanvasItem, i: int) -> void:
 	var u: float = (_clock - st.get("hit_t", -9.0)) / STAR_LIFE
 	if u < 0.0 or u >= 1.0:
 		return
+	if st.get("hit_big", false) and _has_anim(player, "hit"):
+		return   # the hit sheet draws its own burst
 	var fade := 1.0 - u
 	var c := (p - hd * (br + 1.0)).round()
 	_ring(ci, c, 3.0 + 10.0 * u, Color(COL.W, 0.7 * fade))
@@ -1655,8 +1667,23 @@ func _anim(player: LobangPlayer, st: Dictionary) -> Array:
 	var since_slam: float = t - st.get("slam_t", -9.0)
 	if since_slam < SLAM_SQUASH and player.stun_left > 0.0:
 		return ["impact", mini(int(since_slam / SLAM_SQUASH * 3.0), 2)]
+	var big_hit: bool = st.get("hit_big", false) and _has_anim(player, "hit")
 	if player.knockback.length() > 140.0:
+		if big_hit:
+			# v3.8 (user 12-11, PUFF first): the 48 px hit sheet: eyes pop under a comic burst, then flung back
+			# tumbling head over heels; landing and sitting up follow below.
+			st.flung = true
+			var u: float = t - st.get("hit_t", t)
+			return ["hit", 0 if u < HIT_POP else mini(1 + int((u - HIT_POP) / HIT_TUMBLE), 4)]
 		return ["hurt", mini(int((t - st.get("hit_t", t)) * 14.0), 3)]
+	if st.get("flung", false):
+		st.flung = false
+		st.land_t = t
+	var since_land: float = t - st.get("land_t", -9.0)
+	if big_hit and since_land < HIT_LAND + HIT_SIT:
+		return ["hit", 5 if since_land < HIT_LAND else 6]
+	if big_hit:
+		st.hit_big = false
 	var since_flinch: float = t - st.get("flinch_t", -9.0)
 	if since_flinch < FLINCH:
 		return ["hurt", mini(int(since_flinch * 14.0), 1)]
@@ -1675,6 +1702,13 @@ func _anim(player: LobangPlayer, st: Dictionary) -> Array:
 		var n: int = s.get("n", 3)
 		return ["charge", int(player.charge_fraction() * (n - 0.01))]
 	var since_confirm: float = t - st.get("confirm_t", -9.0)
+	if _has_anim(player, "smash") and since_confirm < SMASH_TIMES[SMASH_TIMES.size() - 1] and (since_confirm < SMASH_TIMES[2] or st.idle >= 0.08):
+		# v3.8 (user 12-11, PUFF first): the 48 px smash sheet: squashed into the hit with the jet blazing, kick off,
+		# then a happy hop and landing (cut short once they walk off).
+		var k := 0
+		while k < SMASH_TIMES.size() - 1 and since_confirm >= SMASH_TIMES[k]:
+			k += 1
+		return ["smash", SMASH_FRAMES[k]]
 	if since_confirm < CONFIRM_HOLD:
 		# Landed a hit: a quick cheer where the sheet has one (space cast), else the follow-through pose.
 		var cheer := "%s_%s_cheer" % [SpaceCast.sheet(SPRITE[player.kind]), "blue" if player.player_number == 1 else "orange"]
@@ -1818,7 +1852,11 @@ func _draw_player(ci: CanvasItem, i: int) -> void:
 	if fight != null and not fight.is_empty() and (fight.attacker == player or fight.victim == player):
 		var other: LobangPlayer = fight.victim if fight.attacker == player else fight.attacker
 		flip = other.position.x < player.position.x
-	var top := Vector2(p.x - 16, p.y - CENTER_ROW[kind])
+	var wide := float(_sheet(name).get("w", 32)) > 32.0
+	var top := Vector2(p.x - 16, p.y - CENTER_ROW[kind]) - (Vector2(8, 8) if wide else Vector2.ZERO)
+	if anim[0] == "hit" and st.has("hit_dir"):
+		# The hit sheet is drawn facing the hitter on the right, flung to the left.
+		flip = (st.hit_dir as Vector2).x > 0.0
 	var since_dodge: float = _clock - st.get("dodge_t", -9.0)
 	if since_dodge < DODGE_LOOK:
 		# Lucky dodge: two fading afterimages back where they were.
@@ -1851,7 +1889,7 @@ func _draw_player(ci: CanvasItem, i: int) -> void:
 		var glow := Color(COL.W if since_confirm < 0.08 else TEAMS[i].L, 1.0 - since_confirm / CONFIRM_GLOW)
 		for off in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1), Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1), Vector2(2, 0), Vector2(-2, 0)]:
 			_frame_tex(ci, _white(name), name, anim[1], top + off, flip, glow)
-	if since_hit < HIT_FLASH:
+	if since_hit < HIT_FLASH and anim[0] != "hit":
 		_frame_tex(ci, _white(name), name, anim[1], top, flip, Color.WHITE)
 	else:
 		_frame(ci, name, anim[1], top, flip, tint)
@@ -1871,7 +1909,7 @@ func _draw_player(ci: CanvasItem, i: int) -> void:
 		var gl := (p + Vector2.from_angle(_clock * 3.0) * br).round()
 		_r(ci, gl.x, gl.y, 1, 1, COL.W)
 	# Carried gold above the head.
-	var head: float = p.y - CENTER_ROW[kind] + _top_row(name, anim[1])
+	var head: float = p.y - CENTER_ROW[kind] - (8.0 if wide else 0.0) + _top_row(name, anim[1])
 	var gold_count := player.inventory.size() if player.replica_gold < 0 else player.replica_gold
 	var stack_top := head
 	# v3.8: with the tired carry sheets the stack sways from side to side, more with every part (CARRY_SWAY).
@@ -1926,6 +1964,8 @@ const DODGE_LOOK := 0.45
 func _on_hit_landed(attacker: LobangPlayer, victim: LobangPlayer, _power: float, _perfect: bool, _strong: bool) -> void:
 	var st: Dictionary = _state[victim.player_number - 1]
 	st.flinch_t = _clock
+	# A real throw (full or PERFECT) plays the big hit sheet where there is one; a tap's shove keeps the flinch.
+	st.hit_big = victim.knockback.length() > HIT_BIG_KB
 	if _clock - st.get("hit_t", -9.0) > 0.05:
 		st.hit_t = _clock
 		st.hit_dir = attacker.facing if victim.knockback.length() < 1.0 else victim.knockback.normalized()
@@ -1978,6 +2018,11 @@ func _draw_psychic(ci: CanvasItem, x: float, head: float, bottom: float, load: i
 			_r(ci, cx - 1, bottom, 3, 1, PSY_CYAN)
 			_r(ci, cx, bottom - 1, 1, 3, PSY_CYAN)
 			_r(ci, cx, bottom, 1, 1, COL.W)
+
+
+## Whether this player's character has a sheet for `anim` (the v3.8 hit / smash sheets are PUFF only for now).
+func _has_anim(player: LobangPlayer, anim: String) -> bool:
+	return not _sheet("%s_%s_%s" % [SpaceCast.sheet(SPRITE[player.kind]), "blue" if player.player_number == 1 else "orange", anim]).is_empty()
 
 
 ## How many parts the player has over the head (1 to 3 picks the carry sheet), 0 when empty-handed.
