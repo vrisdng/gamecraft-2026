@@ -59,5 +59,15 @@ func _initialize() -> void:
 	await process_frame
 	check(m.target_score == 5 and m.total_gold == 9 and m.banks[1].parts_total == 5, "starting from the menu with 5 parts")
 
+	m.set_rocket_parts(7)
+	m.start_match()
+	for wave in range(6):
+		for loot in m.resources.get_children():
+			m._mark_moved(loot)
+			m.resources.remove_child(loot)
+			loot.queue_free()
+		m._physics_process(1.0 / 60.0)
+	check(m.issued == 13, "first-to-7 spawns exactly 13 parts across the opening and refills")
+
 	print("FAILURES: %d" % failures)
 	quit(1 if failures > 0 else 0)

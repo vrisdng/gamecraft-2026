@@ -102,7 +102,7 @@ Rules shown in these scenes (they match the gameplay):
 |---|---|---|
 | Tap | 0 to 0.42 s | dark |
 | Medium | 0.42 to 1.5 s | white / light yellow |
-| PERFECT | 1.0 to 1.1 s | narrow cyan zone, with bright lines sticking out above and below the bar |
+| PERFECT | 1.35 to 1.45 s | narrow cyan zone, with bright lines sticking out above and below the bar |
 | Full | 1.5 to 1.8 s | amber gold |
 | Warning | 1.8 to 2.0 s | red |
 | Over-charge | 2.0 s | blows up |

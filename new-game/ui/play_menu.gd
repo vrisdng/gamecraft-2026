@@ -21,7 +21,7 @@ const MAP_NOTES := {
 	"level_1.gd": "The original house with bases at opposite ends.",
 }
 ## Rocket sizes to pick from in local play (12-09: the person wants to try 3 and 5).
-const ROCKET_PARTS := [3, 4, 5]
+const ROCKET_PARTS := [3, 5]
 const CLASS_NOTES := ["Fast and small enough to slip through narrow gaps.", "An all-rounder who can break brick walls.", "Slow but hard to knock back. Can ram through brick."]
 const PORTRAITS := [
 	[preload("res://art/img/agile_blue_idle_32x32_2f.png"), preload("res://art/img/mid_blue_idle_32x32_2f.png"), preload("res://art/img/heavyA_blue_idle_32x32_2f.png")],

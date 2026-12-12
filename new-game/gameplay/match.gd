@@ -82,12 +82,17 @@ var _struggle_label: Label
 
 ## Rocket parts to build (12-09: the gold is now spaceship wreckage). Every part banked adds a piece to the rocket in
 ## that base; the first full rocket wins. Change it with set_rocket_parts() so the number of parts per match follows.
-@export_range(1, 20) var target_score := 5
+@export_range(1, 19, 2) var target_score := 5:
+	set(value):
+		var bounded := clampi(value, 1, 19)
+		target_score = bounded + (1 - bounded % 2)
 @export_range(0, 20) var opening_loot := 3
 ## On maps with several gold zones, this many of the opening gold appear in a second zone (12-08: 2 + 1).
 @export_range(0, 20) var opening_split := 1
-## Parts that appear in one match: 2 x target_score - 1, so there is always one more than both sides can hold.
-@export var total_gold := 9
+## Part supply: one more than both players can bank without winning.
+var total_gold: int:
+	get:
+		return 2 * target_score - 1
 @export var carry_limit := 3
 ## Two BANGs that meet within this window both land, and the two players are knocked apart (no CLASH defence, user 12-08).
 @export var clash_window := 0.13
@@ -383,8 +388,7 @@ func _process(delta: float) -> void:
 
 ## How many parts a rocket needs (the win target) and, with it, how many parts appear in a match.
 func set_rocket_parts(parts: int) -> void:
-	target_score = maxi(parts, 1)
-	total_gold = 2 * target_score - 1
+	target_score = parts
 	ui.target_score = target_score
 	ui.play_menu.target_score = target_score
 	_sync_rockets()

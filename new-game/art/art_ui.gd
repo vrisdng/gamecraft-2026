@@ -628,9 +628,9 @@ func _input_lobby(event: InputEventKey) -> void:
 		elif not event.echo and _is(event, [p + "item"]):
 			_set_ready(i, false)
 	if event.physical_keycode in [KEY_MINUS, KEY_KP_SUBTRACT]:
-		_set_target(m.target_score - 1)
+		_set_target(m.target_score - 2)
 	elif event.physical_keycode in [KEY_EQUAL, KEY_KP_ADD]:
-		_set_target(m.target_score + 1)
+		_set_target(m.target_score + 2)
 
 
 func _click_lobby(id: String) -> void:
@@ -641,8 +641,8 @@ func _click_lobby(id: String) -> void:
 		"back":
 			_count = -1.0
 			_go(Screen.MAIN)
-		"first_dec": _set_target(m.target_score - 1)
-		"first_inc": _set_target(m.target_score + 1)
+		"first_dec": _set_target(m.target_score - 2)
+		"first_inc": _set_target(m.target_score + 2)
 		_:
 			var i := int(id.substr(1, 1))
 			match id.substr(3):
@@ -690,8 +690,7 @@ func _set_ready(i: int, on: bool) -> void:
 
 
 func _set_target(n: int) -> void:
-	m.target_score = clampi(n, 1, 20)
-	m.ui.target_score = m.target_score
+	m.set_rocket_parts(n)
 	_restart_count()
 
 
@@ -1417,11 +1416,6 @@ func _person(kind: int, team: int, anim: String, f: int, cx: float, foot_y: floa
 	_c.draw_set_transform(Vector2.ZERO)
 
 
-func _level_name() -> String:
-	var name := String(m.arena.level_name).to_upper()
-	return name.get_slice(":", 1).strip_edges() if name.contains(":") else name
-
-
 func _anim(fps: float, n: int, offset := 0.0) -> int:
 	return int((_clock + offset) * fps) % maxi(1, n)
 
@@ -1564,21 +1558,20 @@ func _draw_lobby() -> void:
 	_toggle("mode", x + 44, 44, ["CLASSIC", "SHOP"], 1 if m.shop_mode else 0)
 	var say := "CARRY PARTS AND PRESS R / 2 / RIGHT CLICK: TRADE THEM FOR YOUR CREW'S GEAR. TAB SWITCHES." if m.shop_mode else "THE PLAIN GAME: GRAB PARTS, BANG, BUILD YOUR ROCKET. NO SHOP. TAB SWITCHES."
 	_para(say, x + 10, 60, int(w - 20), C.mut)
+	_t("THE ARENA", x + 10, 86, C.G)
 	var mm := _img("minimap")
 	if mm != null:
 		var tx := x + floorf((w - mm.get_width()) / 2.0) - 1
-		_r(tx, 86, mm.get_width() + 2, mm.get_height() + 2, K)
-		_pic("minimap", tx + 1, 87)
-		_t("STAGE 1 · %s" % _level_name(), x + 11, 86 + mm.get_height() + 8, C.ink, false, false)
-		for i in 3:
-			_r(x + w - 35 + i * 8, 86 + mm.get_height() + 8, 6, 5, C.G if i == 0 else C.line2)
-	_panel(x, 204, w, 32, C.card)
-	_t("FIRST TO", x + 10, 216, C.txt)
-	var hd := Rect2(x + w - 60, 210, 14, 18)
-	var hi := Rect2(x + w - 24, 210, 14, 18)
-	_t("◀", x + w - 56, 216, C.G if hd.has_point(_mouse) else C.mut)
-	_tc(str(m.target_score), x + w - 33, 213, C.G, true, true, 2)
-	_t("▶", x + w - 20, 216, C.G if hi.has_point(_mouse) else C.mut)
+		_r(tx, 100, mm.get_width() + 2, mm.get_height() + 2, K)
+		_pic("minimap", tx + 1, 101)
+	var score_y := 204.0
+	_panel(x, score_y, w, 32, C.card)
+	_t("FIRST TO", x + 10, score_y + 12, C.txt)
+	var hd := Rect2(x + w - 60, score_y + 6, 14, 18)
+	var hi := Rect2(x + w - 24, score_y + 6, 14, 18)
+	_t("◀", x + w - 56, score_y + 12, C.G if hd.has_point(_mouse) else C.mut)
+	_tc(str(m.target_score), x + w - 33, score_y + 9, C.G, true, true, 2)
+	_t("▶", x + w - 20, score_y + 12, C.G if hi.has_point(_mouse) else C.mut)
 	_hit("first_dec", hd)
 	_hit("first_inc", hi)
 	var dy := 286.0
@@ -1938,7 +1931,7 @@ func _draw_play(frozen := false) -> void:
 	_hud_side(0)
 	_hud_side(1)
 	_title("lobang", 320, -1, 1)
-	var sub := "BOT VS BOT · GAME %d" % _game_no if _spectate else ("ONLINE 1V1 · FIRST TO %d" % m.target_score if _online_match else "FIRST TO %d · STAGE 1" % m.target_score)
+	var sub := "BOT VS BOT · GAME %d" % _game_no if _spectate else ("ONLINE 1V1 · FIRST TO %d" % m.target_score if _online_match else "FIRST TO %d" % m.target_score)
 	if m.shop_mode and not _online_match and not tut.active:
 		sub += " · SHOP"
 	_tc(sub, 320, 13, C.mut, false, false)

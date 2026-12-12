@@ -62,6 +62,11 @@ func _initialize() -> void:
 	check(m.picks[0] != before, "P1 D changes P1's fighter")
 	await key(KEY_M)
 	check(m.arena.level_path == LobangLevels.LIST[0], "M doesn't change the map from the art menus (no map pick)")
+	await key(KEY_MINUS)
+	check(m.target_score == 3 and m.total_gold == 5, "minus skips to first-to-3 with a 5-part supply")
+	ui._click_lobby("first_inc")
+	ui._click_lobby("first_inc")
+	check(m.target_score == 7 and m.total_gold == 13, "the increase button skips even targets up to first-to-7")
 	await key(KEY_E)
 	check(ui._ready[0] and not ui._ready[1] and ui._count < 0.0, "P1 E = ready; no countdown while P2 isn't ready")
 	await key(KEY_1)
@@ -71,6 +76,7 @@ func _initialize() -> void:
 	await key(KEY_1)
 	await wait(200)
 	check(ui.screen == ui.Screen.PLAY and m.playing, "after 3 - 2 - 1 the match starts")
+	check(m.target_score == 7 and m.total_gold == 13, "the match uses the lobby's 7-part target and 13-part supply")
 	check(not m.players[0].mouse_controls and not m.bots[0] and not m.bots[1], "local 2P: both on the keyboard, no bots")
 	var x0: float = m.players[0].position.x
 	var y0: float = m.players[0].position.y
@@ -91,9 +97,9 @@ func _initialize() -> void:
 		check(ui.screen == ui.Screen.PLAY and not paused, "P again resumes")
 	# Results.
 	m.scores[0] = 3
-	m.scores[1] = 4
+	m.scores[1] = m.target_score - 1
 	await wait(2)
-	check(ui._banner.name in ["gold", "match_point"], "a banner shows when the score changes")
+	check(ui._banner.name == "match_point", "a banner shows when Orange reaches match point")
 	m.playing = false
 	m.ui.show_victory(m.players[1])
 	await wait(2)

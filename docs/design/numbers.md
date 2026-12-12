@@ -108,7 +108,7 @@ Hold to charge, release to dash forward and fire a fan-shaped shockwave. You mov
 |---|---|---|---|
 | Tap | under 0.42 s | interrupts their charge; radius 65 px | 1 |
 | Medium | 0.42 to 1.5 s (except PERFECT) | stuns 0.35 s | 1 |
-| PERFECT | 1.0 to 1.1 s exactly | stun, then knockback; cooldown drops to 0.78 s | 2 (assumed) |
+| PERFECT | 1.35 to 1.45 s | stun, then knockback; cooldown drops to 0.78 s | 2 (assumed) |
 | Full | 1.5 to 2.0 s | wide fan, knockback; radius 180 px | 2 |
 | Over-charge | reaching 2.0 s | blows up on yourself: stunned 0.75 s, lose all gold | 0 |
 
