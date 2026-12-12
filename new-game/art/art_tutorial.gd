@@ -14,15 +14,15 @@ const STEPS := [
 	{"name": "WALK", "title": "WALK TO YOUR GLOWING SPOT", "task": "ON THE SPOT",
 		"keys": [[["W", "A", "S", "D"], "BLUE"], [["↑", "←", "↓", "→"], "ORANGE"]]},
 	{"name": "TAP BANG", "title": "TAP BANG TO SMASH THE GLASS", "task": "GLASS",
-		"keys": [[["E"], "BLUE"], [["ENTER"], "ORANGE"]], "note": "A QUICK TAP = A SHORT LUNGE"},
+		"keys": [[["E"], "BLUE"], [["1"], "ORANGE"]], "note": "A QUICK TAP = A SHORT LUNGE"},
 	{"name": "PERFECT", "title": "HOLD BANG. LET GO IN THE CYAN FLASH = PERFECT", "task": "PERFECT",
-		"keys": [[["HOLD", "E"], "BLUE"], [["HOLD", "ENTER"], "ORANGE"], [["R", "/", "BKSP"], "CANCEL"]], "note": "HOLD TOO LONG = IT BLOWS UP ON YOU"},
+		"keys": [[["HOLD", "E"], "BLUE"], [["HOLD", "1"], "ORANGE"]], "note": "HOLD TOO LONG = IT BLOWS UP ON YOU"},
 	{"name": "PARTS HOME", "title": "GRAB A PART AND CARRY IT HOME", "task": "HOME",
 		"sub": "EVERY PART YOU BRING HOME BUILDS ONE PIECE OF YOUR ROCKET. CARRYING SLOWS YOU DOWN."},
 	{"name": "STEAL", "title": "HIT THE BOT, GRAB THE PART IT DROPS, CARRY IT HOME", "task": "STOLEN",
 		"sub": "A BANG KNOCKS ITS PART ONTO THE FLOOR. WALK OVER THE PART TO PICK IT UP. IN A MATCH, THIS IS HOW YOU STEAL."},
 	{"name": "MASH", "title": "MASH YOUR BANG KEY! PULL THE BAR YOUR WAY", "task": "WIN THE MASH",
-		"keys": [[["E"], "BLUE"], [["ENTER"], "ORANGE"]], "note": "HAPPENS WHEN CHARGED BANGS MEET HEAD-ON, OR ON THE EDGE"},
+		"keys": [[["E"], "BLUE"], [["1"], "ORANGE"]], "note": "HAPPENS WHEN CHARGED BANGS MEET HEAD-ON, OR ON THE EDGE"},
 	{"name": "HAZARDS", "title": "DODGE THE SHADOWS. SMASH A POD FOR AN ITEM", "task": "ITEM",
 		"sub": "RED RING = LAVA LANDS THERE. HOT LAVA SLOWS YOU. STEEL WALLS NEVER BREAK."},
 	{"name": "MATCH", "title": "REAL MATCH! FIRST ROCKET UP WINS", "task": "",
@@ -804,4 +804,4 @@ func _draw_finish(C: Dictionary, t: float) -> void:
 	for i in lines.size():
 		ui._tc(lines[i], 320, 138 + i * 10, C.txt if i < 2 else C.mut, false, false)
 	if finish_t > FINISH_HOLD and int(t * 2.0) % 2 == 0:
-		ui._tc("PRESS E / ENTER", 320, 222, C.ink, false, false)
+		ui._tc("PRESS E / 1", 320, 222, C.ink, false, false)

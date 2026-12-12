@@ -10,13 +10,15 @@ Open `project.godot` in Godot 4.7.2 and press F5. Choose a mode, then pick a map
 - **PvE** puts you on Blue against the Orange bot. Pick a character for each side.
 - **PvP (online)** lets you create or join a room. The host chooses the map and each player chooses their own character.
 
-| Player | Move | Aim | BANG (hold, release) | Cancel charge |
+| Player | Move | Aim | BANG (hold, release) | Item / shop |
 | --- | --- | --- | --- | --- |
 | Shared-screen Blue | WASD | Movement direction | E | R |
-| Shared-screen Orange | Arrow keys | Movement direction | Enter | Backspace |
-| PvE and PvP | WASD | Mouse | Left click | R |
+| Shared-screen Orange | Arrow keys | Movement direction | 1 (or numpad 1) | 2 (or numpad 2) |
+| PvE and PvP | WASD | Mouse | Left click | Right click |
 
-In local matches, press **P** to pause and **R** (or **P** again) to resume. During play, **R** cancels Blue’s charge. Press **Esc** to leave a match. **F11** toggles full screen. The project starts with the pixel-art skin. To run the graybox, open `main.tscn` and press F6 (see `art/README.md`).
+A charge can't be cancelled any more (12-11): once you hold BANG, it goes off. The item / shop key is reserved for the shop; it does nothing yet.
+
+In local matches, press **P** to pause and **P** again to resume. Press **Esc** to leave a match. **F11** toggles full screen. The project starts with the pixel-art skin. To run the graybox, open `main.tscn` and press F6 (see `art/README.md`).
 
 The field is 1472×672 (it was 1056×468), shown at zoom 0.83, so it is about 1.4× bigger relative to the characters.
 
@@ -94,7 +96,7 @@ Launch two game instances from the editor or run the same command without
 choose **PvP (online)** in both, pick your characters, then open **Room setup** and enter `ws://127.0.0.1:8080` for local testing.
 Create a room in one client and enter its six-character code in the other.
 Both players use WASD to move and their mouse to aim. Hold the left mouse
-button to charge BANG, release to fire, or press R to cancel. Escape leaves
+button to charge BANG and release to fire. Escape leaves
 the online session. Both players must select Rematch to start another round.
 
 The server handles one room at a time and keeps the host’s map and both character choices for rematches. Update the deployed server build to enable those selections online. Clients display server snapshots at 20 Hz. This version does not do prediction, interpolation, or latency compensation.

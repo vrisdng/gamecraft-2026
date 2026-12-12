@@ -349,7 +349,7 @@ func _input_play(event: InputEvent) -> void:
 		return
 	if tut.active and tut.finished:
 		_handled()
-		if tut.finish_t > tut.FINISH_HOLD and (event.physical_keycode in [KEY_E, KEY_ENTER, KEY_KP_ENTER, KEY_SPACE, KEY_ESCAPE]):
+		if tut.finish_t > tut.FINISH_HOLD and (event.physical_keycode in [KEY_E, KEY_1, KEY_KP_1, KEY_ENTER, KEY_KP_ENTER, KEY_SPACE, KEY_ESCAPE]):
 			_leave_match(Screen.MAIN)
 		return
 	if tut.active and event.physical_keycode == KEY_TAB:
@@ -384,14 +384,14 @@ func _input_list(event: InputEventKey) -> void:
 				_click("resume")
 			Screen.RESULTS:
 				_click("leave" if _online_match else "menu")
-	elif event.physical_keycode in [KEY_E, KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
+	elif event.physical_keycode in [KEY_E, KEY_1, KEY_KP_1, KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
 		if _lock > 0.0:
 			return
 		var id: String = ids[at]
 		if screen == Screen.RESULTS and id == "rematch" and not _online_match and not (_bot[0] or _bot[1]):
 			# Local 2P: both have to press their own key (a mashed key can't skip the results).
 			_rematch[0] = _rematch[0] or event.physical_keycode == KEY_E
-			_rematch[1] = _rematch[1] or event.physical_keycode in [KEY_ENTER, KEY_KP_ENTER]
+			_rematch[1] = _rematch[1] or event.physical_keycode in [KEY_1, KEY_KP_1, KEY_ENTER, KEY_KP_ENTER]
 			_play("perfect_in", 1.2)
 			if _rematch[0] and _rematch[1]:
 				_click("rematch")
@@ -544,7 +544,7 @@ func _input_lobby(event: InputEventKey) -> void:
 			_set_bot(i, not _bot[i])
 		elif not event.echo and _is(event, [p + "bang"]):
 			_set_ready(i, true)
-		elif not event.echo and _is(event, [p + "cancel"]):
+		elif not event.echo and _is(event, [p + "item"]):
 			_set_ready(i, false)
 	if event.physical_keycode in [KEY_MINUS, KEY_KP_SUBTRACT]:
 		_set_target(m.target_score - 1)
@@ -1446,14 +1446,14 @@ func _fighter_card(x: float, y: float, w: float, h: float, t: int) -> void:
 		for j in range(0, 20, 2):
 			_r(x + 10, by + j, 1, 1, col)
 			_r(x + w - 11, by + j, 1, 1, col)
-		var key := "E" if t == 0 else "ENTER"
+		var key := "E" if t == 0 else "1"
 		if t == 0 and not _bot[0] and _bot[1]:
 			_tc("PRESS E OR CLICK WHEN READY", x + w / 2.0, by + 6, col)
 		else:
 			_tc("PRESS %s WHEN READY" % key, x + w / 2.0, by + 6, col)
 	_hit(p + "_ready", rr)
 	var l1: Array = [[["A", "D"], "FIGHTER"], [["W", "S"], "PLAYER/BOT"]] if t == 0 else [[["←", "→"], "FIGHTER"], [["↑", "↓"], "PLAYER/BOT"]]
-	var l2: Array = [[["E"], "READY"], [["R"], "UNREADY"]] if t == 0 else [[["ENTER"], "READY"], [["BKSP"], "UNREADY"]]
+	var l2: Array = [[["E"], "READY"], [["R"], "UNREADY"]] if t == 0 else [[["1"], "READY"], [["2"], "UNREADY"]]
 	_hints(x + floorf((w - _hints(0, 0, l1, false, C.mut, 6, true)) / 2.0), y + h - 30, l1, false, C.mut, 6)
 	_hints(x + floorf((w - _hints(0, 0, l2, false, C.mut, 6, true)) / 2.0), y + h - 19, l2, false, C.mut, 6)
 
@@ -1782,18 +1782,18 @@ func _draw_cards() -> void:
 		if _online_match:
 			if i == you:
 				title = "YOU · %s" % kind_name
-				items = [[["W", "A", "S", "D"], "MOVE"], [["MOUSE"], "AIM"], [["CLICK"], "BANG"], [["R"], "CANCEL"]]
+				items = [[["W", "A", "S", "D"], "MOVE"], [["MOUSE"], "AIM"], [["CLICK"], "BANG"]]
 			else:
 				title = "OPPONENT · ONLINE"
 		elif m.bots[i]:
 			title = "BOT · %s" % kind_name
 		elif i == 0 and m.players[0].mouse_controls:
 			title = "YOU · %s" % kind_name
-			items = [[["W", "A", "S", "D"], "MOVE"], [["MOUSE"], "AIM"], [["CLICK"], "BANG"], [["R"], "CANCEL"]]
+			items = [[["W", "A", "S", "D"], "MOVE"], [["MOUSE"], "AIM"], [["CLICK"], "BANG"]]
 		elif i == 0:
-			items = [[["W", "A", "S", "D"], "MOVE & AIM"], [["E"], "BANG"], [["R"], "CANCEL"]]
+			items = [[["W", "A", "S", "D"], "MOVE & AIM"], [["E"], "BANG"]]
 		else:
-			items = [[["↑", "←", "↓", "→"], "MOVE & AIM"], [["ENTER"], "BANG"], [["BKSP"], "CANCEL"]]
+			items = [[["↑", "←", "↓", "→"], "MOVE & AIM"], [["1"], "BANG"]]
 		if i == 0:
 			_t(title, 10, by + 6, tm.M)
 			_hints(10, by + 18, items, false, C.mut, 2)
@@ -1984,7 +1984,7 @@ func _draw_results() -> void:
 				w += (_tw(s) if dry else _t(s, x + w, 305, TEAM[i].M)) + 4
 				var s2 := "PRESSED" if done else "PRESS"
 				w += (_tw(s2, false) if dry else _t(s2, x + w, 306, C.dim, false, false)) + 3
-				var key := "E" if i == 0 else "ENTER"
+				var key := "E" if i == 0 else "1"
 				w += (_tw(key, false) + 4 if dry else _keycap(x + w, 304, key)) + (8 if i == 0 else 0)
 				if i == 0:
 					w += (_tw("·") if dry else _t("·", x + w, 305, C.dim)) + 8
@@ -1994,7 +1994,7 @@ func _draw_results() -> void:
 		_r(_rx - 10, 300, lw + 20, 16, Color("#05080c", 0.6))
 		draw_line.call(false)
 	else:
-		var hint := "PRESS E / ENTER OR CLICK"
+		var hint := "PRESS E / 1 OR CLICK"
 		_tc(hint, 320, 305, C.dim, false, false)
 
 
@@ -2056,9 +2056,9 @@ func _draw_settings() -> void:
 	_t("KEY LAYOUT", x + 16, 224, C.ink)
 	_tr("VIEW ONLY FOR THE JAM", r0, 224, C.dim, false, false)
 	_t("P1", x + 16, 246, TEAM[0].M)
-	_hints(x + 36, 244, [[["W", "A", "S", "D"], "MOVE"], [["E"], "BANG"], [["R"], "CANCEL"]], true, C.mut, 6)
+	_hints(x + 36, 244, [[["W", "A", "S", "D"], "MOVE"], [["E"], "BANG"]], true, C.mut, 6)
 	_t("P2", x + 16, 266, TEAM[1].M)
-	_hints(x + 36, 264, [[["↑", "←", "↓", "→"], "MOVE"], [["ENTER"], "BANG"], [["BKSP"], "CANCEL"]], true, C.mut, 6)
+	_hints(x + 36, 264, [[["↑", "←", "↓", "→"], "MOVE"], [["1"], "BANG"]], true, C.mut, 6)
 	_footer([[["W", "S", "/", "↑", "↓"], "ROW"], [["A", "D", "/", "←", "→"], "CHANGE VALUE"]], [[["ESC"], "BACK"]])
 
 
@@ -2521,7 +2521,7 @@ func _draw_struggle(ap: Vector2, vp: Vector2) -> void:
 		var i := who.player_number - 1
 		var x := bx - 8 if side == 0 else bx + bw + 8
 		var lit: bool = _cine_real - float(_mash_flash[idx]) < 0.08
-		var key := "BOT" if who.is_bot else ("CLICK" if who.mouse_controls else ("E" if i == 0 else "ENTER"))
+		var key := "BOT" if who.is_bot else ("CLICK" if who.mouse_controls else ("E" if i == 0 else "1"))
 		var label := "P%d" % (i + 1)
 		var goal := "SMASH!" if who == a or clash else "ESCAPE!"
 		var kw := _tw(key, true) + 4

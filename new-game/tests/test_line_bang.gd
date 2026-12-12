@@ -265,7 +265,7 @@ func _initialize() -> void:
 	for i in 30:
 		await physics_frame
 	check(p1.stun_left == 0.0 and p1.charging, "held through a stun, too")
-	p1.bot_press(&"cancel")
+	p1.cancel_inputs()
 	await physics_frame
 	p1.cooldown_left = 0.0
 	print("FAILURES: %d" % failures)

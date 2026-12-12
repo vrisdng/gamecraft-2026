@@ -65,6 +65,11 @@ mouse_bang={
 "events": [Object(InputEventMouseButton,"button_index":1)]
 }
 
+mouse_item={
+"deadzone": 0.2,
+"events": [Object(InputEventMouseButton,"button_index":2)]
+}
+
 p2_left={
 "deadzone": 0.2,
 "events": [Object(InputEventKey,"physical_keycode":4194319)]
@@ -87,7 +92,7 @@ p2_down={
 
 p2_bang={
 "deadzone": 0.2,
-"events": [Object(InputEventKey,"physical_keycode":4194309)]
+"events": [Object(InputEventKey,"physical_keycode":49), Object(InputEventKey,"physical_keycode":4194439)]
 }
 
 
@@ -96,13 +101,13 @@ pause_match={
 "events": [Object(InputEventKey,"physical_keycode":80)]
 }
 
-p1_cancel={
+p1_item={
 "deadzone": 0.2,
 "events": [Object(InputEventKey,"physical_keycode":82)]
 }
 
 
-p2_cancel={
+p2_item={
 "deadzone": 0.2,
-"events": [Object(InputEventKey,"physical_keycode":4194308)]
+"events": [Object(InputEventKey,"physical_keycode":50), Object(InputEventKey,"physical_keycode":4194440)]
 }

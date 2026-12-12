@@ -3435,7 +3435,7 @@ func _draw_mash_prompt(ci: CanvasItem, loot: LobangLoot, who: LobangPlayer, cx: 
 	var can: bool = m.mash_target(who) == loot
 	var in_reach := who.position.distance_to(loot.position) <= who.body_radius + float(m.mash_reach)
 	var tc: Dictionary = TEAMS[who.player_number - 1]
-	var key := "CLICK" if who.mouse_controls else ("E" if who.player_number == 1 else "ENTER")
+	var key := "CLICK" if who.mouse_controls else ("E" if who.player_number == 1 else "1")
 	var hit: bool = since < 0.1 and loot.mash_by == who
 	var say := "TAP FAST!" if can else ("FACE IT" if in_reach else "GET CLOSER")
 	var sw := _text57_w(say)

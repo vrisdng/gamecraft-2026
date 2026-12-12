@@ -177,7 +177,7 @@ func _build_setup() -> void:
 	var footer := HBoxContainer.new()
 	footer.add_theme_constant_override("separation", 16)
 	content.add_child(footer)
-	var hint := "Blue: WASD + E   •   Orange: Arrow keys + Enter"
+	var hint := "Blue: WASD + E   •   Orange: Arrow keys + 1"
 	if mode == Mode.PVE:
 		hint = "WASD to move   •   Mouse to aim   •   Hold and release left click to BANG"
 	elif mode == Mode.PVP:

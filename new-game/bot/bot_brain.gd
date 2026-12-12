@@ -409,7 +409,7 @@ func _fight(delta: float, move: Vector2) -> Vector2:
 	if _opponent_safe() or player.stun_left > 0.0:
 		_in_reach = 0.0
 		if player.charging and _charging_for == "fight":
-			_press(&"cancel")
+			_press(&"release")  # user 12-11: no cancel any more, so let it go
 		return move
 	var to_opp := opponent.position - player.position
 	var dist := to_opp.length()
@@ -423,7 +423,7 @@ func _fight(delta: float, move: Vector2) -> Vector2:
 	if not wants:
 		_in_reach = 0.0
 		if player.charging and _charging_for == "fight":
-			_press(&"cancel")
+			_press(&"release")  # user 12-11: no cancel any more, so let it go
 		return move
 	var clear := _clear_line(player.position, opponent.position)
 
@@ -435,7 +435,7 @@ func _fight(delta: float, move: Vector2) -> Vector2:
 			_press(&"release")
 			_charging_for = ""
 		elif player.charge_time > 1.85 or dist > 320.0:
-			_press(&"cancel")
+			_press(&"release")  # user 12-11: no cancel any more, so let it go
 			_charging_for = ""
 		return to_opp.normalized() if clear else move
 

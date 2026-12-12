@@ -2,7 +2,7 @@ extends Node
 
 const VIEW := preload("res://online/snapshot.gd")
 const MENU := preload("res://online/room_menu.gd")
-const ACTIONS := [&"charge", &"release", &"cancel"]
+const ACTIONS := [&"charge", &"release", &"item"]
 const SEND_INTERVAL := 0.05
 const MAX_CONNECTIONS := 8
 const CODE_ALPHABET := "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -101,7 +101,7 @@ func read_input(event: InputEvent) -> void:
 		match index:
 			0: matched = event.is_action_pressed("mouse_bang")
 			1: matched = event.is_action_released("mouse_bang")
-			2: matched = event.is_action_pressed("p1_cancel")
+			2: matched = event.is_action_pressed("mouse_item") or event.is_action_pressed("p1_item")
 		if matched:
 			var aim := game.get_global_mouse_position()
 			if event is InputEventMouse:

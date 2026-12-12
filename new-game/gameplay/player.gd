@@ -14,6 +14,8 @@ signal rammed_player(player: LobangPlayer, other: LobangPlayer)
 signal shield_blocked(player: LobangPlayer)
 ## A BANG tap next to a stuck part (user 12-11): released within mash_tap, so no BANG; the match pulls at `part`.
 signal mashed(player: LobangPlayer, part: Node)
+## The item key was pressed (user 12-11: R / 2 / right click = use an item or call the shop). Nothing listens yet.
+signal item_key(player: LobangPlayer)
 
 @export_range(1, 2) var player_number := 1
 @export var team_color := Color("#61bfff")
@@ -50,7 +52,6 @@ signal mashed(player: LobangPlayer, part: Node)
 ## stretched per character), not stretched, and it runs right up to full: the moment it ends the charge counts as
 ## full (no medium gap any more). ZIP 0.9-1.2 s, PUFF 1.2-1.5 s, robot 1.6-1.9 s.
 @export var perfect_length := 0.3
-@export var cancel_cooldown := 0.45
 
 @export_group("Lunge")
 ## Every BANG lunges at least this far. Charging adds the rest up to the character's dash_full, growing with the
@@ -131,14 +132,15 @@ var _charge_held := false
 var _bang_action: StringName
 var _move_actions: Array[StringName] = []
 var _actions: Array[Dictionary] = []
-var _cancel_action: StringName
+## User 12-11: no more cancelling a BANG; this key is for items and the shop now.
+var _item_action: StringName
 var mouse_controls := false
 var _was_perfect := false
 var _perfect_sound: AudioStreamPlayer
 ## How many times the PERFECT cue has played (for tests).
 var perfect_cues := 0
 ## Bot control. While is_bot is on, the keyboard is ignored: bot_move is the stick
-## (like Input.get_vector, length up to 1) and bot_press() stands in for the BANG and cancel keys.
+## (like Input.get_vector, length up to 1) and bot_press() stands in for the BANG key.
 var is_bot := false
 var bot_move := Vector2.ZERO
 
@@ -146,7 +148,7 @@ var bot_move := Vector2.ZERO
 func _ready() -> void:
 	var prefix := "p%d_" % player_number
 	_bang_action = StringName(prefix + "bang")
-	_cancel_action = StringName(prefix + "cancel")
+	_item_action = StringName(prefix + "item")
 	for suffix in ["left", "right", "up", "down"]:
 		_move_actions.append(StringName(prefix + suffix))
 	_perfect_sound = AudioStreamPlayer.new()
@@ -212,8 +214,8 @@ func record_input(event: InputEvent) -> void:
 		bot_press(&"charge", aim)
 	elif event.is_action_released(bang_action):
 		bot_press(&"release", aim)
-	elif event.is_action_pressed(_cancel_action):
-		bot_press(&"cancel")
+	elif event.is_action_pressed(&"mouse_item" if mouse_controls else _item_action):
+		item_key.emit(self)
 
 
 ## The action this player mashes in a struggle (user 12-10): their BANG key, or the left mouse button.
@@ -250,7 +252,7 @@ func sync_charge_after_pause() -> void:
 
 ## Queue a BANG input. Mouse presses/releases can include their aim at the time of the click.
 func bot_press(action: StringName, aim := Vector2.INF) -> void:
-	if action in [&"charge", &"release", &"cancel"]:
+	if action in [&"charge", &"release"]:
 		_actions.append({"action": action, "aim": aim})
 
 
@@ -413,11 +415,6 @@ func step(delta: float) -> void:
 						_release()
 					else:
 						interrupt_charge()
-			&"cancel":
-				_charge_held = false
-				if charging:
-					interrupt_charge()
-					cooldown_left = cancel_cooldown
 	_actions.clear()
 	if _charge_held and not charging and cooldown_left == 0.0 and stun_left == 0.0 and lunge_left == 0.0:
 		_start_charge(Vector2.INF)

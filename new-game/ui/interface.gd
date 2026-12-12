@@ -42,7 +42,7 @@ func _ready() -> void:
 func _input(event: InputEvent) -> void:
 	if not pause_open:
 		return
-	if event.is_action_pressed(&"p1_cancel") or event.is_action_pressed(&"pause_match"):
+	if event.is_action_pressed(&"pause_match"):
 		get_viewport().set_input_as_handled()
 		resume_requested.emit()
 	elif event.is_action_pressed(&"ui_cancel"):
@@ -201,10 +201,9 @@ func _draw_control_card(card: Rect2, index: int, player_label: String, mouse_con
 	var accent := players[index].team_color
 	var uses_wasd := mouse_controls or index == 0
 	var move_keys := ["W", "A", "S", "D"] if uses_wasd else ["↑", "←", "↓", "→"]
-	var bang_key := "E" if index == 0 else "Enter"
+	var bang_key := "E" if index == 0 else "1"
 	if mouse_controls:
 		bang_key = "Left click"
-	var cancel_key := "R" if uses_wasd else "Backspace"
 	draw_rect(card, Color("#1c2635"))
 	draw_rect(card, Color("#35465b"), false, 1)
 	draw_string(font, origin + Vector2(16, 19), "%s  %s" % [player_label, LobangCharacters.DATA[players[index].kind].name], HORIZONTAL_ALIGNMENT_LEFT, -1, 16, accent)
@@ -218,7 +217,7 @@ func _draw_control_card(card: Rect2, index: int, player_label: String, mouse_con
 	_draw_keycap(origin + Vector2(52, 24), move_keys[0])
 	for key_index in range(3):
 		_draw_keycap(origin + Vector2(16 + 36 * key_index, 48), move_keys[key_index + 1])
-	for binding in [[248, bang_key, "Hold / release", 100], [360, cancel_key, "Cancel charge", 120]]:
+	for binding in [[248, bang_key, "Hold / release", 100]]:
 		_draw_keycap(origin + Vector2(binding[0], 22), binding[1], binding[3])
 		draw_string(font, origin + Vector2(binding[0], 64), binding[2], HORIZONTAL_ALIGNMENT_CENTER, binding[3], 13, accent)
 
