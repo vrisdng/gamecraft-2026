@@ -274,6 +274,28 @@ func _stuck() -> void:
 		word = word or w.word == "CRACK!"
 	check(word and skin._stuck_holes.size() == 1 and p.inventory.has(loot) and _clock_since(st, "pull_t") < 0.2,
 		"6 taps: CRACK!, a hole in the ground, and the part flies up onto the robot's head")
+	# v3.10 (user 12-11: "the key prompt isn't obvious enough, make the rubble more obvious"): the bigger heap, and
+	# the big key prompt for a human player next to a buried part.
+	check(int(skin._sheet("rubble_heap").get("n", 0)) == 7 and int(skin._sheet("rubble_heap").get("w", 0)) == 48, "the wreckage heap: 48 px wide, 7 frames")
+	m.rubble_share = 1.0
+	m._spawn_gold(3, true)
+	var heap: LobangLoot = null
+	for l: LobangLoot in m.resources.get_children():
+		if l.stuck == LobangLoot.Stuck.RUBBLE:
+			heap = l
+	heap.reveal_left = 0.0
+	heap.position = m.arena.spawn_zones[3].get_center()
+	var q: LobangPlayer = m.players[1]
+	q.is_bot = false
+	q.reset_at(heap.position - Vector2(q.body_radius + 12.0, 0))
+	q.facing = Vector2.RIGHT
+	await frames(3)
+	check(m.mash_target(q) == heap and skin._text57_w("ENTER", 2) == 2 * skin._text57_w("ENTER"),
+		"a human player next to the heap can dig it; the key is written twice as big")
+	var top_y: float = m.arena.spawn_zones[0].get_center().y * 0.5 - 30.0
+	var low_y: float = heap.position.y * 0.5 - 30.0
+	check(skin._mash_prompt_below(top_y) and not skin._mash_prompt_below(low_y), "near the top edge the prompt hangs under the part, lower down it sits over it")
+	q.is_bot = true
 	m.stuck_chance = 0.33
 	m.rubble_share = 0.5
 

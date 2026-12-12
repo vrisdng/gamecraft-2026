@@ -3388,6 +3388,12 @@ func _draw_mash_tool(ci: CanvasItem, st: Dictionary, kind: String, top: Vector2,
 					_r(ci, roundf(tip.x + randf_range(-2.0, 2.0)), roundf(tip.y + randf_range(-2.0, 1.0)), 1, 1, STUCK_GOLD if k != 1 else COL.W)
 
 
+## Whether the key prompt over progress cells at `cells_y` (art px) would run past the top of the floor (under the
+## score bar), so it hangs under the part instead.
+func _mash_prompt_below(cells_y: float) -> bool:
+	return cells_y - MASH_PROMPT_H < _a(arena.floor_rect).position.y + 2.0
+
+
 ## A gold dashed ring on the ground round a wreckage heap, turning slowly and breathing, so a buried part stands out
 ## from across the map. It shrinks as the heap is cleared.
 func _draw_heap_ring(ci: CanvasItem, p: Vector2, chunks: int) -> void:
@@ -3495,7 +3501,7 @@ func _draw_stuck_top(ci: CanvasItem) -> void:
 		var x0 := p.x - floorf(w * 0.5)
 		var y0 := p.y - (30.0 + lift if int(loot.stuck) == 1 else 30.0)
 		# Too near the top edge for the key prompt over it: cells, words and key go under the part instead.
-		var below := nearest != null and not nearest.is_bot and y0 - MASH_PROMPT_H < _a(arena.floor_rect).position.y + 2.0
+		var below := nearest != null and not nearest.is_bot and _mash_prompt_below(y0)
 		if below:
 			y0 = p.y + 12.0
 		_r(ci, x0 - 1, y0 - 1, w + 2, 6, K)
