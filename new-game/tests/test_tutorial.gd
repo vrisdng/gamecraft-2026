@@ -226,7 +226,7 @@ func _initialize() -> void:
 	check(P[0].kind == LobangCharacters.Kind.BALANCED and P[1].kind == LobangCharacters.Kind.BALANCED, "back to the balanced character for practice")
 	check(tut.split != null, "wall practice is split screen")
 	check(tut._chip_text(0, tut.STEPS[3]) == "WALLS 0/7", "the chip counts the stations (0/7)")
-	check(m.arena.corner_doors.size() == 2 and m.arena.barrels.size() == 2 and m.arena.slot_pairs.size() == 1, "a door, a barrel and a change slot in each lane")
+	check(m.arena.corner_doors.size() == 2 and m.arena.barrels.size() == 2, "a door and a barrel in each lane")
 	for p in P:
 		p.is_bot = true
 		p.bot_move = Vector2.ZERO
@@ -242,13 +242,15 @@ func _initialize() -> void:
 			await bang_both(mode, 1.0 if mode == "full" else 0.5)
 		await frames(20)
 		check(tut.tour[0].has(st[0]) and tut.tour[1].has(st[0]), "a BANG at the %s station ticks it for both" % st[0])
-	var grown := false
+	var dropped := false
 	for k in 600:
-		if m.arena.slot_pairs[0].state == "filled":
-			grown = true
+		var c0 = tut.tour_crate[0]
+		var c1 = tut.tour_crate[1]
+		if c0 != null and is_instance_valid(c0) and c0.alive and c1 != null and is_instance_valid(c1) and c1.alive:
+			dropped = true
 			break
 		await physics_frame
-	check(grown, "the flashing spot grows a crate")
+	check(dropped, "an airdrop crate comes down in each lane")
 	var cstand: Array = tut.TOUR_STAND["crate"]
 	place(P[0], cstand[0], cstand[1])
 	place(P[1], turned(cstand[0]), -cstand[1])
@@ -256,7 +258,7 @@ func _initialize() -> void:
 	await shot("4_walls_crate")
 	await bang_both("half", 0.5)
 	await frames(20)
-	check(tut.tour[0].has("crate") and tut.tour[1].has("crate"), "smashing the crate that grew ticks the last station")
+	check(tut.tour[0].has("crate") and tut.tour[1].has("crate"), "smashing the airdrop crate ticks the last station")
 	check(await wait_step(4), "all seven stations done: the training robot step starts")
 
 	# ---- 5 knock the training robot's part loose, take it home

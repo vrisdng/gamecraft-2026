@@ -21,7 +21,7 @@ const STEPS := [
 	{"name": "BANG", "title": "YOUR TURN: HIT THE DUMMY WITH A TAP, A FULL AND A PERFECT", "task": "BANG", "demo": "bang",
 		"keys": [[["@p1_bang"], "BLUE"], [["@p2_bang"], "ORANGE"]], "note": "HOLD TOO LONG = IT BLOWS UP ON YOU"},
 	{"name": "WALLS", "title": "YOUR TURN: BANG EVERY WALL AND SEE WHAT IT DOES", "task": "WALLS", "demo": "walls",
-		"sub": "FOLLOW THE ARROW: ONE BANG AT EACH SIGN. THE FLASHING SPOT NEEDS A MOMENT TO GROW ITS CRATE."},
+		"sub": "FOLLOW THE ARROW: ONE BANG AT EACH SIGN. THE AIRDROP COMES DOWN BY ITSELF: WATCH FOR ITS SHADOW."},
 	{"name": "STEAL", "title": "HIT THE BOT, GRAB THE PART IT DROPS, CARRY IT HOME", "task": "STOLEN",
 		"sub": "A BANG KNOCKS ITS PART ONTO THE FLOOR. WALK OVER THE PART TO PICK IT UP. IN A MATCH, THIS IS HOW YOU STEAL."},
 	{"name": "MASH", "title": "MASH YOUR BANG KEY! PULL THE BAR YOUR WAY", "task": "WIN THE MASH",
@@ -44,7 +44,7 @@ const S_MATCH := 7
 ## along blue's lane, and the sign each one gets.
 const TOUR := ["glass", "thick", "steel", "door", "low", "barrel", "crate"]
 const TOUR_SIGN := {"glass": "GLASS: ONE HIT", "thick": "THICK: 3 LAYERS", "steel": "STEEL: NEVER BREAKS",
-	"door": "DOOR: SWINGS", "low": "LOW WALL: BANG GOES OVER", "barrel": "BARREL: BOOM!", "crate": "FLASHING SPOT: CRATE"}
+	"door": "DOOR: SWINGS", "low": "LOW WALL: BANG GOES OVER", "barrel": "BARREL: BOOM!", "crate": "AIRDROP: SMASH IT"}
 ## Where each station's sign sits in blue's lane, on the walkway under it, on two rows so neighbours don't overlap
 ## (orange's lane: turned).
 const TOUR_AT := {"glass": Vector2(336, 300), "thick": Vector2(476, 330), "steel": Vector2(600, 300),
@@ -96,6 +96,8 @@ func setup(art_ui: CanvasLayer) -> void:
 	process_mode = Node.PROCESS_MODE_PAUSABLE
 	m.gold_banked.connect(_on_banked)
 	m.item_picked.connect(_on_item)
+	if m.hazards.has_signal("cargo_landed"):
+		m.hazards.cargo_landed.connect(_on_cargo_landed)
 	if m.has_signal("struggle_ended"):
 		m.struggle_ended.connect(_on_struggle_ended)
 	for player in m.players:
@@ -424,6 +426,8 @@ func _physics_process(delta: float) -> void:
 			_begin(step + 1)
 		return
 	_step_bots(delta)
+	if step == S_WALLS:
+		_step_drops(delta)
 	if mash_wait >= 0.0:
 		mash_wait -= delta
 		if mash_wait < 0.0:
@@ -523,10 +527,6 @@ func _check_tour(i: int) -> void:
 			barrel_left = true
 	if not barrel_left:
 		_tick(i, "barrel")
-	for pair: Dictionary in m.arena.slot_pairs:
-		for w: LobangWall in pair.walls:
-			if _in_lane(w.center(), i):
-				tour_crate[i] = w
 	var crate = tour_crate[i]
 	if crate != null and is_instance_valid(crate) and not crate.alive:
 		_tick(i, "crate")
@@ -1365,11 +1365,14 @@ func _demo_script(which: String) -> Array:
 				{"cap": "BARREL: BANG IT AND IT BLOWS UP", "sub": "THE BOOM SMASHES WALLS AND THROWS PEOPLE. STAND BACK!", "dur": 5.0,
 					"result": "BOOM!", "who": 0, "go": func(): _station("barrel"),
 					"at": [[w, 0, &"charge"], [w + float(bal.charge_time) + 0.1, 0, &"release"]]},
-				{"cap": "A FLASHING SPOT GROWS A NEW WALL", "sub": "HERE A CRATE. SMASH A CRATE FOR AN ITEM", "dur": 10.0, "result": "ITEM!",
-					"who": 0, "go": func():
+				{"cap": "AIRDROP! A CRATE FALLS FROM ORBIT", "sub": "THE SHADOW SHOWS WHERE. DON'T STAND UNDER IT!", "dur": 4.0,
+					"go": func():
 						_fresh_walls()
-						_station("crate"),
-					"at": [[7.0, 0, &"charge"], [7.0 + 0.5, 0, &"release"]]},
+						_station("crate", false, Vector2(0, 30)),
+					"at": [[0.6, func(): drop_pod(0)]]},
+				{"cap": "SMASH THE CRATE FOR AN ITEM", "sub": "ITEMS: SPEED, A MAGNET, A SHIELD, A FREE FULL BANG", "dur": 4.5, "result": "ITEM!",
+					"who": 0, "go": func(): _station("crate"),
+					"at": [[1.2, 0, &"charge"], [1.2 + 0.5, 0, &"release"]]},
 			]
 		"bang":
 			# User 12-11 (first mockup): too quick, slow it down a little; explain the charge bar.
@@ -1580,6 +1583,7 @@ func _practice(which: String) -> void:
 			_load_ground(LEVEL_WALLS, true)
 			tour = [{}, {}]
 			tour_crate = [null, null]
+			drop_wait = [-1.0, -1.0]
 			for i in 2:
 				var me := Vector2(400, 390)
 				_put(i, me if i == 0 else turned(me), Vector2.UP if i == 0 else Vector2.DOWN)
@@ -1828,3 +1832,45 @@ func _fresh_walls() -> void:
 	for i in 2:
 		m.players[i].position = at[i]
 		m.players[i].lunge_from = at[i]
+
+
+## Where the walls lesson drops its airdrop crate in each lane (the pod lands centred here).
+const DROP_AT := Vector2(1290, 280)
+var drop_wait := [-1.0, -1.0]     ## walls practice: >= 0 counts down to the next airdrop in that lane
+
+
+## An airdrop crate for lane `i`: the game's own falling pod (shadow, fall, landing), at the lesson's spot.
+func drop_pod(i: int) -> void:
+	var hz = m.hazards
+	var at := DROP_AT if i == 0 else turned(DROP_AT)
+	var rect := Rect2(at - hz.cargo_size * 0.5, hz.cargo_size)
+	hz.falling.append({"rect": rect, "t": 0.0, "total": hz.cargo_fall})
+	hz.cargo_falling.emit(rect)
+
+
+func _on_cargo_landed(wall: LobangWall) -> void:
+	if active and step == S_WALLS:
+		tour_crate[0 if _in_lane(wall.center(), 0) else 1] = wall
+
+
+## Walls practice: an airdrop in each lane a moment after it starts, and again whenever the last one was smashed
+## before the player got to it... until they've smashed one themselves.
+func _step_drops(delta: float) -> void:
+	for i in 2:
+		if tour[i].has("crate"):
+			continue
+		var crate = tour_crate[i]
+		var waiting: bool = crate != null and is_instance_valid(crate) and crate.alive
+		var lane_falling := false
+		for f in m.hazards.falling:
+			if _in_lane((f.rect as Rect2).get_center(), i):
+				lane_falling = true
+		if waiting or lane_falling:
+			drop_wait[i] = -1.0
+			continue
+		if drop_wait[i] < 0.0:
+			drop_wait[i] = 2.0
+		drop_wait[i] -= delta
+		if drop_wait[i] <= 0.0:
+			drop_wait[i] = -1.0
+			drop_pod(i)
