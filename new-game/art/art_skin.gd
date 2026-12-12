@@ -3187,6 +3187,8 @@ const HOLE_LIFE := 4.0
 ## v3.10 (user 12-11: "the key to press over a buried part isn't obvious enough"): how near (world px past the reach)
 ## a player gets before the big key prompt shows over a stuck part.
 const MASH_PROMPT_NEAR := 60.0
+## The tutorial's demos drive the players as bots but still want the key prompt shown (user 12-11).
+var prompt_bots := false
 ## The key prompt's height over the progress cells (words + keycap), art px.
 const MASH_PROMPT_H := 36.0
 var _font57: Texture2D
@@ -3514,7 +3516,7 @@ func _draw_stuck_top(ci: CanvasItem) -> void:
 			_r(ci, x0 + k * 4, y0, 3, 4, c)
 			if k < filled and c != COL.W:
 				_r(ci, x0 + k * 4, y0, 3, 1, c.lightened(0.4))
-		if nearest != null and not nearest.is_bot:
+		if nearest != null and (not nearest.is_bot or prompt_bots):
 			_draw_mash_prompt(ci, loot, nearest, p.x, y0 + 6.0 if below else y0 - 2.0, since, below)
 	for b in _stuck_bits:
 		var e: float = _clock - float(b.t)

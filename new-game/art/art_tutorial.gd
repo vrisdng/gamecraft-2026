@@ -10,34 +10,36 @@ extends Node
 const LEVEL := "res://levels/level_tutorial.gd"
 const LEVEL_OPEN := "res://levels/level_tutorial_open.gd"
 const LEVEL_WALLS := "res://levels/level_tutorial_walls.gd"
+const LEVEL_LESSON := "res://levels/level_tutorial_lesson.gd"
+const LEVEL_SPLIT := "res://levels/level_tutorial_lesson_split.gd"
 const CENTER := Vector2(768, 448)
 const STEPS := [
-	{"name": "WALK", "title": "WALK TO YOUR GLOWING SPOT", "task": "ON THE SPOT",
-		"keys": [[["W", "A", "S", "D"], "BLUE"], [["↑", "←", "↓", "→"], "ORANGE"]]},
-	{"name": "TAP BANG", "title": "TAP BANG TO SMASH THE GLASS", "task": "GLASS",
-		"keys": [[["E"], "BLUE"], [["1"], "ORANGE"]], "note": "A QUICK TAP = A SHORT LUNGE"},
-	{"name": "PERFECT", "title": "HOLD BANG. LET GO IN THE CYAN FLASH = PERFECT", "task": "PERFECT",
-		"keys": [[["HOLD", "E"], "BLUE"], [["HOLD", "1"], "ORANGE"]], "note": "HOLD TOO LONG = IT BLOWS UP ON YOU"},
+	{"name": "PARTS", "title": "YOUR TURN: GRAB THE PART, CARRY IT HOME", "task": "HOME", "demo": "parts",
+		"keys": [[["W", "A", "S", "D"], "BLUE"], [["↑", "←", "↓", "→"], "ORANGE"]], "note": "WALK OVER A PART TO PICK IT UP"},
+	{"name": "DIG", "title": "YOUR TURN: DIG THE PART OUT, CARRY IT HOME", "task": "HOME", "demo": "dig",
+		"keys": [[["TAP", "@p1_bang"], "BLUE"], [["TAP", "@p2_bang"], "ORANGE"]], "note": "FACE THE HEAP AND TAP FAST"},
+	{"name": "BANG", "title": "YOUR TURN: HIT THE DUMMY WITH A TAP, A FULL AND A PERFECT", "task": "BANG", "demo": "bang",
+		"keys": [[["@p1_bang"], "BLUE"], [["@p2_bang"], "ORANGE"]], "note": "HOLD TOO LONG = IT BLOWS UP ON YOU"},
 	{"name": "WALLS", "title": "BANG EVERY WALL ONCE AND SEE WHAT IT DOES", "task": "WALLS",
 		"sub": "STEEL NEVER BREAKS. A DOOR SWINGS. BANG FLIES OVER LOW WALLS, YOU DON'T. BARRELS GO BOOM. FLASHING SPOTS GROW NEW WALLS."},
-	{"name": "PARTS HOME", "title": "DIG THE PART OUT OF THE WRECKAGE, CARRY IT HOME", "task": "HOME",
-		"sub": "STAND AT THE HEAP, FACE IT AND TAP BANG FAST. EVERY PART YOU BRING HOME BUILDS ONE PIECE OF YOUR ROCKET."},
 	{"name": "STEAL", "title": "HIT THE BOT, GRAB THE PART IT DROPS, CARRY IT HOME", "task": "STOLEN",
 		"sub": "A BANG KNOCKS ITS PART ONTO THE FLOOR. WALK OVER THE PART TO PICK IT UP. IN A MATCH, THIS IS HOW YOU STEAL."},
 	{"name": "MASH", "title": "MASH YOUR BANG KEY! PULL THE BAR YOUR WAY", "task": "WIN THE MASH",
-		"keys": [[["E"], "BLUE"], [["1"], "ORANGE"]], "note": "HAPPENS WHEN CHARGED BANGS MEET HEAD-ON, OR ON THE EDGE"},
+		"keys": [[["@p1_bang"], "BLUE"], [["@p2_bang"], "ORANGE"]], "note": "HAPPENS WHEN CHARGED BANGS MEET HEAD-ON, OR ON THE EDGE"},
 	{"name": "HAZARDS", "title": "DODGE THE SHADOWS. SMASH A POD FOR AN ITEM", "task": "ITEM",
 		"sub": "RED RING = LAVA LANDS THERE. HOT LAVA SLOWS YOU. STEEL WALLS NEVER BREAK."},
 	{"name": "MATCH", "title": "REAL MATCH! FIRST ROCKET UP WINS", "task": "",
 		"sub": "3 PARTS BUILD A ROCKET. STEAL, DODGE, GET HOME."},
 ]
-const S_PERFECT := 2
+## User 12-11 order: parts and how to win, digging parts out of the wreckage, BANG, walls, (shop), then the rest.
+const S_PARTS := 0
+const S_DIG := 1
+const S_BANG := 2
 const S_WALLS := 3
-const S_HOME := 4
-const S_STEAL := 5
-const S_MASH := 6
-const S_HAZARDS := 7
-const S_MATCH := 8
+const S_STEAL := 4
+const S_MASH := 5
+const S_HAZARDS := 6
+const S_MATCH := 7
 ## Wall tour (user 12-11: the training ground didn't show what every wall does). Stations in the order they stand
 ## along blue's lane, and the sign each one gets.
 const TOUR := ["steel", "door", "low", "barrel", "crate"]
@@ -76,7 +78,9 @@ var tour_crate: Array = [null, null]  ## wall tour: the crate each lane's slot g
 var _saved := {}
 var intro := false                ## the goal intro is playing (the match waits)
 var intro_t := 0.0
-var chip_y := 26.0                ## where the players' task chips go (under the instruction panel)
+var chip_y := 26.0
+var tiers: Array = [{}, {}]       ## BANG lesson: which of TAP / FULL / PERFECT each player has done
+var last_tier := ["", ""]         ## BANG lesson: what each player's last BANG was, shown over their head                ## where the players' task chips go (under the instruction panel)
 var _world: Node2D                ## draws pads and robots between the floor and the actors (art pixels)
 var _robot := {}                  ## anim -> grey texture
 var _part_icon: Texture2D
@@ -133,7 +137,7 @@ func start() -> void:
 	m.picks[1] = LobangCharacters.Kind.BALANCED
 	_set_hazards(false)
 	m.set_rocket_parts(5)
-	m.select_level(LEVEL)
+	m.select_level(LEVEL_LESSON)
 	ui._start_local()
 	for loot in m.resources.get_children():
 		m.resources.remove_child(loot)
@@ -152,6 +156,8 @@ func stop() -> void:
 		return
 	active = false
 	intro = false
+	_split_off()
+	_set_slow(false)
 	bots.clear()
 	pads.clear()
 	arrows.clear()
@@ -194,6 +200,7 @@ static func turned(p: Vector2) -> Vector2:
 # ---------------------------------------------------------------- steps
 
 func _begin(n: int) -> void:
+	_split_off()
 	step = n
 	step_t = 0.0
 	clear_t = -1.0
@@ -207,31 +214,14 @@ func _begin(n: int) -> void:
 	# No parts appear by themselves during practice (each step lays out its own).
 	m.issued = m.total_gold
 	match step:
-		0:
-			pads = [[Vector2(384, 300), 0], [turned(Vector2(384, 300)), 1]]
-		1, 2:
-			var kind := LobangWall.Kind.BRICK if step == 1 else LobangWall.Kind.THICK
-			for i in 2:
-				var blocks := _lane_walls(i, kind)
-				walls0[i] = blocks.size()
-				if not blocks.is_empty():
-					var mid: LobangWall = blocks[blocks.size() / 2]
-					arrows.append([Vector2(mid.center().x, players_y(i)), i])
+		S_BANG:
+			tiers = [{}, {}]
 		S_WALLS:
 			_load_ground(LEVEL_WALLS)
 			tour = [{}, {}]
 			tour_crate = [null, null]
-		S_HOME:
-			_load_ground(LEVEL)
-			for i in 2:
-				var at := Vector2(840, 380) if i == 0 else turned(Vector2(840, 380))
-				# User 12-11: the wreckage heaps belong in the tutorial. The part starts buried; taps dig it out. Low in the
-				# lane so the dig prompt over the heap stays clear of the instruction panel.
-				var loot := _drop_part(at, Vector2.ZERO)
-				loot.stuck = LobangLoot.Stuck.RUBBLE
-				arrows.append([at, i])
-				labels.append([m.arena.homes[i].get_center(), "HOME"])
 		S_STEAL:
+			_load_ground(LEVEL)
 			for i in 2:
 				var at := Vector2(820, 300) if i == 0 else turned(Vector2(820, 300))
 				bots.append({"team": i, "pos": at, "home": at, "dir": 1.0 if i == 0 else -1.0, "vel": Vector2.ZERO,
@@ -249,6 +239,9 @@ func _begin(n: int) -> void:
 			m.set_rocket_parts(3)
 			ui._start_local()
 			_attach_world()
+	last_tier = ["", ""]
+	if STEPS[step].has("demo"):
+		_start_demo(STEPS[step].demo)
 
 
 ## Swaps the training ground's map mid-tutorial: players back at their spawns, no parts lying around.
@@ -331,6 +324,9 @@ func _drop_part(at: Vector2, vel: Vector2) -> LobangLoot:
 func skip() -> void:
 	if not active or finished:
 		return
+	if demo_on:
+		_end_demo()
+		return
 	if step >= STEPS.size() - 1:
 		_finish()
 		return
@@ -347,6 +343,10 @@ func frame(delta: float) -> bool:
 		_attach_world()
 	if _world != null:
 		_world.queue_redraw()
+	_cam_step(delta)
+	_split_step(delta)
+	if turn_t >= 0.0:
+		turn_t += delta
 	if intro:
 		intro_t += delta
 		if intro_t * 1000.0 >= _intro_length():
@@ -379,7 +379,8 @@ func end_intro() -> void:
 		return
 	intro = false
 	m.playing = true
-	ui._show_banner("bang")
+	if not demo_on:
+		ui._show_banner("bang")
 
 
 func _draw_intro(C: Dictionary) -> void:
@@ -408,6 +409,9 @@ func _finish() -> void:
 func _physics_process(delta: float) -> void:
 	if not active or finished or ui.screen != ui.Screen.PLAY or not m.playing:
 		return
+	if demo_on:
+		_step_demo(delta)
+		return
 	step_t += delta
 	if clear_t >= 0.0:
 		clear_t += delta
@@ -431,17 +435,8 @@ func _physics_process(delta: float) -> void:
 			continue
 		var p: LobangPlayer = m.players[i]
 		match step:
-			0:
-				done[i] = p.position.distance_to(pads[i][0]) < 18.0
-			1:
-				done[i] = _lane_walls(i, LobangWall.Kind.BRICK).size() < walls0[i]
-			2:
-				var blocks := _lane_walls(i, LobangWall.Kind.THICK)
-				var dent := 3 if blocks.size() < walls0[i] else 0
-				for w: LobangWall in blocks:
-					dent = maxi(dent, 3 - w.hp)
-				progress[i] = dent
-				done[i] = dent >= 3 and perfect[i]
+			S_BANG:
+				done[i] = tiers[i].size() >= 3
 			S_WALLS:
 				_check_tour(i)
 	# Practice never wins the match: keep each rocket one short of the 5-part target.
@@ -457,7 +452,7 @@ func _on_banked(player: LobangPlayer, count: int) -> void:
 	if not active or finished:
 		return
 	var i := player.player_number - 1
-	if step == S_HOME or step == S_STEAL:
+	if step in [S_PARTS, S_DIG, S_STEAL] and not demo_on:
 		progress[i] += count
 		done[i] = true
 
@@ -573,11 +568,17 @@ func _erupt_all() -> void:
 
 
 func _on_detonated(player: LobangPlayer, power: float, overcharged: bool, was_perfect: bool, facing: Vector2) -> void:
-	if not active or overcharged:
+	if not active:
+		return
+	if step == S_BANG and overcharged and not demo_on:
+		last_tier[player.player_number - 1] = "BLEW UP"
+	if overcharged:
 		return
 	var i := player.player_number - 1
 	if was_perfect:
 		perfect[i] = true
+	if step == S_BANG and not demo_on:
+		last_tier[i] = "MISSED"
 	if bots.is_empty() and step != S_WALLS:
 		return
 	# Same strip the match uses for a BANG at this moment.
@@ -596,7 +597,14 @@ func _on_detonated(player: LobangPlayer, power: float, overcharged: bool, was_pe
 					_tick(i, "steel")
 	for bot in bots:
 		if m._reaches(area, bot.pos, 14.0):
-			_hit_bot(bot, facing, power, was_perfect)
+			if bot.get("dummy", false):
+				var tier := _tier(player, power, was_perfect)
+				_hit_dummy(bot, facing, tier)
+				if step == S_BANG and int(bot.team) == i:
+					tiers[i][tier] = true
+					last_tier[i] = ""
+			else:
+				_hit_bot(bot, facing, power, was_perfect)
 
 
 func _hit_bot(bot: Dictionary, facing: Vector2, power: float, was_perfect: bool) -> void:
@@ -625,7 +633,10 @@ func _step_bots(delta: float) -> void:
 			bot.pos += bot.vel * delta
 			bot.vel = bot.vel.move_toward(Vector2.ZERO, 1100.0 * delta)
 		bot.stun = maxf(0.0, bot.stun - delta)
-		if bot.stun <= 0.0 and bot.vel.length() <= 1.0:
+		if bot.get("dummy", false):
+			if bot.stun <= 0.0 and bot.vel.length() <= 1.0:
+				bot.pos = bot.pos.move_toward(bot.home, 90.0 * delta)
+		elif bot.stun <= 0.0 and bot.vel.length() <= 1.0:
 			var home: Vector2 = bot.home
 			bot.pos.y = move_toward(bot.pos.y, home.y, 40.0 * delta)
 			bot.pos.x += bot.dir * 38.0 * delta
@@ -761,6 +772,9 @@ func draw_ui() -> void:
 	if intro:
 		_draw_intro(C)
 		return
+	if demo_on:
+		_draw_demo(C, t)
+		return
 	if finished:
 		_draw_finish(C, t)
 		return
@@ -788,6 +802,10 @@ func draw_ui() -> void:
 	if s.task != "":
 		for i in 2:
 			_draw_chip(C, i, s)
+	if turn_t >= 0.0 and turn_t < 1.6:
+		var k := clampf(turn_t / 0.12, 0.0, 1.0) * clampf((1.6 - turn_t) / 0.3, 0.0, 1.0)
+		ui._r(0, 160, 640, 40, Color("#05080c", 0.8 * k))
+		ui._tc("YOUR TURN!", 320, 170, Color(C.G, k), true, true, 3)
 	if clear_t >= 0.0:
 		var a := clampf(clear_t / 0.12, 0.0, 1.0) * clampf((CLEAR_TIME - clear_t) / 0.3, 0.0, 1.0)
 		ui._r(0, 150, 640, 46, Color("#05080c", 0.82 * a))
@@ -804,7 +822,7 @@ func _draw_prompt(C: Dictionary, s: Dictionary) -> void:
 	var tag := "STEP %d/%d" % [step + 1, STEPS.size()]
 	var sub: String = s.get("sub", "")
 	var note: String = s.get("note", "")
-	var keys: Array = s.get("keys", [])
+	var keys: Array = _keys(s.get("keys", []))
 	var max_w := 600.0
 	var titles := _split_to_fit(String(s.title), max_w)
 	var title_w := 0.0
@@ -864,13 +882,20 @@ func _chip_text(i: int, s: Dictionary) -> String:
 	match step:
 		S_WALLS:
 			return "%s %d/%d" % [s.task, tour[i].size(), TOUR.size()]
-		S_PERFECT:
-			return "PERFECT %s · WALL %d/3" % ["YES" if perfect[i] else "NOT YET", progress[i]]
+		S_BANG:
+			var parts := []
+			for k in ["TAP", "FULL", "PERFECT"]:
+				parts.append("%s %d/1" % [k, 1 if tiers[i].has(k) else 0])
+			return "  ".join(parts)
 		S_STEAL:
 			if done[i]:
 				return "STOLEN 1/1"
 			return ["1 HIT THE BOT", "2 PICK UP THE PART", "3 CARRY IT HOME"][_steal_stage(i)]
-		S_HOME:
+		S_PARTS:
+			if done[i]:
+				return "HOME 1/1"
+			return "2 CARRY IT HOME" if not m.players[i].inventory.is_empty() else "1 PICK IT UP"
+		S_DIG:
 			if done[i]:
 				return "HOME 1/1"
 			return ["1 TAP BANG TO DIG IT OUT", "2 PICK IT UP", "3 CARRY IT HOME"][_dig_stage(i)]
@@ -941,6 +966,9 @@ func _tag(a: Vector2, text: String, fg: Color, bg: Color) -> void:
 
 
 func _draw_markers(C: Dictionary, t: float) -> void:
+	if split != null:
+		_draw_split_marks(C, t)
+		return
 	var marks: Array = arrows.duplicate()
 	for i in pads.size():
 		if not done[pads[i][1]]:
@@ -963,23 +991,23 @@ func _draw_markers(C: Dictionary, t: float) -> void:
 		var team: int = mk[1]
 		if team >= 0 and done[team]:
 			continue
-		if step == S_HOME and team >= 0 and not m.players[team].inventory.is_empty():
+		if step == S_DIG and team >= 0 and not m.players[team].inventory.is_empty():
 			continue
 		_arrow(ui._to_art(mk[0]), ui.TEAM[team].M if team >= 0 else C.G, t)
-	# PERFECT step (user 12-11): over each head, whether they've landed a PERFECT yet.
-	if step == S_PERFECT:
+	# BANG lesson: over each head, what their last BANG was (so a near miss on PERFECT reads as one).
+	if step == S_BANG:
 		for i in 2:
-			var p: LobangPlayer = m.players[i]
-			var a: Vector2 = ui._to_art(p.position) + Vector2(0, -34)
-			if perfect[i]:
-				_tag(a, "PERFECT!", ui.K, C.u)
-			else:
-				_tag(a, "NO PERFECT YET", ui.TEAM[i].L, Color("#151f2e"))
+			var tier: String = last_tier[i]
+			if tier == "":
+				continue
+			var a: Vector2 = ui._to_art(m.players[i].position) + Vector2(0, -34)
+			var good := tier in ["TAP", "FULL", "PERFECT"]
+			_tag(a, tier + "!" if good else tier, ui.K if tier == "PERFECT" else ui.TEAM[i].L, C.u if tier == "PERFECT" else Color("#151f2e"))
 	# Homes (user 12-11: home wasn't clear): a pulsing team frame, an arrow and HOME while a part has to go there;
 	# while carrying, a dotted trail from the player to it.
 	if step == S_WALLS:
 		_draw_tour_signs(C, t)
-	if step == S_HOME or step == S_STEAL:
+	if step == S_DIG or step == S_STEAL:
 		for i in 2:
 			if done[i]:
 				continue
@@ -1035,3 +1063,626 @@ func _draw_finish(C: Dictionary, t: float) -> void:
 		ui._tc(lines[i], 320, 138 + i * 10, C.txt if i < 2 else C.mut, false, false)
 	if finish_t > FINISH_HOLD and int(t * 2.0) % 2 == 0:
 		ui._tc("PRESS E / 1", 320, 222, C.ink, false, false)
+
+
+# ---------------------------------------------------------------- demos (watch first, then do)
+## User 12-11: every lesson first shows how it's done. The camera pushes in, nobody can move, the characters walk in
+## from off screen and play it out (real game code: bot presses on the real players), with a caption for each beat.
+## Then YOUR TURN: the step's prompt and chips, and the players try it themselves. TAB skips the demo.
+
+const DEMO_ZOOM := 2.0            ## camera push-in during a demo, times the normal fit
+const DEMO_FADE := 0.5            ## black at the start of a demo (the actors are put in place behind it)
+const DEMO_Y := 448.0             ## the line the actors stand on
+
+var demo_on := false
+var demo_name := ""
+var demo_beats: Array = []        ## {cap, sub, keys, dur, go: Callable, at: [[time, player, action]]}
+var demo_i := 0
+var demo_t := 0.0                 ## time in the current beat
+var demo_total := 0.0             ## time since the demo started
+var goals: Array = [null, null]   ## per actor: where they walk to (null: stand still)
+var face: Array = [Vector2.RIGHT, Vector2.LEFT]
+var _cam_on := false              ## the tutorial owns the camera (a demo, or easing back after one)
+var _cam_k := 0.0                 ## 0 = normal view, 1 = fully pushed in
+var _cam_focus := CENTER
+var _cam_goal := CENTER
+var demo_part: LobangLoot         ## the part orange carries through a demo (kept, so it keeps its look)
+var _slow := false
+var split: CanvasLayer            ## practice split screen (user 12-11 picked "real split screen, two cameras")
+var views: Array = []             ## per player: {"cam": Camera2D, "pos": Vector2}
+var turn_t := -1.0                ## >= 0: YOUR TURN! is flashing (right after a demo)                ## a demo beat runs the game slower (Engine.time_scale)
+
+
+func _tier(player: LobangPlayer, power: float, was_perfect: bool) -> String:
+	if was_perfect:
+		return "PERFECT"
+	if power >= 1.0:
+		return "FULL"
+	if power < player.medium_power:
+		return "TAP"
+	return "HALF"
+
+
+func _start_demo(which: String) -> void:
+	demo_name = which
+	# Demos play in the open room, the two together (practice may have split it).
+	_load_ground(LEVEL_LESSON)
+	demo_beats = _demo_script(which)
+	demo_on = not demo_beats.is_empty()
+	if not demo_on:
+		return
+	demo_i = -1
+	demo_total = 0.0
+	_cam_on = true
+	if ui.skin != null and ui.skin.get("prompt_bots") != null:
+		ui.skin.prompt_bots = true
+	for p: LobangPlayer in m.players:
+		p.cancel_inputs()
+		p.is_bot = true
+		p.bot_move = Vector2.ZERO
+	_next_beat()
+
+
+func _end_demo() -> void:
+	if not demo_on:
+		return
+	demo_on = false
+	_set_slow(false)
+	if ui.skin != null and ui.skin.get("prompt_bots") != null:
+		ui.skin.prompt_bots = false
+	goals = [null, null]
+	for p: LobangPlayer in m.players:
+		p.cancel_inputs()
+		p.bot_move = Vector2.ZERO
+		p.is_bot = false
+		p.stun_left = 0.0
+	_clear_parts()
+	if demo_part != null and is_instance_valid(demo_part) and demo_part.get_parent() == null:
+		demo_part.queue_free()
+	demo_part = null
+	step_t = 0.0
+	turn_t = 0.0
+	_practice(demo_name)
+
+
+func _next_beat() -> void:
+	demo_i += 1
+	demo_t = 0.0
+	if demo_i >= demo_beats.size():
+		_end_demo()
+		return
+	var beat: Dictionary = demo_beats[demo_i]
+	_set_slow(beat.get("slow", false))
+	if beat.has("go"):
+		(beat.go as Callable).call()
+
+
+func _step_demo(delta: float) -> void:
+	demo_t += delta
+	demo_total += delta
+	var beat: Dictionary = demo_beats[demo_i]
+	for a in beat.get("at", []):
+		# [time, player, action] or [time, Callable]: fires once, on the frame the beat's clock passes it.
+		if a.size() == 2 and demo_t - delta < a[0] and demo_t >= a[0]:
+			(a[1] as Callable).call()
+			continue
+		if a.size() == 3 and demo_t - delta < a[0] and demo_t >= a[0]:
+			var p: LobangPlayer = m.players[a[1]]
+			if beat.get("dig", false) and (demo_part == null or not is_instance_valid(demo_part) or demo_part.stuck == LobangLoot.Stuck.NONE):
+				continue   # dug out: stop tapping (another tap would be a real BANG)
+			if a[2] == &"charge":
+				p.facing = face[a[1]]
+			p.bot_press(a[2])
+	for i in 2:
+		var p: LobangPlayer = m.players[i]
+		if goals[i] == null:
+			p.bot_move = Vector2.ZERO
+			continue
+		var to: Vector2 = goals[i] - p.position
+		if to.length() < 4.0:
+			goals[i] = null
+			p.bot_move = Vector2.ZERO
+			p.facing = face[i]
+		else:
+			p.bot_move = to.normalized() * clampf(to.length() / 40.0, 0.35, 1.0)
+	if beat.get("follow", false):
+		_cam_goal = m.players[0].position.lerp(m.arena.homes[0].get_center(), 0.35)
+	if demo_t >= float(beat.dur):
+		_next_beat()
+
+
+## Puts both actors back on their marks, the target with a fresh part: they walk there (`walk`), or are placed.
+func _marks(blue_x: float, gap: float, walk := true, part := true) -> void:
+	_clear_parts()
+	var at := [Vector2(blue_x, DEMO_Y), Vector2(blue_x + gap, DEMO_Y)]
+	face = [Vector2.RIGHT, Vector2.LEFT]
+	for i in 2:
+		var p: LobangPlayer = m.players[i]
+		p.knockback = Vector2.ZERO
+		if walk:
+			goals[i] = at[i]
+		else:
+			p.position = at[i]
+			p.lunge_from = at[i]
+			p.facing = face[i]
+			goals[i] = null
+	_cam_goal = Vector2(blue_x + gap * 0.5, DEMO_Y)
+	if part:
+		# The target carries a part, so the hit shows it flying loose. The same part every beat (user 12-11: it
+		# changed look when orange walked in), so it is kept, not made again.
+		var loot: LobangLoot = demo_part if demo_part != null and is_instance_valid(demo_part) else null
+		if loot == null:
+			loot = _drop_part(m.players[1].position, Vector2.ZERO)
+			demo_part = loot
+		elif loot.get_parent() == null:
+			m.resources.add_child(loot)
+		loot.position = m.players[1].position
+		loot.velocity = Vector2.ZERO
+		loot.locks = PackedFloat32Array([0.0, 0.0])
+		loot.carrier = m.players[1]
+		m.players[1].inventory.append(loot)
+		loot.hide()
+
+
+func _clear_parts() -> void:
+	for p: LobangPlayer in m.players:
+		p.inventory.clear()
+	for loot in m.resources.get_children():
+		m.resources.remove_child(loot)
+		if loot != demo_part or not demo_on:
+			loot.queue_free()
+
+
+
+## The beats of a demo. Times are seconds into the beat; a charge is pressed and released by the clock, so the
+## same lengths the players will feel (BALANCED: full at 1.5 s, PERFECT in the last 0.3 s before it, blows at 2.0 s).
+func _demo_script(which: String) -> Array:
+	var b: LobangPlayer = m.players[0]
+	var full := b.full_charge_time
+	var perf := b.perfect_start + b.perfect_window * 0.5
+	match which:
+		"parts":
+			var part_at := Vector2(470, 312)
+			var home: Vector2 = m.arena.homes[0].get_center()
+			return [
+				{"cap": "LESSON 1: ROCKET PARTS", "sub": "BRING PARTS HOME TO BUILD YOUR ROCKET. FIRST ROCKET UP WINS!",
+					"dur": 4.5, "slots": true, "go": func():
+						_clear_parts()
+						_put(0, Vector2(760, 312), Vector2.LEFT)
+						_put(1, turned(home), Vector2.LEFT)
+						face[0] = Vector2.LEFT
+						demo_part = _drop_part(part_at, Vector2.ZERO)
+						_cam_goal = Vector2(400, 312)
+						_cam_focus = _cam_goal},
+				{"cap": "WALK OVER A PART TO PICK IT UP", "keys": [[["W", "A", "S", "D"], "BLUE"], [["↑", "←", "↓", "→"], "ORANGE"]],
+					"dur": 4.0, "go": func(): goals[0] = part_at + Vector2(2, 0)},
+				{"cap": "CARRY IT HOME", "sub": "A PART IS HEAVY: YOU WALK SLOWER WITH IT", "dur": 5.5, "follow": true,
+					"go": func(): goals[0] = home},
+				{"cap": "EVERY PART HOME = ONE PIECE OF YOUR ROCKET", "sub": "FINISH THE ROCKET FIRST TO WIN. THE OTHER SIDE WILL TRY TO STOP YOU!",
+					"dur": 5.0, "slots": true, "go": func():
+						goals[0] = home + Vector2(80, 0)
+						_cam_goal = home + Vector2(120, 0)},
+			]
+		"dig":
+			var heap := Vector2(470, 312)
+			var home: Vector2 = m.arena.homes[0].get_center()
+			var taps := []
+			var need := int(ceil(m.players[0].mash_needed * m.rubble_mash)) + 2
+			for k in need:
+				taps.append([0.6 + k * 0.2, 0, &"charge"])
+				taps.append([0.6 + k * 0.2 + 0.05, 0, &"release"])
+			return [
+				{"cap": "LESSON 2: PARTS IN THE WRECKAGE", "sub": "SOME PARTS ARE STUCK UNDER A HEAP OF JUNK", "dur": 4.0, "go": func():
+					_clear_parts()
+					_put(0, Vector2(760, 312), Vector2.LEFT)
+					_put(1, turned(home), Vector2.LEFT)
+					face[0] = Vector2.LEFT
+					demo_part = _drop_part(heap, Vector2.ZERO)
+					demo_part.stuck = LobangLoot.Stuck.RUBBLE
+					_cam_goal = Vector2(420, 312)
+					_cam_focus = _cam_goal},
+				{"cap": "STAND AT THE HEAP, FACING IT", "dur": 3.0, "go": func(): goals[0] = heap + Vector2(26, 0)},
+				{"cap": "TAP BANG FAST TO DIG IT OUT", "sub": "EVERY TAP DIGS A BIT. STOP AND IT SINKS BACK",
+					"keys": [[["TAP", "@p1_bang"], ""]], "dur": 0.6 + need * 0.2 + 2.5, "at": taps, "dig": true, "result": "DUG OUT!", "who": 0},
+				{"cap": "PICK IT UP AND CARRY IT HOME", "dur": 7.0, "follow": true, "go": func():
+					goals[0] = demo_part.position if is_instance_valid(demo_part) else heap,
+					"at": [[1.6, func(): goals[0] = home]]},
+			]
+		"bang":
+			# User 12-11 (first mockup): too quick, slow it down a little; explain the charge bar.
+			var w := 1.5   ## walk-in time before each BANG
+			return [
+				{"cap": "LESSON 3: BANG", "sub": "ONE KEY DOES EVERYTHING", "keys": [[["@p1_bang"], "BLUE"], [["@p2_bang"], "ORANGE"]],
+					"dur": 4.5, "go": func():
+						# From off screen: blue walks in from the left, orange from the right.
+						_marks(560, 90, false, true)
+						m.players[0].position.x = 330
+						m.players[1].position.x = 1200
+						demo_part.position = m.players[1].position
+						goals = [Vector2(560, DEMO_Y), Vector2(650, DEMO_Y)]},
+				{"cap": "HOLD BANG: THE BAR FILLS UP", "sub": "WHERE IT IS WHEN YOU LET GO DECIDES THE BANG", "keys": [[["HOLD", "@p1_bang"], ""]],
+					"dur": 3.8, "slow": true, "bar": true, "go": func(): _marks(380, 440, true, false),
+					"at": [[0.8, 0, &"charge"], [0.8 + b.overcharge_time * 0.93, 0, &"release"]]},
+				{"cap": "TAP = A SHORT HOP", "sub": "IT KNOCKS THEIR PARTS LOOSE", "keys": [[["TAP", "@p1_bang"], ""]],
+					"dur": 6.5, "result": "PART KNOCKED LOOSE", "go": func(): _marks(560, 90),
+					"at": [[w, 0, &"charge"], [w + 0.08, 0, &"release"]]},
+				{"cap": "HOLD A BIT = A LONGER LUNGE", "sub": "THEY GO DIZZY FOR A MOMENT", "keys": [[["HOLD", "@p1_bang"], ""]],
+					"dur": 8.0, "result": "DIZZY", "go": func(): _marks(500, 150),
+					"at": [[w, 0, &"charge"], [w + full * 0.5, 0, &"release"]]},
+				{"cap": "HOLD TILL THE BAR TURNS GOLD = FULL", "sub": "IT THROWS THEM, AND EVERY PART THEY CARRY",
+					"keys": [[["HOLD", "@p1_bang"], ""]], "dur": 8.5, "result": "THROWN!", "go": func(): _marks(420, 250),
+					"at": [[w, 0, &"charge"], [w + full + 0.1, 0, &"release"]]},
+				{"cap": "LET GO IN THE CYAN FLASH = PERFECT!", "sub": "THROWS THEM FURTHER AND STUNS THEM",
+					"keys": [[["HOLD", "@p1_bang"], ""]], "dur": 8.5, "result": "THROWN FAR + DIZZY", "go": func(): _marks(430, 210),
+					"at": [[w, 0, &"charge"], [w + perf, 0, &"release"]]},
+				{"cap": "HOLD TOO LONG = IT BLOWS UP ON YOU", "sub": "BAR GOES RED? LET GO RIGHT NOW",
+					"keys": [[["HOLD", "@p1_bang"], ""]], "dur": 8.0, "result": "OUCH! STUCK FOR A MOMENT", "go": func(): _marks(480, 260, true, false),
+					"at": [[w, 0, &"charge"], [w + b.overcharge_time + 0.1, 0, &"release"]]},
+			]
+	return []
+
+
+## Pushes the camera in while a demo plays, eases it back after. A hit close-up (ArtUI's cine) owns the camera while
+## it runs; this picks up from wherever it left it.
+func _cam_step(delta: float) -> void:
+	if not _cam_on:
+		return
+	if String(ui._cine.get("mode", "")) != "":
+		return
+	var real := delta / maxf(Engine.time_scale, 0.01)
+	var want := 1.0 if demo_on else 0.0
+	_cam_k = move_toward(_cam_k, want, real / 0.7)
+	_cam_focus = _cam_focus.lerp(_cam_goal, 1.0 - exp(-4.0 * real))
+	var fit: Array = m.camera_fit()
+	var e := _cam_k * _cam_k * (3.0 - 2.0 * _cam_k)
+	m.camera.zoom = (fit[0] as Vector2) * lerpf(1.0, DEMO_ZOOM, e)
+	m.camera.position = (fit[1] as Vector2).lerp(_cam_focus, e)
+	if not demo_on and _cam_k <= 0.0:
+		_cam_on = false
+		m.camera.zoom = fit[0]
+		m.camera.position = fit[1]
+
+
+## Demo overlay (UI pixels): letterbox bars, the lesson tag and SKIP on top, the beat's caption and keys at the bottom.
+func _draw_demo(C: Dictionary, t: float) -> void:
+	var beat: Dictionary = demo_beats[demo_i]
+	var bar := 34.0
+	var cine := String(ui._cine.get("mode", "")) != ""
+	# Black fade while the actors are put on their marks.
+	if demo_total < DEMO_FADE + 0.3:
+		var a := clampf(1.0 - (demo_total - DEMO_FADE) / 0.3, 0.0, 1.0)
+		ui._r(0, 0, 640, 360, Color("#05080c", a))
+	ui._r(0, 0, 640, bar, Color("#05080c"))
+	ui._r(0, 360 - bar - 8, 640, bar + 8, Color("#05080c"))
+	ui._r(0, bar, 640, 1, Color(C.G, 0.5))
+	ui._r(0, 360 - bar - 9, 640, 1, Color(C.G, 0.5))
+	if not cine:
+		ui._t("WATCH", 10, 8, C.G, true, false)
+		ui._t("LESSON %d" % (step + 1), 10, 19, C.mut, false, false)
+		if int(t * 2.0) % 2 == 0:
+			ui._t("TAB: SKIP", 640 - 10 - ui._tw("TAB: SKIP", false), 12, C.mut, false, false)
+		# Beat dots.
+		var n := demo_beats.size()
+		for k in n:
+			var c: Color = C.G if k < demo_i else (C.w if k == demo_i else C.seg)
+			ui._r(320 - n * 5 + k * 10, 14, 6, 6, c)
+	if not cine:
+		_draw_big_bar(C, t, 360 - bar - 46)
+		if beat.get("slots", false):
+			_draw_slots(C, t, 360 - bar - 40)
+		_draw_result(C, beat)
+	# Caption: double size, the line under it and the key being used.
+	var cap: String = beat.get("cap", "")
+	var y := 360 - bar - 2
+	var fade := clampf(demo_t / 0.2, 0.0, 1.0)
+	ui._tc(cap, 320, y, Color(C.ink, fade), true, true, 2)
+	var sub: String = beat.get("sub", "")
+	var keys: Array = _keys(beat.get("keys", []))
+	var kw: float = 0.0 if keys.is_empty() else float(ui._hints(0, 0, keys, true, C.ink, 12, true))
+	var sw: float = ui._tw(sub, true)
+	var row := sw + (kw + 16 if kw > 0 else 0.0)
+	var rx := roundf(320 - row / 2.0)
+	if kw > 0:
+		# The key lights up while the demo holds it.
+		var held: bool = m.players[0].charging
+		if held:
+			ui._r(rx - 3, y + 17, kw + 6, 15, Color(C.G, 0.35 + 0.25 * sin(t * 12.0)))
+		ui._hints(rx, y + 19, keys, true, C.ink, 12)
+	ui._t(sub, rx + (kw + 16 if kw > 0 else 0.0), y + 21, Color(C.txt, fade), true, false)
+
+
+## Key names on the prompts come from the input map ("@p1_bang" -> E), so they follow when the keys are rebound
+## (user 12-11: orange's keys become 1 and 2).
+func _keys(items: Array) -> Array:
+	var out := []
+	for item in items:
+		var names := []
+		for k in item[0]:
+			names.append(_key_name(String(k)) if String(k).begins_with("@") else k)
+		out.append([names, item[1]])
+	return out
+
+
+static func _key_name(token: String) -> String:
+	var action := StringName(token.substr(1))
+	if InputMap.has_action(action):
+		for ev in InputMap.action_get_events(action):
+			if ev is InputEventKey:
+				var code: int = ev.physical_keycode if ev.physical_keycode != 0 else ev.keycode
+				return OS.get_keycode_string(code).to_upper()
+	return token.substr(1).to_upper()
+
+
+func _set_slow(on: bool) -> void:
+	if on == _slow:
+		return
+	_slow = on
+	Engine.time_scale = 0.45 if on else 1.0
+
+
+## Charge bar zones for a player, in seconds held: [from, to, label, colour] (same split as the bar over their head).
+func _bar_zones(p: LobangPlayer) -> Array:
+	var mid := p.medium_power * p.full_charge_time
+	var warn := p.overcharge_time * 0.9
+	return [[0.0, mid, "TAP", Color("#7d8ea3")], [mid, p.perfect_start, "HALF", Color("#c9d3df")],
+		[p.perfect_start, p.perfect_start + p.perfect_window, "PERFECT", Color("#80edff")],
+		[p.full_charge_time, warn, "FULL", Color("#ffd45d")], [warn, p.overcharge_time, "BOOM", Color("#ff635e")]]
+
+
+## The charge bar drawn big over the caption while the demo holds BANG (user 12-11: explain the bar). Each zone is
+## named under it; the one the line is in lights up.
+func _draw_big_bar(C: Dictionary, t: float, y: float) -> void:
+	var p: LobangPlayer = m.players[0]
+	var beat: Dictionary = demo_beats[demo_i]
+	var always: bool = beat.get("bar", false)
+	if (not p.charging or demo_name != "bang") and not always:
+		return
+	var w := 360.0
+	var h := 12.0
+	var x0 := roundf(320 - w / 2.0)
+	var k := w / p.overcharge_time
+	var now := p.charge_time if p.charging else 0.0
+	ui._r(x0 - 4, y - 14, w + 8, h + 34, Color("#05080c", 0.88))
+	ui._r(x0 - 1, y - 1, w + 2, h + 2, ui.K)
+	for z in _bar_zones(p):
+		var zx := roundf(x0 + float(z[0]) * k)
+		var zw := roundf(float(z[1] - z[0]) * k)
+		var col: Color = z[3]
+		var here: bool = p.charging and now >= float(z[0]) and now < float(z[1])
+		var tall := 4.0 if z[2] == "PERFECT" else 0.0
+		ui._r(zx, y - tall, zw, h + tall * 2, Color(col, 0.3))
+		var fill := clampf(now - float(z[0]), 0.0, float(z[1] - z[0])) * k
+		if fill > 0.0:
+			ui._r(zx, y - tall, roundf(fill), h + tall * 2, col)
+		if z[2] == "PERFECT":
+			ui._r(zx - 1, y - tall - 1, 1, h + tall * 2 + 2, C.w)
+			ui._r(zx + zw, y - tall - 1, 1, h + tall * 2 + 2, C.w)
+		# Name under the zone (PERFECT above, it is narrow).
+		var ly := y - tall - 10 if z[2] == "PERFECT" else y + h + 4
+		var lc: Color = col if here else Color(col, 0.45)
+		ui._tc(String(z[2]), zx + zw / 2.0, ly, lc, false, false)
+		if here:
+			ui._r(zx, y + h + 12, zw, 1, col)
+	var nx := roundf(x0 + clampf(now, 0.0, p.overcharge_time) * k)
+	ui._r(nx - 1, y - 6, 3, h + 12, C.w)
+	ui._r(nx, y - 5, 1, h + 10, ui.K)
+
+
+## What the BANG did, over the one it happened to, from a moment after the release to the end of the beat (user
+## 12-11: each beat ended too soon; it now holds on the result for a few seconds).
+func _draw_result(C: Dictionary, beat: Dictionary) -> void:
+	var text: String = beat.get("result", "")
+	var at: Array = beat.get("at", [])
+	if text == "" or at.is_empty():
+		return
+	var after: float = float(at[at.size() - 1][0]) + 0.35
+	if demo_t < after:
+		return
+	var who: LobangPlayer = m.players[int(beat.get("who", 0 if text.begins_with("OUCH") else 1))]
+	var a: Vector2 = ui._to_art(who.position) + Vector2(0, -44)
+	var pop := clampf((demo_t - after) / 0.15, 0.0, 1.0)
+	var w: float = ui._tw(text, true) + 10
+	a.x = clampf(a.x, w / 2.0 + 4, 636 - w / 2.0)
+	ui._r(a.x - w / 2.0, a.y - 3, w, 13, Color(ui.K, pop))
+	ui._r(a.x - w / 2.0, a.y - 3, w, 1, Color(C.G, pop))
+	ui._tc(text, a.x, a.y, Color(C.G, pop), true, false)
+
+
+## Right after a demo the players try it (user 12-11: "straight away; don't hit each other, split the screen, a
+## dummy each"). BANG: the room gets a low wall across the middle, each player stands in their lane with a training
+## dummy in front.
+func _practice(which: String) -> void:
+	match which:
+		"parts", "dig":
+			_load_ground(LEVEL_SPLIT)
+			_clear_parts()
+			bots.clear()
+			for i in 2:
+				var me := Vector2(640, 370)
+				var at := Vector2(440, 370)
+				if i == 1:
+					# Orange's lane is below the middle wall: the same spots turned, then moved down its lane so the key
+					# prompt over the heap stays clear of that wall.
+					me = turned(me) + Vector2(0, 50)
+					at = turned(at) + Vector2(0, 50)
+				_put(i, me, Vector2.LEFT if i == 0 else Vector2.RIGHT)
+				var loot := _drop_part(at, Vector2.ZERO)
+				if which == "dig":
+					loot.stuck = LobangLoot.Stuck.RUBBLE
+			_split_on()
+		"bang":
+			_load_ground(LEVEL_SPLIT)
+			bots.clear()
+			for i in 2:
+				var me := Vector2(520, 340)
+				var dummy := Vector2(610, 340)
+				if i == 1:
+					me = turned(me)
+					dummy = turned(dummy)
+				var p: LobangPlayer = m.players[i]
+				p.reset_at(me)
+				p.facing = Vector2.RIGHT if i == 0 else Vector2.LEFT
+				bots.append({"team": i, "pos": dummy, "home": dummy, "dir": 0.0, "vel": Vector2.ZERO, "stun": 0.0,
+					"part": false, "regrow": 0.0, "hit_t": -9.0, "dummy": true, "tag": "", "tag_t": -9.0})
+			_split_on()
+
+
+## A training dummy hit (BANG practice): it reacts the way a player would to that BANG, and says which one it was.
+func _hit_dummy(bot: Dictionary, facing: Vector2, tier: String) -> void:
+	var push := {"TAP": 140.0, "HALF": 200.0, "FULL": 520.0, "PERFECT": 640.0}
+	var stun := {"TAP": 0.3, "HALF": 1.3, "FULL": 0.7, "PERFECT": 1.5}
+	bot.vel = facing * float(push.get(tier, 200.0))
+	bot.stun = float(stun.get(tier, 0.5))
+	bot.hit_t = ui._clock
+	bot.tag = tier + "!"
+	bot.tag_t = ui._clock
+	m.shake = maxf(m.shake, 6.0 if tier in ["FULL", "PERFECT"] else 3.0)
+
+
+const SPLIT_ZOOM := 1.8           ## each half's camera, times the normal fit
+
+## Two cameras side by side, blue on the left half and orange on the right, both looking at the same world.
+func _split_on() -> void:
+	_split_off()
+	split = CanvasLayer.new()
+	split.name = "TutorialSplit"
+	split.layer = 5
+	add_child(split)
+	views.clear()
+	for i in 2:
+		var box := SubViewportContainer.new()
+		box.stretch = true
+		box.position = Vector2(i * 640, 0)
+		box.size = Vector2(640, 720)
+		box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		split.add_child(box)
+		var vp := SubViewport.new()
+		vp.size = Vector2i(640, 720)
+		vp.world_2d = m.get_viewport().world_2d
+		vp.gui_disable_input = true
+		vp.handle_input_locally = false
+		vp.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
+		box.add_child(vp)
+		var cam := Camera2D.new()
+		vp.add_child(cam)
+		cam.make_current()
+		views.append({"cam": cam, "pos": _split_focus(i)})
+	var line := ColorRect.new()
+	line.color = Color("#05080c")
+	line.position = Vector2(636, 0)
+	line.size = Vector2(8, 720)
+	split.add_child(line)
+	_split_step(0.0)
+
+
+func _split_off() -> void:
+	if split != null and is_instance_valid(split):
+		split.queue_free()
+	split = null
+	views.clear()
+
+
+## Where a half looks: between its player and their dummy, a little high so the action sits below the instruction
+## panel (the key prompt over a heap was hidden under it).
+func _split_focus(i: int) -> Vector2:
+	return _split_look(i) + Vector2(0, -40)
+
+
+func _split_look(i: int) -> Vector2:
+	var p: LobangPlayer = m.players[i]
+	for bot in bots:
+		if int(bot.team) == i:
+			return p.position.lerp(bot.home, 0.5)
+	if step in [S_PARTS, S_DIG]:
+		return p.position.lerp(m.arena.homes[i].get_center(), 0.3)
+	return p.position
+
+
+func _split_step(delta: float) -> void:
+	if split == null:
+		return
+	var fit: Array = m.camera_fit()
+	for i in views.size():
+		var v: Dictionary = views[i]
+		v.pos = (v.pos as Vector2).lerp(_split_focus(i), 1.0 - exp(-5.0 * delta)) if delta > 0.0 else _split_focus(i)
+		var cam: Camera2D = v.cam
+		cam.zoom = (fit[0] as Vector2) * SPLIT_ZOOM
+		cam.position = v.pos
+
+
+## World point -> UI pixels (640 x 360) in player i's half; INF when it is outside that half.
+func _view_art(i: int, world: Vector2) -> Vector2:
+	var v: Dictionary = views[i]
+	var cam: Camera2D = v.cam
+	var screen: Vector2 = (world - cam.position) * cam.zoom + Vector2(320 + i * 640, 360)
+	if screen.x < i * 640 + 8 or screen.x > i * 640 + 632:
+		return Vector2.INF
+	return screen / 2.0
+
+
+## Split-screen markers: an arrow over each half's dummy until that player is done, what the last hit was over the
+## dummy, and BLEW UP / MISSED over the player.
+func _draw_split_marks(C: Dictionary, t: float) -> void:
+	if step in [S_PARTS, S_DIG]:
+		for i in 2:
+			if done[i]:
+				continue
+			var carrying: bool = not m.players[i].inventory.is_empty()
+			var target: Vector2 = m.arena.homes[i].get_center()
+			if not carrying:
+				for loot: LobangLoot in m.resources.get_children():
+					if loot.carrier == null and not loot.is_queued_for_deletion() and _in_lane(loot.position, i):
+						target = loot.position
+			var a := _view_art(i, target)
+			if a.is_finite():
+				_arrow(a, ui.TEAM[i].M, t, 30.0 if carrying else 22.0)
+				if carrying:
+					_tag(a + Vector2(-12, -60), "HOME", ui.K, ui.TEAM[i].L)
+	for bot in bots:
+		var i: int = bot.team
+		var a := _view_art(i, bot.pos)
+		if not a.is_finite():
+			continue
+		if not done[i]:
+			_arrow(a, ui.TEAM[i].M, t, 30.0)
+		var tag: String = bot.get("tag", "")
+		var age: float = ui._clock - float(bot.get("tag_t", -9.0))
+		if tag != "" and age < 1.6:
+			var good := tag == "PERFECT!"
+			var w: float = ui._tw(tag, true) + 10
+			var y := a.y - 44 - minf(age, 0.2) * 20.0
+			ui._r(a.x - w / 2.0, y - 3, w, 13, ui.K)
+			ui._r(a.x - w / 2.0, y - 3, w, 1, C.u if good else ui.TEAM[i].L)
+			ui._tc(tag, a.x, y, C.u if good else ui.TEAM[i].L, true, false)
+	for i in 2:
+		if last_tier[i] == "":
+			continue
+		var a := _view_art(i, m.players[i].position)
+		if a.is_finite():
+			_tag(a + Vector2(0, -34), last_tier[i], C.R, Color("#151f2e"))
+
+
+func _put(i: int, at: Vector2, facing: Vector2) -> void:
+	var p: LobangPlayer = m.players[i]
+	p.reset_at(at)
+	p.facing = facing
+	face[i] = facing
+	goals[i] = null
+
+
+## Five part slots over the caption: the rocket blue is building (lesson 1: what winning takes).
+func _draw_slots(C: Dictionary, t: float, y: float) -> void:
+	var n: int = m.target_score
+	var have: int = clampi(m.scores[0], 0, n)
+	var size := 18.0
+	var gap := 4.0
+	var w := n * size + (n - 1) * gap
+	var x0 := roundf(320 - (w + 70) / 2.0)
+	ui._r(x0 - 6, y - 6, w + 82, size + 12, Color("#05080c", 0.88))
+	for k in n:
+		var x := x0 + k * (size + gap)
+		ui._r(x, y, size, size, ui.K)
+		ui._r(x + 1, y + 1, size - 2, size - 2, Color(ui.TEAM[0].M, 0.85) if k < have else Color("#1a2333"))
+		if k < have and _part_icon != null:
+			ui._c.draw_texture(_part_icon, Vector2(x + (size - _part_icon.get_width()) / 2.0, y + (size - _part_icon.get_height()) / 2.0))
+	ui._t("= WIN!", x0 + w + 8, y + 5, C.G, true, false)
