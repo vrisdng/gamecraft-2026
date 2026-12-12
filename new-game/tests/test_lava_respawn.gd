@@ -116,5 +116,39 @@ func _initialize() -> void:
 	check(loot.position == first and loot.zone == 2, "lava_respawn_elsewhere = false: back at its starting spot")
 	m.lava_respawn_elsewhere = true
 
+	# 5. A part a script put down outside the gold zones (the tutorial does) goes back to its own spot.
+	clear_parts(m)
+	var placed := m.LOOT.instantiate() as LobangLoot
+	var spot: Vector2 = m.arena.homes[0].get_center() + Vector2(0, -80)
+	placed.position = spot
+	placed.origin = spot
+	placed.refill_triggered = true
+	m.resources.add_child(placed)
+	placed.position = pit.get_center()
+	await physics_frame
+	await physics_frame
+	check(placed.position == spot, "a part put down outside the gold zones (tutorial) goes back to its spot")
+
+	# 6. A map with one gold zone (level 1): somewhere else in that zone.
+	m.arena.level_path = "res://levels/level_1.gd"
+	m.arena.build()
+	m._on_level_built()
+	m.start_match()
+	for p in m.players:
+		p.reset_at(m.arena.homes[p.player_number - 1].get_center())
+	var moved := 0
+	var inside := 0
+	for i in 10:
+		loot = one_part(m, 0)
+		first = loot.position
+		loot.position = (m.arena.pits[0] as Rect2).get_center()
+		await physics_frame
+		await physics_frame
+		if loot.position.distance_to(first) > 1.0:
+			moved += 1
+		if zone_of(m, loot.position) == 0:
+			inside += 1
+	check(m.arena.spawn_zones.size() == 1 and moved >= 9 and inside == 10, "one gold zone: back in it, at a new spot (%d of 10 moved)" % moved)
+
 	print("FAILURES: %d" % failures)
 	quit(failures)

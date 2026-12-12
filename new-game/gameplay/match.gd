@@ -51,7 +51,8 @@ signal struggle_ended(attacker: LobangPlayer, victim: LobangPlayer, attacker_won
 @export var lava_eruptions := true
 @export var cargo_drops := true
 ## A part that falls into a lava pit (on its own or with whoever carried it) comes back in a random gold zone other
-## than the one it first appeared in (user 12-11), not back where it started. False: back at its starting spot.
+## than the one it first appeared in (user 12-11), not back where it started (on a one-zone map: somewhere else in
+## that zone). False: back at its starting spot.
 @export var lava_respawn_elsewhere := true
 @export var clash_struggles := true
 @export var clash_gap := 18.0
@@ -776,11 +777,13 @@ func _in_any_bank(player: LobangPlayer) -> bool:
 
 
 ## Puts a lost part back: where it first appeared, or with `elsewhere` (it fell into lava) at a free spot in another
-## gold zone, picked at random, which becomes its new starting spot (the same zone on a map with only one).
+## gold zone, picked at random, which becomes its new starting spot (a new spot in the same zone on a map with only
+## one). A part that didn't come from a gold zone (one a script put down, as in the tutorial) goes back to its spot.
 func _recover_loot(loot: LobangLoot, elsewhere := false) -> void:
 	var lost_at := loot.position
 	var point := loot.origin
-	if elsewhere and not arena.spawn_zones.is_empty():
+	var zone_count := arena.spawn_zones.size()
+	if elsewhere and zone_count > 0 and arena.spawn_zones[posmod(loot.zone, zone_count)].grow(1.0).has_point(loot.origin):
 		var zone := other_zone(loot.zone)
 		var spot := _free_spot_in_zone(zone, loot)
 		if spot != Vector2.INF:
