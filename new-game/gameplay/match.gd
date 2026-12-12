@@ -44,7 +44,7 @@ signal struggle_ended(attacker: LobangPlayer, victim: LobangPlayer, attacker_won
 @export var struggle_stun := 1.0
 @export var dodge_hop := 320.0
 @export var bot_mash := Vector2(6.0, 9.5)
-## Head-on (user 12-10 "两个角色同时相撞也会角力"): a BANG goes off while the other player is still dashing out their
+## Head-on (user 12-10: "two characters ramming each other at once struggle too"): a BANG goes off while the other player is still dashing out their
 ## own BANG and the two strips meet with no wall between, or a Heavy's ram meets the other's dash: both mash it out
 ## the same way. Both BANGs have to be medium or stronger (taps keep the old CLASH: both knocked apart). Whoever wins
 ## lands their own BANG on the other (struggle_knock, struggle_stun, every part drops); a draw is the old CLASH.

@@ -1,5 +1,5 @@
 extends SceneTree
-## Art version: the penalties for hitting a wall show (user 12-09 「角色撞墙后的penalty没做出来」).
+## Art version: the penalties for hitting a wall show (user 12-09: "the penalty after hitting a wall doesn't show").
 ## Knocked into a wall: impact frames, sparks and dust, then dizzy. The big one smashing a wall: staggers (sways, dust).
 ## Run: godot --headless --fixed-fps 60 --path . --script res://tests/test_art_hits.gd
 ## Builds without those rules (no player.slammed / smash_slow_left) only check that nothing of it shows.

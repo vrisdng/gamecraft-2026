@@ -89,7 +89,7 @@ var _home_key := ""
 const REST_MAX := 500
 # Cement walls (user 12-09): a wet one that gets hit leaves a mud splash instead of rubble.
 var _splashes: Array[Dictionary] = []
-## Penalties made visible (user 12-09 「角色撞墙后的penalty没做出来」: the rules were in, the art showed nothing).
+## Penalties made visible (user 12-09: "the penalty after hitting a wall doesn't show"; the rules were in, the art showed nothing).
 ## Knocked into a wall (player.slammed): flattened against it for SLAM_SQUASH (the impact frames), sparks and dust where
 ## they hit, then dizzy with stars circling the head while the slam stun lasts.
 ## The big one smashing a wall (player.smash_slow_left): sways, squints, kicks up dust at every step, grey swirl overhead.

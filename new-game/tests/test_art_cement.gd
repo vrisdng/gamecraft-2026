@@ -1,5 +1,5 @@
 extends SceneTree
-## Art version, cement walls (user 12-09 「水泥会干」): headless checks of art/art_cement.gd wired into the skin.
+## Art version, cement walls (user 12-09: "cement dries"): headless checks of art/art_cement.gd wired into the skin.
 ## Run: godot --headless --fixed-fps 60 --path . --script res://tests/test_art_cement.gd
 ## With the cement rules in the build (a level with "cure" walls) it checks every stage; without them it checks that
 ## brick and thick walls are drawn as dry and hard cement and leave cement rubble. (Drawing itself needs a display:
