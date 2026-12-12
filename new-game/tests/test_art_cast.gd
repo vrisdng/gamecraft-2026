@@ -31,13 +31,13 @@ func _initialize() -> void:
 		check(missing.is_empty(), "%s has all %d sheets, 32x32 (missing: %s)" % [kind, anims.size() * 2, missing])
 	for kind in ["zip", "puff", "robot"]:
 		check(not skin._sheet("%s_blue_cheer" % kind).is_empty() and not skin._sheet("%s_orange_cheer" % kind).is_empty(), "%s has a cheer" % kind)
-	# v3.3 (user 12-10): the robot looked straight at the camera while ZIP and PUFF face the side; it is turned slightly
-	# right now: not mirror-symmetric, and the cyan eyes and chest light sit right of the middle (the front view's were at 15.5).
-	for team in ["blue", "orange"]:
-		for a in ["idle", "walk", "charge", "burst"]:
-			var img := _frame_image(skin, "robot_%s_%s" % [team, a], 0)
-			var eyes := _pixels(img, func(c: Color) -> bool: return c.is_equal_approx(Color8(0x80, 0xed, 0xff)) and c.a > 0.99)
-			check(not _symmetric(img) and not eyes.is_empty() and _mean_x(eyes) > 16.5, "robot %s %s turned to the right (eyes at x %.1f)" % [team, a, _mean_x(eyes) if not eyes.is_empty() else -1.0])
+	# v3.12 (user 12-12 approved the inverted-triangle robot, dave_study/robot_sprite/full_set): it is drawn front-on now,
+	# so the v3.3 "turned to the right" check is gone; its frames are drawn and the two teams differ.
+	for a in ["idle", "walk", "charge", "burst"]:
+		var blue := _frame_image(skin, "robot_blue_%s" % a, 0)
+		var orange := _frame_image(skin, "robot_orange_%s" % a, 0)
+		var solid := _pixels(blue, func(c: Color) -> bool: return c.a > 0.99)
+		check(solid.size() > 150 and blue.get_data() != orange.get_data(), "robot %s: drawn (%d px) and team coloured" % [a, solid.size()])
 	# v3.2 (user 12-10: "the character sometimes turns into another one"; same type looked different left and right in
 	# the lobby): charging, holding and ready only swell ZIP and PUFF by a few px, they don't turn into a taller box.
 	for kind in ["zip", "puff"]:

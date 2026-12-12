@@ -26,8 +26,8 @@ func _initialize() -> void:
 		quit(1)
 		return
 	var s: AudioStream = music.stream
-	check(s is AudioStreamOggVorbis and s.loop, "the theme is the ogg and loops")
-	check(absf(s.get_length() - 60.0) < 0.2, "the theme is the 60 s A2 loop (%.2f s)" % s.get_length())
+	check(s is AudioStreamOggVorbis and s.loop, "the music is the ogg and loops")
+	check(absf(s.get_length() - 73.07) < 0.3, "the music is the Tatamusic track (user 12-12, %.2f s)" % s.get_length())
 	check(music.playing and ui.screen == ui.Screen.MAIN, "it plays on the main menu")
 	check(music.bus == "Music", "it is on the Music bus")
 	var bus := AudioServer.get_bus_index("Music")

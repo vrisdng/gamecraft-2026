@@ -197,6 +197,7 @@ func _process(delta: float) -> void:
 		return
 	_clock += delta
 	_lock = maxf(0.0, _lock - delta)
+	_pick_music()
 	if not get_tree().paused:
 		_step_cine(delta / maxf(0.0001, Engine.time_scale))
 		m.camera.offset *= [1.0, 0.35, 0.0][_cfg.shake]
@@ -961,12 +962,20 @@ func _make_buses() -> void:
 			speaker.bus = "SFX"
 
 
-## Theme music (user 12-08 picked the relaxed A2 loop from the theme thread; 12-10 "the background music isn't in").
-## Plays from the main menu on, through matches, pause and results, on the Music bus so the MUSIC setting sets its
-## volume. The ogg is imported with loop on and the track's tail is folded into its head, so the seam is silent.
-## If a Music autoload (the theme thread's audio/music.gd) is in the project, that one plays and only moves to the bus.
-const MUSIC := "res://audio/theme.ogg"
-const MUSIC_DB := -9.0
+## Background music (user 12-12): two tracks. Matches (and their pause screen) play the battle track by Tatamusic; the
+## menus, fighter select, settings and results play the menu track by Mykola Sosin (Pixabay). Both are credited on the
+## main menu and in SETTINGS. One player swaps between them when the screen changes (each starts from the top); if
+## the menu track is missing, the battle track plays everywhere. On the Music bus, so the MUSIC setting sets the
+## volume; they loop. The opening film keeps the music off while it plays (art_intro.gd). The battle track is about
+## 3.5 dB louder than the old theme, so it sits that much lower. If a Music autoload (audio/music.gd) is in the
+## project, that one plays and only moves to the bus.
+const MUSIC := "res://audio/bgm_tatamusic.ogg"
+const MENU_MUSIC := "res://audio/bgm_menu_mykola_sosin.ogg"
+const MUSIC_CREDITS := ["MUSIC BY MYKOLA SOSIN FROM PIXABAY", "BATTLE MUSIC: TATAMUSIC"]
+const MUSIC_DB := -12.5
+const MENU_MUSIC_DB := -12.5
+var _tracks := {}
+var _track := ""
 var music: AudioStreamPlayer
 
 
@@ -976,19 +985,36 @@ func _start_music() -> void:
 		music = auto.player
 		music.bus = "Music"
 		return
-	if not ResourceLoader.exists(MUSIC):
+	for e in [["battle", MUSIC, MUSIC_DB], ["menu", MENU_MUSIC, MENU_MUSIC_DB]]:
+		if ResourceLoader.exists(e[1]):
+			var stream: AudioStream = (load(e[1]) as AudioStream).duplicate()
+			if stream is AudioStreamOggVorbis:
+				stream.loop = true
+				stream.loop_offset = 0.0
+			_tracks[e[0]] = [stream, e[2]]
+	if _tracks.is_empty():
 		return
-	var stream: AudioStream = (load(MUSIC) as AudioStream).duplicate()
-	if stream is AudioStreamOggVorbis:
-		stream.loop = true
-		stream.loop_offset = 0.0
 	music = AudioStreamPlayer.new()
 	music.name = "ThemeMusic"
-	music.stream = stream
-	music.volume_db = MUSIC_DB
 	music.bus = "Music"
 	music.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(music)
+	_play_track("menu" if _tracks.has("menu") else "battle")
+
+
+## Battle music in a match and its pause screen, menu music everywhere else (not while a film holds the music off).
+func _pick_music() -> void:
+	if music == null or _tracks.size() < 2 or screen == Screen.INTRO or music.stream_paused:
+		return
+	var want := "battle" if screen == Screen.PLAY or screen == Screen.PAUSE else "menu"
+	if want != _track:
+		_play_track(want)
+
+
+func _play_track(name: String) -> void:
+	_track = name
+	music.stream = _tracks[name][0]
+	music.volume_db = _tracks[name][1]
 	music.play()
 
 
@@ -1402,37 +1428,114 @@ func _anim(fps: float, n: int, offset := 0.0) -> int:
 
 # ---------------------------------------------------------------- main menu
 
+## 12-12 main menu, direction B "orbit" (the user picked it from three animated previews): the three ships
+## cruise over the planet while parts drift by (art/ui/menu_orbit.png, 60 baked frames of 320x180, drawn 2x),
+## LOBANG! with a glint, and the menu on a see-through hologram console with scanlines.
+const ORBIT_FPS := 11.0
+const ORBIT_N := 60
+const ORBIT_COLS := 10
+const LOGO_GLINT_N := 16
+const LOGO_GLINT_EVERY := 4.0    # seconds between glints across the logo
+const HOLO := {"edge": Color("#80edff"), "fill": Color(0.04, 0.13, 0.2, 0.62), "scan": Color(0.5, 0.93, 1.0, 0.055),
+	"sweep": Color(0.78, 0.98, 1.0, 0.22), "sel": Color(0.5, 0.93, 1.0, 0.36), "sub": Color("#4f8aa0"), "subon": Color("#cfeff7")}
+var _menu_sel := ""
+var _menu_sel_at := 0.0
+
+
 func _draw_main() -> void:
-	_pic("menu_bg", 0, 0)
-	var t := _title("lobang", 34, 48, 4, "left")
-	_t("GRAB THE PARTS. BANG YOUR MATE. BUILD YOUR ROCKET.", 36, 48 + t.y + 6, C.mut)
+	var orb := _img("menu_orbit")
+	if orb != null:
+		var f := int(_clock * ORBIT_FPS) % ORBIT_N
+		_c.draw_texture_rect_region(orb, Rect2(0, 0, 640, 360), Rect2((f % ORBIT_COLS) * 320, (f / ORBIT_COLS) * 180, 320, 180))
+	else:
+		_pic("menu_bg", 0, 0)
+	_r(0, 0, 640, 14, Color.BLACK)                     # cinematic bars
+	_r(0, 336, 640, 24, Color.BLACK)
+	# Title with a white glint sweeping across every few seconds.
+	var logo := _img("menu_logo")
+	var lx := 170.0 - (logo.get_width() / 2.0 if logo != null else 0.0)
+	var ly := 36.0 + roundf(sin(_clock * 1.6))
+	_pic("menu_logo", lx, ly)
+	var glint := _img("menu_logo_glint")
+	if glint != null and logo != null:
+		var gi := int(fmod(_clock, LOGO_GLINT_EVERY) * 30.0)
+		if gi < LOGO_GLINT_N:
+			var lw := logo.get_width()
+			_c.draw_texture_rect_region(glint, Rect2(roundf(lx), ly, lw, logo.get_height()), Rect2(gi * lw, 0, lw, logo.get_height()))
+	_tc("A SPACE SCRAMBLE FOR 2", 170, 94, HOLO.edge)
+	# The hologram console.
+	var hx := 40.0
+	var hy := 112.0
+	var hw := 244.0
+	var hh := 206.0
+	_r(hx, hy, hw, hh, HOLO.fill)
+	for y in range(int(hy), int(hy + hh), 2):
+		_r(hx, y, hw, 1, HOLO.scan)
+	_r(hx + 1, hy + fmod(_clock * 33.0, hh), hw - 2, 1, HOLO.sweep)
+	var ec: Color = HOLO.edge
+	ec.a = 0.75 + 0.15 * sin(_clock * 3.0)
+	_r(hx, hy, hw, 1, ec)
+	_r(hx, hy + hh - 1, hw, 1, ec)
+	_r(hx, hy, 1, hh, ec)
+	_r(hx + hw - 1, hy, 1, hh, ec)
+	for cx in [hx, hx + hw - 1]:
+		for cy in [hy, hy + hh - 1]:
+			_r(cx - 2, cy - 2, 5, 5, HOLO.edge)
+	if not _focus.has(Screen.MAIN):
+		_focus[Screen.MAIN] = "local"
+	if _focus[Screen.MAIN] != _menu_sel:
+		_menu_sel = _focus[Screen.MAIN]
+		_menu_sel_at = _clock
 	var bots: bool = m.ui.bot_ready
 	var modes := [["tutorial", "TUTORIAL", "LEARN TO PLAY · 2 PLAYERS", true], ["local", "LOCAL 2P", "ONE KEYBOARD", true], ["bot", "VS BOT", "YOU + MOUSE AIM", bots], ["botbot", "BOT VS BOT", "WATCH TWO BOTS", bots], ["online", "ONLINE 1V1", "ROOM CODE", m.online.menu != null]]
 	for i in modes.size():
 		var md: Array = modes[i]
-		var icon: String = "icon_local" if md[0] == "tutorial" else "icon_" + md[0]
-		_button(md[0], 36, 122 + i * 25, 226, 22, md[1], {"align": "left", "icon": icon, "sub": md[2], "on": md[3]})
-	# Small buttons, two a row; one left over takes the whole row.
+		_holo_item(md[0], hx + 10, hy + 8 + i * 25, hw - 20, 22, md[1], md[2], md[3], true)
 	var small := ["howto", "settings", "intro"] if OS.has_feature("web") else ["howto", "settings", "intro", "quit"]
 	var labels := {"howto": "HOW TO PLAY", "settings": "SETTINGS", "intro": "REPLAY INTRO", "quit": "QUIT"}
+	_r(hx + 10, hy + 139, hw - 20, 1, Color(0.5, 0.93, 1.0, 0.3))
 	for i in small.size():
 		var alone: bool = i % 2 == 0 and i == small.size() - 1
-		var sw := 226.0 if alone else 111.0
-		_button(small[i], 36 + (i % 2) * 115, 248 + (i / 2) * 23, sw, 20, labels[small[i]], {"big": false, "color": C.txt if not _focused(small[i]) else C.G})
-	if not _focus.has(Screen.MAIN):
-		_focus[Screen.MAIN] = "local"
-	# Right: the stage you play first.
-	var wx := 290.0
-	var wy := 34.0
-	_panel(wx - 6, wy - 6, 336, 274, Color("#0b1019"))
-	_pic("attract", wx, wy)
-	for y in range(int(wy), int(wy) + 262, 2):
-		_r(wx, y, 324, 1, Color(0, 0, 0, 0.12))
-	_r(wx, wy, 324, 1, Color(1, 1, 1, 0.12))
-	var label := "STAGE 1 · %s" % _level_name()
-	_r(wx + 6, wy + 6, _tw(label, false) + 10, 11, Color("#05080c", 0.85))
-	_t(label, wx + 11, wy + 9, C.ink, false, false)
-	_footer([[["W", "S", "/", "↑", "↓"], "MOVE"], [["E", "/", "ENTER"], "/ CLICK  SELECT"]], [[["F11"], "FULL SCREEN"]])
+		var sw := hw - 20 if alone else (hw - 24) / 2.0
+		_holo_item(small[i], hx + 10 + (i % 2) * (sw + 4), hy + 146 + (i / 2) * 25, sw, 20, labels[small[i]], "", true, false)
+	# Footer: keys left, music credit right (with a bobbing note).
+	_hints(14, 344, [[["W", "S", "/", "↑", "↓"], "MOVE"], [["E", "/", "ENTER"], "/ CLICK  SELECT"]], false, C.s)
+	var cw := 0
+	for line in MUSIC_CREDITS:
+		cw = maxi(cw, _tw(line, false))
+	var nx := 640.0 - 12 - cw - 10
+	var ny := 342.0 + (1.0 if int(_clock * 3.0) % 2 == 0 else 0.0)
+	_r(nx + 3, ny, 1, 6, C.G)
+	_r(nx + 4, ny, 2, 1, C.G)
+	_r(nx + 1, ny + 4, 3, 3, C.G)
+	for i in MUSIC_CREDITS.size():
+		_tr(MUSIC_CREDITS[i], 628, 341 + i * 8, C.s, false, false)
+
+
+## One line of the hologram console: big = label over a small sub line; the focused one gets a growing light bar.
+func _holo_item(id: String, x: float, y: float, w: float, h: float, label: String, sub: String, on: bool, big: bool) -> void:
+	var focus := on and _focused(id)
+	var hov := on and Rect2(x, y, w, h).has_point(_mouse)
+	if focus:
+		var k := clampf((_clock - _menu_sel_at) / 0.18, 0.0, 1.0)
+		var bw := roundf(w * (0.25 + 0.75 * (1.0 - pow(1.0 - k, 3.0))))
+		_r(x, y, bw, h, HOLO.sel)
+		_r(x, y, 2, h, C.w)
+		var ax := x + w - 9 - (1.0 if int(_clock * 4.0) % 2 == 0 else 0.0)
+		_t("◀", ax, y + floorf((h - 7) / 2.0), C.w, true, false)
+	elif hov:
+		_r(x, y, w, h, Color(0.5, 0.93, 1.0, 0.14))
+	elif not big:
+		_r(x, y, w, h, Color(0.5, 0.93, 1.0, 0.06))
+	var lc: Color = C.w if focus else (HOLO.edge if on else Color(0.5, 0.93, 1.0, 0.3))
+	if big:
+		_t(label, x + 10, y + 3, lc, true, false)
+		_t(sub, x + 10, y + 13, HOLO.subon if focus else (HOLO.sub if on else Color(0.31, 0.54, 0.63, 0.4)), false, false)
+	else:
+		_tc(label, x + w / 2.0, y + floorf((h - 5) / 2.0), lc, false, false)
+	_hit(id, Rect2(x - 1, y - 1, w + 2, h + 2), on)
+	if not _order.has(id) and on:
+		_order.append(id)
 
 
 # ---------------------------------------------------------------- fighter select
@@ -2159,6 +2262,7 @@ func _draw_settings() -> void:
 		_segbar(bx, e[0] + 7, 120, 9, v, C.G if f else C.s, 10)
 		for k in 11:
 			_hit("%s:%.1f" % [e[1], k / 10.0], Rect2(bx - 6 + k * 12, e[0] + 3, 12, 16))
+	_tr(MUSIC_CREDITS[0] + " · " + MUSIC_CREDITS[1], r0, 104, C.dim, false, false)
 	sect.call(114, "SCREEN")
 	var tog := func(y: float, id: String, opts: Array, sel: int) -> float:
 		var tw := 2
@@ -2178,9 +2282,9 @@ func _draw_settings() -> void:
 	_t("KEY LAYOUT", x + 16, 224, C.ink)
 	_tr("VIEW ONLY FOR THE JAM", r0, 224, C.dim, false, false)
 	_t("P1", x + 16, 246, TEAM[0].M)
-	_hints(x + 36, 244, [[["W", "A", "S", "D"], "MOVE"], [["E"], "BANG"]], true, C.mut, 6)
+	_hints(x + 36, 244, [[["W", "A", "S", "D"], "MOVE"], [["E"], "BANG"], [["R"], "ITEM / SHOP"]], true, C.mut, 6)
 	_t("P2", x + 16, 266, TEAM[1].M)
-	_hints(x + 36, 264, [[["↑", "←", "↓", "→"], "MOVE"], [["1"], "BANG"]], true, C.mut, 6)
+	_hints(x + 36, 264, [[["↑", "←", "↓", "→"], "MOVE"], [["1"], "BANG"], [["2"], "ITEM / SHOP"]], true, C.mut, 6)
 	_footer([[["W", "S", "/", "↑", "↓"], "ROW"], [["A", "D", "/", "←", "→"], "CHANGE VALUE"]], [[["ESC"], "BACK"]])
 
 
@@ -2195,19 +2299,23 @@ const ITEM_SHEETS := [["item_shoes", "SHOES", "6 S OF EXTRA SPEED."], ["item_mag
 
 
 func _howto_pages() -> int:
-	return 3 if CHEAT_SHEET else 2
+	return 4 if CHEAT_SHEET else 3
 
 
 func _draw_howto() -> void:
 	if _back_to == Screen.PAUSE:
 		_dim(1.0)
-	if _page >= 2:
+	var last := _howto_pages() - 1
+	if _page == last:
+		_draw_shop_page()
+	elif _page >= 2:
 		_draw_cheat_sheet()
 	else:
 		_pic("howto1" if _page == 0 else "howto2", 0, 0)
-		if CHEAT_SHEET:
-			# The baked pages say "PAGE n / 2": the badge is redrawn for three pages.
-			var label := "PAGE %d / 3" % (_page + 1)
+		_howto_fixes(_page)
+		if true:
+			# The baked pages say "PAGE n / 2": the badge is redrawn for all the pages.
+			var label := "PAGE %d / %d" % [_page + 1, last + 1]
 			var w := _tw(label, false) + 10
 			_r(560, 7, 70, 13, C.bar)
 			_r(628 - w, 8, w, 11, K)
@@ -2220,9 +2328,100 @@ func _draw_howto() -> void:
 		_t("← BACK", 12, 10, C.ink)
 
 
+## v3.12 (user 12-12 "update how to play as well"): what changed since the first two pages were baked, drawn over them.
+## Page 1: the new keys (no cancel; R / 2 / right click is the item and shop key), digging, the 5-part rocket.
+## Page 2: the robot's wall layers (tap 1, full 2, PERFECT 3) and its new look.
+func _howto_fixes(page: int) -> void:
+	if page == 0:
+		var texts := {0: "WALK OVER PARTS. CARRY UP TO 3. MORE PARTS = SLOWER. A BURIED PART: TAP BANG TO DIG IT OUT.",
+			1: "STEP INTO YOUR OWN BASE: EACH PART BUILDS YOUR ROCKET. 5 PARTS AND IT LIFTS OFF: YOU WIN."}
+		for k in texts:
+			var x := 19.0 + float(k) * 156.0
+			_r(x, 162, 138, 44, C.card)
+			_para(texts[k], x + 1, 166, 136, C.ink)
+		var pads := [
+			["P1", TEAM[0].M, [[["W", "A", "S", "D"], "MOVE"]], [[["E"], "BANG"], [["R"], "ITEM / SHOP"]]],
+			["P2", TEAM[1].M, [[["↑", "←", "↓", "→"], "MOVE"]], [[["1"], "BANG"], [["2"], "ITEM / SHOP"]]],
+			["VS BOT", C.G, [[["W", "A", "S", "D"], "MOVE"], [["MOUSE"], "AIM"]], [[["CLICK"], "BANG"], [["RIGHT CLICK"], "SHOP"]]],
+		]
+		for i in 3:
+			var x := 13.0 + i * 208
+			_panel(x, 221, 198, 58, C.panel)
+			_t(pads[i][0], x + 8, 229, pads[i][1], true, false)
+			_hints(x + 8, 242, pads[i][2], true, C.mut, 8)
+			_hints(x + 8, 259, pads[i][3], true, C.mut, 8)
+	else:
+		_r(299, 57, 119, 34, C.card)
+		_para("SHATTERS GLASS IN ONE HIT. THICK WALLS: A TAP TAKES 1 LAYER, FULL OR PERFECT 2.", 299, 59, 118, C.ink)
+		_r(507, 57, 119, 34, C.card)
+		_para("SLOW, CARRIES WELL, HITS HARDEST. THICK WALLS: TAP 1 LAYER, FULL 2, PERFECT ALL 3.", 507, 59, 118, C.ink)
+		_r(437, 45, 62, 62, Color("#0d141f"))
+		_person(LobangCharacters.Kind.HEAVY, 0, "idle", _anim(3.0, 2), 468, 104, false, 2.0, true)
+		_r(93, 241, 114, 28, C.card)
+		_para("A TAP TAKES A LAYER, A FULL BANG 2. THE ROBOT'S PERFECT TAKES ALL 3.", 93, 243, 112, C.ink)
+
+
+## The last page (user 12-12): the two modes and the shop, every crew's three items with their price in parts.
+const SHOP_PAGE := [
+	[LobangCharacters.Kind.AGILE, "ZIP", [
+		["ENERGY DOME", "SHUTS THEIR BASE FOR 10 S: NOTHING CAN BE DELIVERED, THEY BOUNCE OFF."],
+		["POWER CORE", "ZIP HITS LIKE THE ROBOT (WALLS 1/2/3 LAYERS) UNTIL ZIP FALLS IN LAVA."],
+		["REMOTE", "A SIGNAL CHASES THEM: ALL THEIR PARTS DROP, THEIR KEYS FLIP FOR 2 S."]]],
+	[LobangCharacters.Kind.BALANCED, "PUFF", [
+		["HOMING MISSILE", "2 SHOTS, 5 S APART. IT FLIES AT THEM: BANG IT AWAY AS IT COMES. HIT = 10 S LIMP."],
+		["JETPACK", "3 HOPS: PRESS THE ITEM KEY TO HOP OVER LAVA. GONE IF YOU FALL IN."],
+		["EXO MECH", "BANG THROWS THE CLAW. A CATCH PUNCHES THEM ROUND THE PLANET. 6 DENTS WRECK IT."]]],
+	[LobangCharacters.Kind.HEAVY, "ROBOT", [
+		["BOMB", "THROWN AHEAD, GOES OFF 1 S AFTER IT LANDS. NO BANG STOPS IT: RUN OUT OF THE RING."],
+		["MAGNET", "PULLS LOOSE PARTS TO YOU, AND ONE OFF THEIR BACK IF CLOSE, EVEN OVER LAVA."],
+		["ORBITAL STRIKE", "12 BEAMS FOLLOW THEM FOR ABOUT 10 S. KEEP RUNNING. THE LAST ONE NEVER MISSES."]]],
+]
+
+
+func _draw_shop_page() -> void:
+	_r(0, 0, 640, 360, C.bg)
+	_header("HOW TO PLAY", "PAGE %d / %d" % [_howto_pages(), _howto_pages()])
+	# Modes and how to buy.
+	_panel(14, 34, 612, 84, C.panel, C.line, C.line2)
+	_t("TWO MODES", 22, 41, C.G)
+	_para("CLASSIC: THE PLAIN GAME. SHOP: TRADE THE PARTS YOU CARRY FOR YOUR CREW'S GEAR. PICK THE MODE ON THE FIGHTER SCREEN (TAB).", 22, 54, 196, C.ink, true, 10)
+	_r(226, 40, 1, 72, C.line)
+	_t("HOW TO BUY", 234, 41, C.G)
+	var steps := [
+		[[["R"], ""], [["2"], ""], [["RIGHT CLICK"], "OPENS THE SHOP WHILE YOU CARRY PARTS"]],
+		[[["W", "S"], "PICK"], [["R"], "BUY: 1, 2 OR 3 PARTS"]],
+	]
+	_hints(234, 54, steps[0], false, C.mut, 4)
+	_hints(234, 66, steps[1], false, C.mut, 6)
+	_para("STAND STILL WHILE THE BAR FILLS (1.5 / 2.4 / 3.6 S): A HIT BREAKS IT. THEN THE GEAR DROPS IN AND THE ITEM KEY USES IT. FALL IN LAVA AND IT'S GONE. SPENT PARTS COME BACK TO THE MAP.", 234, 80, 384, C.txt, true, 10)
+	# The nine items.
+	for c in 3:
+		var crew: Array = SHOP_PAGE[c]
+		var x := 14.0 + c * 206
+		var y := 124.0
+		_panel(x, y, 198, 207, C.panel, C.line, C.line2)
+		_r(x + 6, y + 6, 30, 30, Color("#0d141f"))
+		var kind: int = crew[0]
+		var sc := 1.0
+		_person(kind, c % 2, "idle", _anim(3.0, 2), x + 21, y + 33, false, sc, false)
+		_t(crew[1], x + 42, y + 9, C.G)
+		_t(String(LobangCharacters.DATA[kind].name), x + 42, y + 22, C.mut, false, false)
+		for k in 3:
+			var item: Array = crew[2][k]
+			var iy := y + 44 + k * 54
+			_r(x + 6, iy - 4, 186, 1, C.line)
+			for pip in k + 1:
+				var px := x + 8 + pip * 7
+				_r(px, iy + 1, 5, 5, K)
+				_r(px + 1, iy + 2, 3, 3, C.G)
+			_t(item[0], x + 32, iy, C.ink)
+			_para(item[1], x + 8, iy + 13, 182, C.txt, true, 10)
+	_footer([[["A", "D", "/", "←", "→"], "PAGE"], [["ESC"], "BACK"]])
+
+
 func _draw_cheat_sheet() -> void:
 	_r(0, 0, 640, 360, C.bg)
-	_header("HOW TO PLAY", "PAGE 3 / 3")
+	_header("HOW TO PLAY", "PAGE 3 / %d" % _howto_pages())
 	var cards := [
 		["1 · BANG", "HIT SOMEONE CARRYING PARTS: THE PARTS FLY OFF. THE ONE YOU HIT CAN'T GRAB THEM FOR 1 S."],
 		["2 · EDGE MASH", "ONLY YOU ATTACK. YOUR STRIPED EDGE BRUSHES THEM: MASH BANG! WIN = BIG HIT. LOSE = THEY DODGE."],

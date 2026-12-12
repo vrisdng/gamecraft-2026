@@ -585,6 +585,7 @@ func _missile_lands(missile: Dictionary, target: LobangPlayer) -> void:
 		m._visual_blast(missile.pos, 26.0, Color("#ffcd53"), "BOOM!")
 		return
 	var dir: Vector2 = (missile.vel as Vector2).normalized()
+	target.knocked_by = owner
 	target.receive_bang(dir * MISSILE_KNOCK, MISSILE_STUN, true)
 	m._drop_inventory(target, Vector2.ZERO, false, 0, true, owner)
 	target.hurt_left = HURT_TIME
@@ -835,6 +836,7 @@ func _strike(point: Vector2, owner: LobangPlayer, final := false) -> void:
 		var dir := point.direction_to(player.position)
 		if dir == Vector2.ZERO:
 			dir = Vector2.from_angle(randf() * TAU)
+		player.knocked_by = owner if player != owner else null
 		player.receive_bang(dir * STRIKE_KNOCK, STRIKE_FINAL_STUN if final else STRIKE_STUN, true)
 		m._drop_inventory(player, Vector2.ZERO, false, 0, true, owner if player != owner else null)
 		m.player_hurt.emit(player, "strike")

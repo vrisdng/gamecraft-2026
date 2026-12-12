@@ -108,3 +108,7 @@ The server binds to loopback only. Set `LOBANG_PORT` to override port 8080.
 For Web play from an HTTPS page, put a TLS reverse proxy such as Caddy on
 the same Droplet and forward the public WebSocket endpoint to
 `127.0.0.1:8080`. The room form defaults to `wss://168-144-242-215.sslip.io/`.
+
+## Credits
+
+Music: Tatamusic (the background track, `audio/bgm_tatamusic.ogg`). Check the track's license before any public release.

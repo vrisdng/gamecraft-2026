@@ -1,7 +1,7 @@
 extends SceneTree
 ## The tutorial (art/art_tutorial.gd), played through end to end with queued inputs: walk to the spots, tap the glass,
 ## PERFECT the thick wall, carry a part home, knock the training robot's part loose, a head-on clash and its mash,
-## a cargo pod's item, the final 3-part match, and back to the menu with the old map and fighters.
+## a cargo pod's item, the final 5-part match, and back to the menu with the old map and fighters.
 ## Run: godot --headless --path . --script tests/test_tutorial.gd   (add `-- <dir>` with a display to save screenshots)
 
 var failures := 0
@@ -225,7 +225,7 @@ func _initialize() -> void:
 	check(barrel_went, "the demo sets the barrel off")
 	check(P[0].kind == LobangCharacters.Kind.BALANCED and P[1].kind == LobangCharacters.Kind.BALANCED, "back to the balanced character for practice")
 	check(tut.split != null, "wall practice is split screen")
-	check(tut._chip_text(0, tut.STEPS[3]) == "WALLS 0/7", "the chip counts the stations (0/7)")
+	check(tut._chip_text(0, tut.STEPS[3]) == "WALLS 0/6", "the chip counts the stations (0/6)")
 	check(m.arena.corner_doors.size() == 2 and m.arena.barrels.size() == 2, "a door and a barrel in each lane")
 	for p in P:
 		p.is_bot = true
@@ -242,23 +242,42 @@ func _initialize() -> void:
 			await bang_both(mode, 1.0 if mode == "full" else 0.5)
 		await frames(20)
 		check(tut.tour[0].has(st[0]) and tut.tour[1].has(st[0]), "a BANG at the %s station ticks it for both" % st[0])
-	var dropped := false
+	# the items part (user 12-12): four pods land around each player, each one holds a different item
+	check(tut.done == [false, false], "the walls alone don't pass the lesson any more")
+	var landed := false
 	for k in 600:
-		var c0 = tut.tour_crate[0]
-		var c1 = tut.tour_crate[1]
-		if c0 != null and is_instance_valid(c0) and c0.alive and c1 != null and is_instance_valid(c1) and c1.alive:
-			dropped = true
+		if tut.pods.size() >= 8:
+			landed = true
 			break
 		await physics_frame
-	check(dropped, "an airdrop crate comes down in each lane")
-	var cstand: Array = tut.TOUR_STAND["crate"]
-	place(P[0], cstand[0], cstand[1])
-	place(P[1], turned(cstand[0]), -cstand[1])
-	await frames(70)
-	await shot("4_walls_crate")
-	await bang_both("half", 0.5)
-	await frames(20)
-	check(tut.tour[0].has("crate") and tut.tour[1].has("crate"), "smashing the airdrop crate ticks the last station")
+	check(landed, "four airdrops land around each player")
+	check(P[0].stun_left <= 0.0 and P[1].stun_left <= 0.0, "the pods don't land on the players")
+	check(String(tut._checklist(0, tut.STEPS[3])[0][0]) == "GET THE SPEED SHOES", "the to-do list turns into the four items")
+	await shot("4_walls_pods")
+	var kinds_seen := {}
+	for d in tut.pods.duplicate():
+		var k: int = d.team
+		var c: Vector2 = d.at
+		var q: Vector2 = c if k == 0 else turned(c)
+		var centre: Vector2 = q - tut.POD_SPOTS[tut.POD_KINDS.find(d.kind)]   # every pod is hit from the middle
+		var stand: Vector2 = centre if k == 0 else turned(centre)
+		var face: Vector2 = (c - stand).normalized()
+		place(P[k], stand, face)
+		await frames(6)
+		P[k].bot_press(&"charge")
+		await frames(30)
+		P[k].bot_press(&"release")
+		await frames(40)
+		for it in m.items.get_children():
+			if not it.is_queued_for_deletion() and it.position.distance_to(c) < 30.0:
+				kinds_seen[[k, it.kind]] = true
+				check(it.kind == d.kind, "pod %d drops its own item" % d.kind)
+				P[k].reset_at(it.position)
+				await frames(6)
+		if k == 0 and d.kind == LobangItem.Kind.SHOES:
+			check(not tut.card[0].is_empty() and tut.card[0].kind == LobangItem.Kind.SHOES, "picking one up shows its card")
+			await shot("4_walls_item_card")
+	check(tut.got[0].size() == 4 and tut.got[1].size() == 4, "each player has picked up all four items")
 	check(await wait_step(4), "all seven stations done: lesson 5 (the crews) starts")
 
 	# ---- lesson 5 (the three crews): the demo, then BANG once as each on the pads
@@ -326,17 +345,25 @@ func _initialize() -> void:
 
 	# ---- 6 the showdown demo (user 12-11: a western standoff): a head-on clash blue wins, then an edge graze orange dodges
 	check(tut.demo_on and tut.demo_name == "showdown", "lesson 7 opens with the showdown demo")
+	check(tut.cg_t >= 0.0, "it opens on the CG shots")
+	var cg_end := -1
+	var met_at := -1
 	var mashes: Array = []
 	var saw_close := false
 	var on_end := func(a: LobangPlayer, _b: LobangPlayer, won: bool): mashes.append([m.struggle_last.get("clash", false), a.player_number, won])
 	m.struggle_ended.connect(on_end)
-	for i in 60 * 30:
+	for i in 60 * 45:
 		await physics_frame
+		if tut.demo_on and tut.cg_t < 0.0 and cg_end < 0:
+			cg_end = i
+		if met_at < 0 and not m.struggle.is_empty():
+			met_at = i
 		if tut.demo_on and tut._cam_zoom > 4.0:
 			saw_close = true
 		if not tut.demo_on:
 			break
 	m.struggle_ended.disconnect(on_end)
+	check(cg_end > 0 and met_at > 0 and absi(cg_end - met_at) <= 20, "the CG ends on the game at the moment the mash begins (%d, %d)" % [cg_end, met_at])
 	check(saw_close, "the standoff cuts to close-ups")
 	check(mashes.size() == 2, "the demo shows two mashes (%d)" % mashes.size())
 	if mashes.size() == 2:
@@ -367,55 +394,70 @@ func _initialize() -> void:
 	check(tut.done == [true, true], "blue wins the mash: both chips tick")
 	for p in P:
 		p.is_bot = true
-	check(await wait_step(7, 600), "the hazards step starts")
 
-	# ---- 7 cargo pods and lava
-	check(m.cargo_drops and m.lava_eruptions, "pods and lava are on")
-	for i in 240:
-		if m.hazards.pods.size() >= 2:
-			break
+	check(await wait_step(7, 600), "the hazards lesson starts")
+
+	# ---- 7 hazards (user 12-12: lava pits, eruptions, conveyor belts): the demo, then three tasks each
+	check(tut.demo_on and tut.demo_name == "hazards" and m.arena.level_path == tut.LEVEL_HAZ, "it opens with its demo on the hazards ground")
+	check(m.arena.pits.size() == 2 and m.arena.strips.size() == 2, "a lava pit and a belt in each lane")
+	var fell_in := false
+	var erupted := false
+	var burnt := [false]
+	var on_hurt := func(_p, cause: String):
+		if cause == "lava":
+			burnt[0] = true
+	m.player_hurt.connect(on_hurt)
+	for i in 60 * 40:
 		await physics_frame
-	check(m.hazards.pods.size() >= 1, "pods come down")
-	for i in 260:
-		if m.hazards.eruptions.size() >= 2:
+		if tut.demo_on and tut.demo_i <= 1 and P[0].position.x < 300.0:
+			fell_in = true
+		if not m.hazards.eruptions.is_empty():
+			erupted = true
+		if not tut.demo_on:
 			break
-		await physics_frame
-	check(m.hazards.eruptions.size() >= 2, "both lava pits erupt, not just one")
+	m.player_hurt.disconnect(on_hurt)
+	check(fell_in, "in the demo blue falls in the pit and wakes up at home")
+	check(erupted, "the pit erupts in the demo")
+	check(burnt[0], "and a blob of lava hits blue")
+	check(not tut.demo_on and tut.split != null, "then the practice, split screen")
+	check(tut._chip_text(0, tut.STEPS[7]) == "HAZARDS 0/3", "the chip counts three tasks")
+	for p in P:
+		p.is_bot = true
+		p.bot_move = Vector2.ZERO
+	var belt_y: float = tut.HAZ_BELT.get_center().y
+	place(P[0], Vector2(1150, belt_y), Vector2.LEFT)
+	place(P[1], turned(Vector2(1150, belt_y)), Vector2.RIGHT)
+	P[0].bot_move = Vector2.LEFT
+	P[1].bot_move = Vector2.RIGHT
+	await frames(150)
+	P[0].bot_move = Vector2.ZERO
+	P[1].bot_move = Vector2.ZERO
+	check(tut.haz[0].has("belt") and tut.haz[1].has("belt"), "running with the belt ticks it")
 	await shot("7_hazards")
 	for k in 2:
-		for tries in 3:
-			if tut.done[k]:
-				break
-			var pod = null
-			for w in m.hazards.pods:
-				if is_instance_valid(w) and w.alive:
-					pod = w
-					break
-			if pod == null:
-				await frames(120)
-				continue
-			var c: Vector2 = pod.center()
-			# Come at the pod from a side with open floor: a pod can land against a wall (it did on the left, 12-12),
-			# and a player placed inside that wall is pushed out away from the pod.
-			for side: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
-				place(P[k], c + side * 60.0, -side)
-				await frames(3)
-				if P[k].position.distance_to(c + side * 60.0) < 4.0:
-					break
-			P[k].bot_press(&"charge")
-			await frames(int(P[k].full_charge_time * 60) + 4)
-			P[k].bot_press(&"release")
-			await frames(30)
-			for it in m.items.get_children():
-				P[k].reset_at(it.position)
-				await frames(4)
-				break
-	check(tut.done == [true, true], "smashing a pod and taking its item ticks each chip")
-	check(await wait_step(8, 300), "the real match starts")
+		var part_at: Vector2 = tut.HAZ_PART if k == 0 else turned(tut.HAZ_PART)
+		P[k].reset_at(part_at)
+		await frames(20)
+		check(not P[k].inventory.is_empty(), "the part is there to pick up")
+		P[k].position = m.arena.homes[k].get_center()
+		await frames(20)
+	check(tut.haz[0].has("home") and tut.haz[1].has("home"), "carrying the part home ticks it")
+	# both wait at home: the pits rumble, erupt, and nobody is hit
+	var went := false
+	for i in 60 * 25:
+		await physics_frame
+		if not m.hazards.eruptions.is_empty():
+			went = true
+		if tut.haz[0].has("dodge") and tut.haz[1].has("dodge"):
+			break
+	check(went, "both pits erupt during the practice")
+	check(tut.haz[0].has("dodge") and tut.haz[1].has("dodge"), "coming through an eruption unhurt ticks it")
+	check(await wait_step(8, 600), "the real match starts")
+	check(m.cargo_drops and m.lava_eruptions, "pods and lava are on in the match")
 
 	# ---- 8 the real match
-	check(m.target_score == 3 and m.scores == [0, 0], "the final match is a fresh 3-part rocket")
-	m.scores[0] = 2
+	check(m.target_score == 5 and m.scores == [0, 0], "the final match is a fresh 5-part rocket")
+	m.scores[0] = 4
 	var loot = load("res://gameplay/loot.tscn").instantiate()
 	loot.position = P[0].position
 	loot.origin = P[0].position

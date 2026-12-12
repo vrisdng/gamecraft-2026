@@ -17,6 +17,9 @@ signal mashed(player: LobangPlayer, part: Node)
 ## The item key was pressed (user 12-11: R / 2 / right click = use an item or call the shop). The shop listens
 ## (gameplay/shop.gd, SHOP mode only).
 signal item_key(player: LobangPlayer)
+## Knocked into a wall (user 12-12): flying at slam_speed or more into something solid. The match breaks a breakable
+## wall and stuns the one who hit it; the art squashes them against it.
+signal slammed(player: LobangPlayer, collider: Object, point: Vector2, normal: Vector2, speed: float)
 
 @export_range(1, 2) var player_number := 1
 @export var team_color := Color("#61bfff")
@@ -118,6 +121,10 @@ var charge_time := 0.0
 var cooldown_left := 0.0
 var stun_left := 0.0
 var knockback := Vector2.ZERO
+## Who sent them flying last (for the walls they smash on the way), and a short lock so one slam counts once.
+var knocked_by: LobangPlayer
+var slam_lock := 0.0
+@export var slam_speed := 330.0
 var lunge_left := 0.0
 var lunge_velocity := Vector2.ZERO
 var _rammed_someone := false
@@ -514,6 +521,15 @@ func step(delta: float) -> void:
 	move_and_slide()
 	if lunging and rams:
 		_ram()
+	slam_lock = maxf(0.0, slam_lock - delta)
+	if slam_lock == 0.0 and not lunging and knockback.length() >= slam_speed:
+		for k in get_slide_collision_count():
+			var hit := get_slide_collision(k)
+			var into := -knockback.dot(hit.get_normal())
+			if into >= slam_speed and not (hit.get_collider() is LobangPlayer):
+				slam_lock = 0.3
+				slammed.emit(self, hit.get_collider(), hit.get_position(), hit.get_normal(), into)
+				break
 	knockback = knockback.move_toward(Vector2.ZERO, knockback_deceleration * delta)
 	if lunging and lunge_left == 0.0 and not _queued_shot.is_empty():
 		var shot := _queued_shot

@@ -75,7 +75,13 @@ func _initialize() -> void:
 	ui._click("intro")
 	await wait(2)
 	check(ui.screen == ui.Screen.INTRO and film.active and film._sheet != null, "REPLAY INTRO starts the film")
-	check(ui.music == null or ui.music.volume_db < music_db - 3.0, "the theme sits lower under the film")
+	check(ui.music == null or ui.music.stream_paused, "the theme is paused under the film (user 12-12: no BGM in the intro)")
+	var missing := []
+	for cue in film._cues:
+		if not film._sounds.has(cue[1]):
+			missing.append(cue[1])
+	check(missing.is_empty(), "every sound cue has its file %s" % str(missing))
+	check(film._cues.size() > 100 and film._voices.size() == film.VOICES, "the film has its own sounds for every shot (%d cues)" % film._cues.size())
 	await key(KEY_E)
 	check(film.active and ui.screen == ui.Screen.INTRO, "a key in the first moments does not skip it")
 	await wait(60)
@@ -84,7 +90,7 @@ func _initialize() -> void:
 	await key(KEY_E)
 	check(not film.active and ui.screen == ui.Screen.MAIN and film._sheet == null, "any key skips it: back on the menu, the sheet is let go")
 	check(film.veil > 0.5, "the menu fades in from black")
-	check(ui.music == null or is_equal_approx(ui.music.volume_db, music_db), "the theme is back at its volume")
+	check(ui.music == null or (is_equal_approx(ui.music.volume_db, music_db) and not ui.music.stream_paused), "the theme is back, at its volume")
 	await wait(40)
 	check(film.veil == 0.0, "the fade is over")
 	check(ui._focus.get(ui.Screen.MAIN, "") == "intro", "the menu's focus is where it was")
@@ -103,7 +109,7 @@ func _initialize() -> void:
 	check(film.at >= data.PER_PAGE and film._sheet_no == 1 and film._sheet != null, "it goes on to the second sheet (frame %d)" % film.at)
 	film.t = film._starts[film.TITLE_FRAME] + 0.01
 	await wait(3)
-	check(ui.music == null or is_equal_approx(ui.music.volume_db, music_db), "the theme comes back up at the title")
+	check(ui.music == null or ui.music.stream_paused, "no theme during the film, not even at the title (user 12-12)")
 	film.t = film.total - 0.1
 	await wait(4)
 	check(film.active and film.at == data.MS.size() - 1, "the last frame holds to the end")

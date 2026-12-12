@@ -11,6 +11,7 @@ const LEVEL := "res://levels/level_tutorial.gd"
 const LEVEL_OPEN := "res://levels/level_tutorial_open.gd"
 const LEVEL_WALLS := "res://levels/level_tutorial_walls.gd"
 const LEVEL_LESSON := "res://levels/level_tutorial_lesson.gd"
+const LEVEL_HAZ := "res://levels/level_tutorial_hazards.gd"
 const LEVEL_SPLIT := "res://levels/level_tutorial_lesson_split.gd"
 const CENTER := Vector2(768, 448)
 const STEPS := [
@@ -21,17 +22,17 @@ const STEPS := [
 	{"name": "BANG", "title": "YOUR TURN: HIT THE DUMMY WITH A TAP, A FULL AND A PERFECT", "task": "BANG", "demo": "bang",
 		"keys": [[["@p1_bang"], "BLUE"], [["@p2_bang"], "ORANGE"]], "note": "HOLD TOO LONG = IT BLOWS UP ON YOU"},
 	{"name": "WALLS", "title": "YOUR TURN: BANG EVERY WALL AND SEE WHAT IT DOES", "task": "WALLS", "demo": "walls",
-		"sub": "FOLLOW THE ARROW: ONE BANG AT EACH SIGN. THE AIRDROP COMES DOWN BY ITSELF: WATCH FOR ITS SHADOW."},
+		"sub": "FOLLOW THE ARROW: ONE BANG AT EACH SIGN. THEN FOUR AIRDROPS LAND AROUND YOU: SMASH THEM, GRAB WHAT IS INSIDE."},
 	{"name": "CREWS", "title": "YOUR TURN: STEP ON A PAD TO SWITCH, BANG ONCE AS EACH", "task": "CREWS", "demo": "crews",
 		"sub": "ZIP IS FAST WITH A LONG LUNGE. PUFF IS GOOD AT EVERYTHING. THE ROBOT IS SLOW BUT HITS HARDEST."},
 	{"name": "STEAL", "title": "HIT THE BOT, GRAB THE PART IT DROPS, CARRY IT HOME", "task": "STOLEN",
 		"sub": "A BANG KNOCKS ITS PART ONTO THE FLOOR. WALK OVER THE PART TO PICK IT UP. IN A MATCH, THIS IS HOW YOU STEAL."},
 	{"name": "MASH", "title": "MASH YOUR BANG KEY! PULL THE BAR YOUR WAY", "task": "WIN THE MASH", "demo": "showdown",
 		"keys": [[["@p1_bang"], "BLUE"], [["@p2_bang"], "ORANGE"]], "note": "HAPPENS WHEN CHARGED BANGS MEET HEAD-ON, OR ON THE EDGE"},
-	{"name": "HAZARDS", "title": "DODGE THE SHADOWS. SMASH A POD FOR AN ITEM", "task": "ITEM",
-		"sub": "RED RING = LAVA LANDS THERE. HOT LAVA SLOWS YOU. STEEL WALLS NEVER BREAK."},
+	{"name": "HAZARDS", "title": "YOUR TURN: RIDE THE BELT, DODGE THE LAVA, BRING THE PART HOME", "task": "HAZARDS", "demo": "hazards",
+		"sub": "A GLOWING PIT IS ABOUT TO ERUPT: KEEP OUT OF THE RED RINGS. FALL IN THE PIT AND YOUR PARTS ARE GONE."},
 	{"name": "MATCH", "title": "REAL MATCH! FIRST ROCKET UP WINS", "task": "",
-		"sub": "3 PARTS BUILD A ROCKET. STEAL, DODGE, GET HOME."},
+		"sub": "5 PARTS BUILD A ROCKET. STEAL, DODGE, GET HOME."},
 ]
 ## User 12-11 order: parts and how to win, digging parts out of the wreckage, BANG, walls, (shop), then the rest.
 const S_PARTS := 0
@@ -41,11 +42,12 @@ const S_WALLS := 3
 const S_CREWS := 4               ## user 12-11: a lesson on the three characters
 const S_STEAL := 5
 const S_MASH := 6
+## User 12-12: lava pits, eruptions and conveyor belts get their own lesson (items moved to the walls lesson).
 const S_HAZARDS := 7
 const S_MATCH := 8
 ## Wall tour (user 12-11: the training ground didn't show what every wall does). Stations in the order they stand
 ## along blue's lane, and the sign each one gets.
-const TOUR := ["glass", "thick", "steel", "door", "low", "barrel", "crate"]
+const TOUR := ["glass", "thick", "steel", "door", "low", "barrel"]
 const TOUR_SIGN := {"glass": "GLASS: ONE HIT", "thick": "THICK: 3 LAYERS", "steel": "STEEL: NEVER BREAKS",
 	"door": "DOOR: SWINGS", "low": "LOW WALL: BANG GOES OVER", "barrel": "BARREL: BOOM!", "crate": "AIRDROP: SMASH IT"}
 ## Where each station's sign sits in blue's lane, on the walkway under it, on two rows so neighbours don't overlap
@@ -87,6 +89,10 @@ var intro := false                ## the goal intro is playing (the match waits)
 var intro_t := 0.0
 var chip_y := 26.0
 var tiers: Array = [{}, {}]       ## BANG lesson: which of TAP / FULL / PERFECT each player has done
+var impacts: Array = []           ## hit bursts on screen: {pos (world), t0 (ui clock), tier, dir}
+var hitstop := 0.0                ## real seconds left of a tiny freeze after a hit
+var ticked := {}                  ## "player:label" -> ui clock when that checklist line got its tick
+var _fx: Node2D                   ## draws the hit bursts above the players (world space, both split views see it)
 var last_tier := ["", ""]         ## BANG lesson: what each player's last BANG was, shown over their head                ## where the players' task chips go (under the instruction panel)
 var _world: Node2D                ## draws pads and robots between the floor and the actors (art pixels)
 var _robot := {}                  ## anim -> grey texture
@@ -99,12 +105,16 @@ func setup(art_ui: CanvasLayer) -> void:
 	process_mode = Node.PROCESS_MODE_PAUSABLE
 	m.gold_banked.connect(_on_banked)
 	m.item_picked.connect(_on_item)
+	m.player_hurt.connect(_on_hurt)
+	m.items.child_entered_tree.connect(_on_item_node)
 	if m.hazards.has_signal("cargo_landed"):
 		m.hazards.cargo_landed.connect(_on_cargo_landed)
 	if m.has_signal("struggle_ended"):
 		m.struggle_ended.connect(_on_struggle_ended)
 	for player in m.players:
 		player.detonated.connect(_on_detonated)
+	if m.has_signal("player_hit"):
+		m.player_hit.connect(_on_player_hit)
 	for anim in ["idle", "walk", "dizzy"]:
 		var n := 2 if anim == "idle" else 4
 		var path := "res://art/img/robot_blue_%s_32x32_%df.png" % [anim, n]
@@ -177,6 +187,13 @@ func stop() -> void:
 	if _world != null and is_instance_valid(_world):
 		_world.queue_free()
 	_world = null
+	if _fx != null and is_instance_valid(_fx):
+		_fx.queue_free()
+	_fx = null
+	impacts.clear()
+	if hitstop > 0.0:
+		hitstop = 0.0
+		Engine.time_scale = 1.0
 	m.picks.assign(_saved.picks)
 	m._apply_picks()
 	_set_hazards(true if _saved.cargo == null else _saved.cargo, true if _saved.lava == null else _saved.lava)
@@ -205,6 +222,14 @@ func _attach_world() -> void:
 		skin.add_child(_world)
 	var lava = skin.get("_lava_sprite")
 	skin.move_child(_world, lava.get_index() + 1 if lava != null else 0)
+	if _fx == null or not is_instance_valid(_fx):
+		_fx = Node2D.new()
+		_fx.name = "TutorialHitFx"
+		_fx.scale = Vector2(2, 2)
+		_fx.z_index = 50
+		_fx.draw.connect(_draw_fx)
+		skin.add_child(_fx)
+	skin.move_child(_fx, skin.get_child_count() - 1)
 
 
 static func turned(p: Vector2) -> Vector2:
@@ -236,6 +261,7 @@ func _begin(n: int) -> void:
 		S_WALLS:
 			tour = [{}, {}]
 			tour_crate = [null, null]
+			_reset_pods()
 		S_STEAL:
 			_load_ground(LEVEL)
 			for i in 2:
@@ -244,14 +270,10 @@ func _begin(n: int) -> void:
 					"stun": 0.0, "part": true, "regrow": 0.0, "hit_t": -9.0})
 		S_MASH:
 			mash_wait = -1.0
-		S_HAZARDS:
+		S_MATCH:
 			_set_hazards(true)
 			m.hazards.reset()
-			m.hazards._next_cargo = 0.8
-			m.hazards._next_erupt = 99.0
-			erupt_wait = 4.0
-		S_MATCH:
-			m.set_rocket_parts(3)
+			m.set_rocket_parts(5)   # user 12-12: the final match is a full 5-part rocket
 			ui._start_local()
 			_attach_world()
 	last_tier = ["", ""]
@@ -360,6 +382,13 @@ func frame(delta: float) -> bool:
 		_attach_world()
 	if _world != null:
 		_world.queue_redraw()
+	if _fx != null and is_instance_valid(_fx):
+		_fx.queue_redraw()
+	if hitstop > 0.0:
+		hitstop -= delta / maxf(Engine.time_scale, 0.01)
+		if hitstop <= 0.0:
+			hitstop = 0.0
+			Engine.time_scale = 0.45 if _slow else 1.0
 	_cam_step(delta)
 	_split_step(delta)
 	if turn_t >= 0.0:
@@ -458,6 +487,8 @@ func _physics_process(delta: float) -> void:
 				done[i] = tiers[i].size() >= 3
 			S_WALLS:
 				_check_tour(i)
+			S_HAZARDS:
+				_step_hazards(i, delta)
 			S_CREWS:
 				if not demo_on:
 					_step_crew_pads(i)
@@ -478,11 +509,16 @@ func _on_banked(player: LobangPlayer, count: int) -> void:
 	if step in [S_PARTS, S_DIG, S_STEAL] and not demo_on:
 		progress[i] += count
 		done[i] = true
+	if step == S_HAZARDS and not demo_on:
+		haz[i]["home"] = true
 
 
-func _on_item(player: LobangPlayer, _kind: int) -> void:
-	if active and step == S_HAZARDS:
-		done[player.player_number - 1] = true
+func _on_item(player: LobangPlayer, kind: int) -> void:
+	if active and step == S_WALLS:
+		var i := player.player_number - 1
+		if not demo_on:
+			got[i][kind] = true
+		card[i] = {"kind": kind, "t0": ui._clock}
 
 
 func _on_struggle_ended(a: LobangPlayer, b: LobangPlayer, won: bool) -> void:
@@ -541,11 +577,8 @@ func _check_tour(i: int) -> void:
 			barrel_left = true
 	if not barrel_left:
 		_tick(i, "barrel")
-	var crate = tour_crate[i]
-	if crate != null and is_instance_valid(crate) and not crate.alive:
-		_tick(i, "crate")
 	progress[i] = tour[i].size()
-	done[i] = tour[i].size() >= TOUR.size()
+	done[i] = tour[i].size() >= TOUR.size() and got[i].size() >= POD_KINDS.size()
 
 
 ## Whether a BANG strip covers any of `rect` (shape only: match._reaches also wants a clear line, which steel blocks).
@@ -788,7 +821,22 @@ func _draw_bot(bot: Dictionary, t: float) -> void:
 		var src := Rect2(f * 32, 0, 32, 32)
 		var flash: bool = ui._clock - bot.hit_t < 0.12
 		var mod := Color(3, 3, 3) if flash else Color.WHITE
-		if flip:
+		var age: float = ui._clock - bot.hit_t
+		if bot.get("dummy", false) and age < 0.9:
+			# Hit reaction: squashed flat for a beat, then it rocks back and forth on its feet and settles.
+			var hd: Vector2 = bot.get("hit_dir", Vector2.RIGHT)
+			var big := 1.0 if String(bot.get("hit_tier", "")) in ["FULL", "PERFECT"] else 0.55
+			var sq := Vector2.ONE
+			if age < 0.07:
+				sq = Vector2(1.0 + 0.35 * big, 1.0 - 0.3 * big)
+			elif age < 0.16:
+				sq = Vector2(1.0 - 0.15 * big, 1.0 + 0.18 * big)
+			var rot := signf(hd.x if absf(hd.x) > 0.1 else 1.0) * 0.55 * big * exp(-5.0 * age) * cos(age * 20.0)
+			var pivot := Vector2(p.x, p.y + 9)
+			_world.draw_set_transform(pivot, rot, sq * Vector2(-1 if flip else 1, 1))
+			_world.draw_texture_rect_region(sheet[0], Rect2(top - pivot, Vector2(32, 32)), src, mod)
+			_world.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		elif flip:
 			_world.draw_set_transform(Vector2(top.x + 32, top.y), 0.0, Vector2(-1, 1))
 			_world.draw_texture_rect_region(sheet[0], Rect2(0, 0, 32, 32), src, mod)
 			_world.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
@@ -836,10 +884,18 @@ func draw_ui() -> void:
 	var s: Dictionary = STEPS[step]
 	# Markers first: the instruction panel sits on top of anything that runs under it.
 	_draw_markers(C, t)
+	if step == S_WALLS and tour[0].size() >= TOUR.size() and tour[1].size() >= TOUR.size():
+		# both are on the items part: the heading follows
+		s = s.duplicate()
+		s["title"] = "YOUR TURN: BANG THE DROP PODS OPEN, PICK UP THE ITEMS"
+		s["sub"] = "FOUR PODS, FOUR ITEMS. WALK OVER AN ITEM TO TAKE IT: A CARD SAYS WHAT IT DOES."
 	_draw_prompt(C, s)
 	if s.task != "":
 		for i in 2:
-			_draw_chip(C, i, s)
+			_draw_checklist(C, i, s, t)
+	if step == S_WALLS:
+		for i in 2:
+			_draw_item_card(C, i)
 	if turn_t >= 0.0 and turn_t < 1.6:
 		var k := clampf(turn_t / 0.12, 0.0, 1.0) * clampf((1.6 - turn_t) / 0.3, 0.0, 1.0)
 		ui._r(0, 160, 640, 40, Color("#05080c", 0.8 * k))
@@ -943,7 +999,7 @@ func _chip_text(i: int, s: Dictionary) -> String:
 				return "HOME 1/1"
 			return ["1 TAP BANG TO DIG IT OUT", "2 PICK IT UP", "3 CARRY IT HOME"][_dig_stage(i)]
 		S_HAZARDS:
-			return "%s %d/1" % [s.task, 1 if done[i] else 0]
+			return "%s %d/3" % [s.task, haz[i].size()]
 	return s.task
 
 
@@ -1151,13 +1207,14 @@ func _tier(player: LobangPlayer, power: float, was_perfect: bool) -> String:
 func _start_demo(which: String) -> void:
 	demo_name = which
 	# Demos play in the open room, the two together (practice may have split it); the walls demo on its own ground.
-	_load_ground(LEVEL_WALLS if which == "walls" else LEVEL_LESSON, which == "walls")
+	_load_ground(LEVEL_WALLS if which == "walls" else (LEVEL_HAZ if which == "hazards" else LEVEL_LESSON), which in ["walls", "hazards"])
 	demo_beats = _demo_script(which)
 	demo_on = not demo_beats.is_empty()
 	if not demo_on:
 		return
 	demo_i = -1
 	demo_total = 0.0
+	cg_t = 0.0 if which == "showdown" and ui._img("showdown_cg") != null else -1.0
 	_cam_on = true
 	if ui.skin != null and ui.skin.get("prompt_bots") != null:
 		ui.skin.prompt_bots = true
@@ -1172,6 +1229,7 @@ func _end_demo() -> void:
 	if not demo_on:
 		return
 	demo_on = false
+	cg_t = -1.0
 	_set_slow(false)
 	for i in 2:
 		if m.players[i].kind != LobangCharacters.Kind.BALANCED:
@@ -1209,7 +1267,38 @@ func _next_beat() -> void:
 		_cam_focus = _cam_goal
 
 
+## Lesson 7's standoff as CG shots (user 12-12: "I want CG storyboards like these, not only the game's own view":
+## face and hand close-ups, depth of field, the clash with impact frames). Baked frames (art/ui/showdown_cg.gd and
+## its sheet) play full screen first; the game-view standoff runs hidden under their last seconds, timed so the CG's
+## last frame cuts to the game at the moment the two meet and the mash begins.
+const CG := preload("res://art/ui/showdown_cg.gd")
+const CG_LEAD := 5.9              ## the game-view standoff, from its first beat to the two BANGs meeting (s)
+var cg_t := -1.0                  ## >= 0: the CG is on screen, this far in (real seconds)
+
+
+func _cg_total() -> float:
+	return float(CG.N) / float(CG.FPS)
+
+
+func _draw_cg(C: Dictionary) -> void:
+	var tex: Texture2D = ui._img("showdown_cg")
+	ui._r(0, 0, 640, 360, Color("#05080c"))
+	if tex != null:
+		var k := clampi(int(cg_t * CG.FPS), 0, CG.N - 1)
+		var src := Rect2((k % CG.COLS) * CG.W, (k / CG.COLS) * CG.H, CG.W, CG.H)
+		ui._c.draw_texture_rect_region(tex, Rect2(0, 0, 640, 360), src)
+	ui._t("WATCH", 10, 8, C.G, true, false)
+	var hint := "TAB: SKIP"
+	ui._t(hint, 630 - ui._tw(hint, false), 10, C.mut, false, false)
+
+
 func _step_demo(delta: float) -> void:
+	if cg_t >= 0.0:
+		cg_t += delta / maxf(0.01, Engine.time_scale)
+		if cg_t >= _cg_total():
+			cg_t = -1.0
+		elif cg_t < _cg_total() - CG_LEAD:
+			return   # the game waits on its first beat until its standoff fits under the end of the CG
 	var beat0: Dictionary = demo_beats[demo_i]
 	if not m.struggle.is_empty() and not m.struggle.has("demo_rates"):
 		# Script who wins the mash: "rates" (presses a second, [blue, orange]) from this beat or the next.
@@ -1478,23 +1567,100 @@ func _demo_script(which: String) -> Array:
 				{"cap": "A DOOR SWINGS WHEN YOU BANG IT", "sub": "IT CAN'T BREAK. IT FLIPS TO THE OTHER SIDE", "dur": 4.5, "result": "SWUNG!",
 					"who": 0, "go": func(): _station("door"),
 					"at": [[w, 0, &"charge"], [w + 0.5, 0, &"release"]]},
-				{"cap": "LOW WALL: YOU CAN'T WALK OVER IT...", "sub": "PARTS AND BANGS FLY OVER IT", "dur": 3.2, "go": func():
+				# User 12-12: close-ups on the low wall: people can't cross it, parts and lava fly over it.
+				{"cap": "LOW WALL: YOU CAN'T WALK OVER IT", "dur": 3.4, "zoom": 4.2, "result": "BLOCKED!", "who": 0, "go": func():
 						_station("low", false, Vector2(0, 40))
-						goals[0] = TOUR_STAND.low[0] + Vector2(0, -60)},
+						goals[0] = TOUR_STAND.low[0] + Vector2(0, -80)
+						_cam_goal = Vector2(920, 318)},
+				{"cap": "...BUT A PART FLIES RIGHT OVER IT", "sub": "BANG A PART AND IT CAN LAND ON THE OTHER SIDE", "dur": 4.2, "zoom": 4.0,
+					"result": "OVER THE WALL!", "who": 0, "go": func():
+						# off to the side of the pen, so the BANG misses the glass (the next beats still need it)
+						_put(0, Vector2(LOW_PART_AT.x, 384), Vector2.UP)
+						_low_part = _drop_part(LOW_PART_AT, Vector2.ZERO)
+						_low_part.lock_player(0, 99.0)   # knocked, not picked up on the lunge
+						_cam_goal = Vector2(940, 318),
+					"at": [[1.0, 0, &"charge"], [1.0 + LOW_PART_CHARGE, 0, &"release"],
+						# a hard knock: it slides on across the wall and into the pen
+						[1.0 + LOW_PART_CHARGE + 0.12, func():
+							if is_instance_valid(_low_part) and _low_part.carrier == null:
+								_low_part.velocity = Vector2(0, -520)]]},
+				{"cap": "LAVA FLIES OVER IT TOO", "sub": "NO WALL STOPS A BLOB OF LAVA. WATCH ITS SHADOW", "dur": 4.2, "zoom": 3.0, "go": func():
+						_put(0, TOUR_STAND.low[0] + Vector2(0, 10), Vector2.UP)
+						_cam_goal = Vector2(920, 300),
+					"at": [[0.5, func(): _lob_lava(Vector2(1010, 440), Vector2(915, 262))],
+						[1.3, func(): _lob_lava(Vector2(900, 236), Vector2(1030, 372))]]},
 				{"cap": "...BUT YOUR BANG GOES OVER", "sub": "THE GLASS INSIDE IS ONLY REACHED BY A BANG", "dur": 4.5, "result": "OVER THE WALL!",
-					"who": 0, "go": func(): goals[0] = null,
+					"who": 0, "go": func():
+						_fresh_walls()
+						_put(0, TOUR_STAND.low[0], Vector2.UP),
 					"at": [[0.8, 0, &"charge"], [0.8 + float(bal.charge_time) + 0.1, 0, &"release"]]},
 				{"cap": "BARREL: BANG IT AND IT BLOWS UP", "sub": "THE BOOM SMASHES WALLS AND THROWS PEOPLE. STAND BACK!", "dur": 5.0,
 					"result": "BOOM!", "who": 0, "go": func(): _station("barrel"),
 					"at": [[w, 0, &"charge"], [w + float(bal.charge_time) + 0.1, 0, &"release"]]},
-				{"cap": "AIRDROP! A CRATE FALLS FROM ORBIT", "sub": "THE SHADOW SHOWS WHERE. DON'T STAND UNDER IT!", "dur": 4.0,
+				{"cap": "AIRDROPS! FOUR PODS FALL AROUND YOU", "sub": "THE SHADOWS SHOW WHERE THEY LAND", "dur": 4.2, "zoom": 2.6,
 					"go": func():
 						_fresh_walls()
-						_station("crate", false, Vector2(0, 30)),
-					"at": [[0.6, func(): drop_pod(0)]]},
-				{"cap": "SMASH THE CRATE FOR AN ITEM", "sub": "ITEMS: SPEED, A MAGNET, A SHIELD, A FREE FULL BANG", "dur": 4.5, "result": "ITEM!",
-					"who": 0, "go": func(): _station("crate"),
-					"at": [[1.2, 0, &"charge"], [1.2 + 0.5, 0, &"release"]]},
+						_reset_pods()
+						_put(0, POD_DEMO_AT, Vector2.RIGHT)
+						_cam_goal = POD_DEMO_AT,
+					"at": [[0.6, func(): _drop_pods(0, POD_DEMO_AT)]]},
+				{"cap": "BANG A POD OPEN, THEN WALK OVER THE ITEM", "sub": "SPEED SHOES: YOU RUN FASTER FOR A WHILE", "dur": 5.0, "zoom": 2.6,
+					"result": "SPEED!", "who": 0, "go": func(): _put(0, POD_DEMO_AT, Vector2.RIGHT),
+					"at": [[0.8, 0, &"charge"], [1.3, 0, &"release"], [2.2, func(): goals[0] = POD_DEMO_AT + POD_SPOTS[0]]]},
+				{"cap": "EVERY POD HOLDS A DIFFERENT ITEM", "sub": "MAGNET: LOOSE PARTS NEARBY SLIDE TO YOU", "dur": 5.0, "zoom": 2.6,
+					"result": "MAGNET!", "who": 0, "go": func(): _put(0, POD_DEMO_AT, Vector2.LEFT),
+					"at": [[0.8, 0, &"charge"], [1.3, 0, &"release"], [2.2, func(): goals[0] = POD_DEMO_AT + POD_SPOTS[1]]]},
+			]
+		"hazards":
+			# User 12-12: lava pits, eruptions and conveyor belts were never explained.
+			var pit_mid := HAZ_PIT.get_center()
+			# once blue has fallen in (it wakes up at home), it stays there and its part is gone for good
+			var fell := func():
+				if m.players[0].position.x < 480.0:
+					goals[0] = null
+					_clear_parts()
+			return [
+				{"cap": "LAVA PIT: DON'T WALK INTO IT", "sub": "FALL IN AND EVERYTHING YOU CARRY IS GONE", "dur": 2.7, "slow": true,
+					"zoom": 3.0, "cut": true, "go": func():
+						_clear_parts()
+						m.hazards.reset()
+						_put(1, turned(Vector2(220, 312)), Vector2.LEFT)
+						_put(0, Vector2(890, pit_mid.y), Vector2.LEFT)
+						_drop_part(Vector2(860, pit_mid.y), Vector2.ZERO)
+						goals[0] = pit_mid
+						_cam_goal = pit_mid + Vector2(70, 0),
+					"at": [[1.0, fell], [1.3, fell], [1.6, fell], [1.9, fell], [2.2, fell], [2.5, fell]]},
+				{"cap": "YOU WAKE UP AT HOME WITH EMPTY HANDS", "sub": "THE PARTS YOU CARRIED ARE LOST", "dur": 3.2, "zoom": 2.4, "cut": true,
+					"result": "PARTS LOST!", "who": 0, "go": func():
+						fell.call()
+						_cam_goal = Vector2(300, 312)},
+				{"cap": "A PIT GLOWS AND RUMBLES... THEN IT ERUPTS", "sub": "A RED RING MARKS WHERE EACH BLOB WILL LAND. GET OUT OF IT!", "dur": 7.5,
+					"zoom": 1.4, "go": func():
+						_clear_parts()
+						_put(0, Vector2(380, 404), Vector2.RIGHT)
+						_cam_goal = Vector2(600, 330),
+					"at": [[0.5, func(): _rumble(HAZ_PIT)], [0.5 + float(m.hazards.rumble_time), func(): _erupt_now(HAZ_PIT)]]},
+				{"cap": "HIT BY LAVA: YOU ARE THROWN, A PART BURNS OFF", "sub": "THE SPLASH STAYS HOT FOR A WHILE: WALKING ON IT SLOWS YOU", "dur": 5.5,
+					"result": "BURNT!", "who": 0, "go": func():
+						m.hazards.reset()
+						_put(0, Vector2(760, 404), Vector2.LEFT)
+						_drop_part(Vector2(760, 404), Vector2.ZERO)
+						_cam_goal = Vector2(720, 380),
+					"at": [[0.9, func(): _lob_lava(pit_mid, m.players[0].position)], [3.2, func(): goals[0] = Vector2(700, 404)]]},
+				{"cap": "CONVEYOR BELT: RUN WITH IT AND YOU ARE FASTER", "sub": "THE ARROWS SHOW WHICH WAY IT RUNS", "dur": 4.5,
+					"go": func():
+						_clear_parts()
+						m.hazards.reset()
+						_put(0, Vector2(1230, HAZ_BELT.get_center().y), Vector2.LEFT)
+						goals[0] = Vector2(790, HAZ_BELT.get_center().y)
+						_cam_goal = HAZ_BELT.get_center() + Vector2(0, -40)},
+				{"cap": "A LOOSE PART RIDES THE BELT BY ITSELF", "sub": "KNOCK A PART ONTO A BELT AND IT TRAVELS", "dur": 4.5,
+					"go": func():
+						_put(0, Vector2(1240, 320), Vector2.LEFT)
+						goals[0] = null
+						var loot := _drop_part(Vector2(1160, HAZ_BELT.get_center().y), Vector2.ZERO)
+						loot.lock_player(0, 99.0)
+						_cam_goal = HAZ_BELT.get_center() + Vector2(0, -40)},
 			]
 		"bang":
 			# User 12-11 (first mockup): too quick, slow it down a little; explain the charge bar.
@@ -1554,6 +1720,9 @@ func _cam_step(delta: float) -> void:
 
 ## Demo overlay (UI pixels): letterbox bars, the lesson tag and SKIP on top, the beat's caption and keys at the bottom.
 func _draw_demo(C: Dictionary, t: float) -> void:
+	if cg_t >= 0.0:
+		_draw_cg(C)
+		return
 	var beat: Dictionary = demo_beats[demo_i]
 	var bar := 34.0
 	if beat.get("western", false):
@@ -1725,10 +1894,27 @@ func _practice(which: String) -> void:
 			_load_ground(LEVEL_WALLS, true)
 			tour = [{}, {}]
 			tour_crate = [null, null]
-			drop_wait = [-1.0, -1.0]
+			_reset_pods()
 			for i in 2:
 				var me := Vector2(400, 390)
 				_put(i, me if i == 0 else turned(me), Vector2.UP if i == 0 else Vector2.DOWN)
+			_split_on()
+		"hazards":
+			_load_ground(LEVEL_HAZ, true)
+			_clear_parts()
+			bots.clear()
+			m.hazards.reset()
+			haz = [{}, {}]
+			haz_run = [0.0, 0.0]
+			haz_last = [Vector2.INF, Vector2.INF]
+			haz_hurt = [false, false]
+			haz_part_wait = [0.0, 0.0]
+			haz_erupt = HAZ_FIRST
+			haz_phase = 0
+			for i in 2:
+				var me := Vector2(360, 400)
+				_put(i, me if i == 0 else turned(me), Vector2.RIGHT if i == 0 else Vector2.LEFT)
+				_drop_part(HAZ_PART if i == 0 else turned(HAZ_PART), Vector2.ZERO)
 			_split_on()
 		"parts", "dig":
 			_load_ground(LEVEL_SPLIT)
@@ -1771,6 +1957,9 @@ func _hit_dummy(bot: Dictionary, facing: Vector2, tier: String) -> void:
 	bot.vel = facing * float(push.get(tier, 200.0))
 	bot.stun = float(stun.get(tier, 0.5))
 	bot.hit_t = ui._clock
+	bot["hit_dir"] = facing
+	bot["hit_tier"] = tier
+	_impact(bot.pos - facing * 10.0, facing, tier)
 	bot.tag = tier + "!"
 	bot.tag_t = ui._clock
 	m.shake = maxf(m.shake, 6.0 if tier in ["FULL", "PERFECT"] else 3.0)
@@ -1895,10 +2084,25 @@ func _draw_split_marks(C: Dictionary, t: float) -> void:
 				var a := _view_art(i, _sign_at(next, i))
 				if a.is_finite():
 					_arrow(a, ui.TEAM[i].M, t, 4.0)
+		# the items part: an arrow on every pod still shut, and on every item still on the floor
+		for d: Dictionary in pods:
+			if d.wall != null and is_instance_valid(d.wall) and d.wall.alive:
+				var a := _view_art(d.team, d.at)
+				if a.is_finite():
+					_arrow(a, ui.TEAM[d.team].M, t, 14.0)
+					_tag(a + Vector2(-ui._tw("BANG IT", false) / 2.0 - 3, 10), "BANG IT", ui.TEAM[d.team].L, Color("#05080c", 0.9))
+		for item in m.items.get_children():
+			if item.is_queued_for_deletion():
+				continue
+			var i := 0 if _in_lane(item.position, 0) else 1
+			var a := _view_art(i, item.position)
+			if a.is_finite():
+				_arrow(a, C.G, t, 14.0)
+				_tag(a + Vector2(-ui._tw("PICK UP", false) / 2.0 - 3, 10), "PICK UP", ui.K, C.G)
 		return
-	if step in [S_PARTS, S_DIG]:
+	if step in [S_PARTS, S_DIG, S_HAZARDS]:
 		for i in 2:
-			if done[i]:
+			if done[i] or (step == S_HAZARDS and haz[i].has("home")):
 				continue
 			var carrying: bool = not m.players[i].inventory.is_empty()
 			var target: Vector2 = m.arena.homes[i].get_center()
@@ -1991,46 +2195,242 @@ func _fresh_walls() -> void:
 		m.players[i].lunge_from = at[i]
 
 
-## Where the walls lesson drops its airdrop crate in each lane (the pod lands centred here).
-const DROP_AT := Vector2(1290, 280)
-var drop_wait := [-1.0, -1.0]     ## walls practice: >= 0 counts down to the next airdrop in that lane
+## Walls lesson, the items part (user 12-12: four airdrops land around the player; they smash each one, pick up what
+## it drops, and a card with a picture says what that item does). Each pod holds a different item.
+const POD_KINDS := [LobangItem.Kind.SHOES, LobangItem.Kind.MAGNET, LobangItem.Kind.FULL, LobangItem.Kind.SHIELD]
+## Where the four pods land around the player (blue's lane; turned for orange): right, left, above, below.
+const POD_SPOTS := [Vector2(84, 0), Vector2(-84, 0), Vector2(0, -50), Vector2(0, 46)]
+const POD_DEMO_AT := Vector2(1200, 380)
+const POD_ROW_Y := 380.0          ## the walkway row the pods are centred on (blue's lane)
+const CARD_TIME := 5.0
+var pods: Array = []              ## {wall, at, kind, team}: the lesson's pods, landed
+var pods_sent := [false, false]
+var pod_wait := [0.0, 0.0]
+var _pods_due: Array = []         ## {at, kind, team}: pods in the air
+var got: Array = [{}, {}]         ## item kinds each player has picked up
+var card: Array = [{}, {}]        ## the item card each player is shown: {kind, t0}
 
 
-## An airdrop crate for lane `i`: the game's own falling pod (shadow, fall, landing), at the lesson's spot.
-func drop_pod(i: int) -> void:
+func _reset_pods() -> void:
+	pods.clear()
+	_pods_due.clear()
+	pods_sent = [false, false]
+	pod_wait = [0.0, 0.0]
+	got = [{}, {}]
+	card = [{}, {}]
+	for item in m.items.get_children():
+		item.queue_free()
+	for p: LobangPlayer in m.players:
+		p.shoes_left = 0.0
+		p.magnet_left = 0.0
+		p.shield_left = 0.0
+		p.full_ready = false
+
+
+## Four pods for lane `i` around `center` (blue-lane coordinates): the game's own falling pods.
+func _drop_pods(i: int, center: Vector2) -> void:
 	var hz = m.hazards
-	var at := DROP_AT if i == 0 else turned(DROP_AT)
-	var rect := Rect2(at - hz.cargo_size * 0.5, hz.cargo_size)
-	hz.falling.append({"rect": rect, "t": 0.0, "total": hz.cargo_fall})
-	hz.cargo_falling.emit(rect)
+	for k in POD_SPOTS.size():
+		var at: Vector2 = center + POD_SPOTS[k]
+		if i == 1:
+			at = turned(at)
+		var rect := Rect2(at - hz.cargo_size * 0.5, hz.cargo_size)
+		hz.falling.append({"rect": rect, "t": 0.0, "total": hz.cargo_fall})
+		hz.cargo_falling.emit(rect)
+		_pods_due.append({"at": at, "kind": POD_KINDS[k], "team": i})
+	pods_sent[i] = true
 
 
 func _on_cargo_landed(wall: LobangWall) -> void:
-	if active and step == S_WALLS:
-		tour_crate[0 if _in_lane(wall.center(), 0) else 1] = wall
+	if not active or step != S_WALLS:
+		return
+	for k in _pods_due.size():
+		if (_pods_due[k].at as Vector2).distance_to(wall.center()) < 8.0:
+			var d: Dictionary = _pods_due[k]
+			d["wall"] = wall
+			pods.append(d)
+			_pods_due.remove_at(k)
+			return
 
 
-## Walls practice: an airdrop in each lane a moment after it starts, and again whenever the last one was smashed
-## before the player got to it... until they've smashed one themselves.
+## An item appeared: if it came out of one of the lesson's pods, it is that pod's item, and it waits for the player.
+func _on_item_node(node: Node) -> void:
+	if not active or step != S_WALLS or not node is LobangItem:
+		return
+	for d: Dictionary in pods:
+		if (d.at as Vector2).distance_to(node.position) < 30.0:
+			node.kind = d.kind
+			node.life_left = 9999.0
+			return
+
+
+## Walls practice: once a player has tried every wall, their four pods come down around them (not on top of them).
 func _step_drops(delta: float) -> void:
 	for i in 2:
-		if tour[i].has("crate"):
+		if pods_sent[i] or tour[i].size() < TOUR.size():
 			continue
-		var crate = tour_crate[i]
-		var waiting: bool = crate != null and is_instance_valid(crate) and crate.alive
-		var lane_falling := false
-		for f in m.hazards.falling:
-			if _in_lane((f.rect as Rect2).get_center(), i):
-				lane_falling = true
-		if waiting or lane_falling:
-			drop_wait[i] = -1.0
+		var p: LobangPlayer = m.players[i]
+		var q := p.position if i == 0 else turned(p.position)
+		var center := Vector2(clampf(q.x, 340.0, 1220.0), POD_ROW_Y)
+		pod_wait[i] += delta
+		if pod_wait[i] < 1.0:
 			continue
-		if drop_wait[i] < 0.0:
-			drop_wait[i] = 2.0
-		drop_wait[i] -= delta
-		if drop_wait[i] <= 0.0:
-			drop_wait[i] = -1.0
-			drop_pod(i)
+		var clear := true
+		for off: Vector2 in POD_SPOTS:
+			if Rect2(center + off - m.hazards.cargo_size * 0.5, m.hazards.cargo_size).grow(p.body_radius + 6.0).has_point(q):
+				clear = false
+		if not clear and pod_wait[i] < 3.0:
+			continue
+		if not clear:
+			center.x += 120.0 if center.x < 800.0 else -120.0
+		_drop_pods(i, center)
+
+
+func _item_info(kind: int) -> Array:
+	var p: LobangPlayer = m.players[0]
+	match kind:
+		LobangItem.Kind.SHOES:
+			return ["SPEED SHOES", "YOU RUN FASTER", "FOR %d SECONDS" % int(p.shoes_time)]
+		LobangItem.Kind.MAGNET:
+			return ["MAGNET", "LOOSE PARTS NEARBY SLIDE TO YOU", "FOR %d SECONDS" % int(p.magnet_time)]
+		LobangItem.Kind.FULL:
+			return ["FULL BANG", "YOUR NEXT BANG IS FULL POWER", "THE MOMENT YOU PRESS. NO CHARGING"]
+	return ["SHIELD", "BLOCKS THE NEXT HIT ON YOU", "LASTS %d SECONDS" % int(p.shield_time)]
+
+
+## The item card (picture and text) in a player's half of the screen, for a few seconds after they pick one up.
+func _draw_item_card(C: Dictionary, i: int) -> void:
+	var c: Dictionary = card[i]
+	if c.is_empty():
+		return
+	var age: float = ui._clock - float(c.t0)
+	if age > CARD_TIME:
+		return
+	var info := _item_info(c.kind)
+	var w := 0.0
+	for line: String in info:
+		w = maxf(w, ui._tw(line, true))
+	w += 52.0
+	var h := 44.0
+	var x := roundf(160.0 + i * 320.0 - w / 2.0)
+	var y := 196.0 - (6.0 * (1.0 - clampf(age / 0.12, 0.0, 1.0)))
+	var strong := LobangItem.is_strong(c.kind)
+	ui._r(x - 1, y - 1, w + 2, h + 2, C.G if strong else C.w)
+	ui._r(x, y, w, h, Color("#0b111a", 0.95))
+	ui._r(x + 4, y + 4, 36, 36, Color("#1c2a40"))
+	var sh: Dictionary = ui.skin._sheet("item_icons") if ui.skin != null else {}
+	if not sh.is_empty():
+		var kk := clampi(c.kind, 0, sh.n - 1)
+		ui._c.draw_texture_rect_region(sh.tex, Rect2(x + 6, y + 6, 32, 32), Rect2(kk * sh.w, 0, sh.w, sh.h))
+	ui._t(info[0], x + 46, y + 5, C.G if strong else C.w, true, false)
+	ui._t(info[1], x + 46, y + 18, C.w, true, false)
+	ui._t(info[2], x + 46, y + 30, C.u, true, false)
+
+
+# ---------------------------------------------------------------- hazards lesson (user 12-12)
+
+const HAZ_PIT := Rect2(560, 296, 96, 56)       ## blue's lane; orange's is the turned twin (levels/level_tutorial_hazards.gd)
+const HAZ_BELT := Rect2(820, 372, 360, 40)
+const HAZ_PART := Vector2(1290, 392)
+const HAZ_FIRST := 5.0            ## practice: the first eruption comes this long after the start (s)
+const HAZ_AGAIN := 4.0            ## and again this long after one ended, until both players have stayed clear of one
+const HAZ_RUN := 200.0            ## how far to run along the belt for its tick (world px)
+var haz: Array = [{}, {}]         ## per player: "belt", "dodge", "home" once done
+var haz_run := [0.0, 0.0]
+var haz_last := [Vector2.INF, Vector2.INF]
+var haz_hurt := [false, false]    ## lava got them during the eruption that is on
+var haz_part_wait := [0.0, 0.0]
+var haz_erupt := 0.0              ## counts down to the next rumble
+var haz_phase := 0                ## 0 waiting, 1 rumbling, 2 erupting
+
+
+func _pit_of(i: int) -> Rect2:
+	if i == 0:
+		return HAZ_PIT
+	var a := turned(HAZ_PIT.position)
+	var b := turned(HAZ_PIT.end)
+	return Rect2(Vector2(minf(a.x, b.x), minf(a.y, b.y)), HAZ_PIT.size)
+
+
+## The pit glows and bubbles (the game's own warning) without the match's eruption timer.
+func _rumble(pit: Rect2) -> void:
+	var hz = m.hazards
+	hz.rumbles.append({"pit": pit, "left": hz.rumble_time, "total": hz.rumble_time})
+	hz.rumbled.emit(pit)
+
+
+func _erupt_now(pit: Rect2) -> void:
+	var hz = m.hazards
+	for r in hz.rumbles.duplicate():
+		if r.pit == pit:
+			hz.rumbles.erase(r)
+	hz._erupt(pit)
+
+
+func _on_hurt(player: LobangPlayer, cause: String) -> void:
+	if active and step == S_HAZARDS and cause == "lava":
+		haz_hurt[player.player_number - 1] = true
+
+
+## Hazards practice, the eruptions: both pits go together, again and again until each player has come through one
+## without being hit.
+func _step_eruptions(delta: float) -> void:
+	var hz = m.hazards
+	match haz_phase:
+		0:
+			if haz[0].has("dodge") and haz[1].has("dodge"):
+				return
+			haz_erupt -= delta
+			if haz_erupt <= 0.0:
+				haz_phase = 1
+				haz_erupt = hz.rumble_time
+				for i in 2:
+					_rumble(_pit_of(i))
+		1:
+			haz_erupt -= delta
+			if haz_erupt <= 0.0:
+				haz_phase = 2
+				haz_hurt = [false, false]
+				for i in 2:
+					_erupt_now(_pit_of(i))
+		2:
+			if hz.eruptions.is_empty() and hz.blobs.is_empty():
+				haz_phase = 0
+				haz_erupt = HAZ_AGAIN
+				for i in 2:
+					if not haz_hurt[i] and not haz[i].has("dodge"):
+						haz[i]["dodge"] = true
+						ui._play("gold", 1.5, -10.0)
+
+
+func _step_hazards(i: int, delta: float) -> void:
+	if i == 0:
+		_step_eruptions(delta)
+	var p: LobangPlayer = m.players[i]
+	# the belt: distance run along it, with it
+	var dir: Vector2 = m.arena.belt_dir_at(p.position)
+	if dir != Vector2.ZERO and haz_last[i] != Vector2.INF and not haz[i].has("belt"):
+		var step_len: float = (p.position - haz_last[i]).dot(dir)
+		if step_len > 0.0 and step_len < 40.0:
+			haz_run[i] += step_len
+		if haz_run[i] >= HAZ_RUN:
+			haz[i]["belt"] = true
+			ui._play("gold", 1.5, -10.0)
+	haz_last[i] = p.position
+	# the part: a new one whenever the lane has none left (it fell in the pit with them)
+	if not haz[i].has("home"):
+		var have := not p.inventory.is_empty()
+		for loot: LobangLoot in m.resources.get_children():
+			if not loot.is_queued_for_deletion() and loot.carrier == null and _in_lane(loot.position, i):
+				have = true
+		if have:
+			haz_part_wait[i] = 0.0
+		else:
+			haz_part_wait[i] += delta
+			if haz_part_wait[i] > 1.0:
+				haz_part_wait[i] = 0.0
+				_drop_part(HAZ_PART if i == 0 else turned(HAZ_PART), Vector2.ZERO)
+	done[i] = haz[i].size() >= 3
 
 
 ## Crews lesson pads (practice): stand on one to become that crew. [kind, name]
@@ -2058,3 +2458,173 @@ func _draw_western(C: Dictionary, t: float) -> void:
 		var x := fmod(seed * 11.0 + t * (160.0 + fmod(seed, 90.0)), 700.0) - 30.0
 		var len := 6.0 + fmod(seed, 14.0)
 		ui._r(x, y, len, 1, Color(0.95, 0.82, 0.6, 0.35))
+
+
+# ---------------------------------------------------------------- hit bursts (user 12-11: lesson 3 needs a hit animation)
+
+const IMPACT_SIZE := {"TAP": 7.0, "HALF": 10.0, "FULL": 15.0, "PERFECT": 20.0}
+const IMPACT_STOP := {"TAP": 0.04, "HALF": 0.05, "FULL": 0.08, "PERFECT": 0.11}
+const IMPACT_LIFE := 0.42
+
+
+## A burst where a BANG lands: white flash, a spiky star, a ring and sparks flying on along the hit, plus a tiny
+## freeze (hit-stop) so the blow reads.
+func _impact(at: Vector2, dir: Vector2, tier: String, stop := true) -> void:
+	impacts.append({"pos": at, "t0": ui._clock, "tier": tier, "dir": dir if dir != Vector2.ZERO else Vector2.RIGHT})
+	if stop and hitstop <= 0.0:
+		hitstop = float(IMPACT_STOP.get(tier, 0.05))
+		Engine.time_scale = 0.05
+
+
+func _on_player_hit(attacker: LobangPlayer, victim: LobangPlayer, power: float, perfect: bool, strong: bool) -> void:
+	if not active or step != S_BANG:
+		return
+	var tier := _tier(attacker, power, perfect)
+	var dir := attacker.position.direction_to(victim.position)
+	# Strong hits already get the game's own close-up and slow motion: no extra freeze on top of that.
+	_impact(victim.position - dir * 10.0, dir, tier, not strong)
+
+
+func _draw_fx() -> void:
+	if not active:
+		return
+	var now: float = ui._clock
+	var keep: Array = []
+	for fx in impacts:
+		var age: float = now - float(fx.t0)
+		if age > IMPACT_LIFE:
+			continue
+		keep.append(fx)
+		var c: Vector2 = (fx.pos / 2.0).round()
+		var r: float = IMPACT_SIZE.get(fx.tier, 10.0)
+		var d: Vector2 = fx.dir
+		var gold: bool = fx.tier == "PERFECT"
+		var edge := Color("#5ff3ff") if gold else Color("#ffd23f")
+		var k := age / IMPACT_LIFE
+		if age < 0.05:
+			_fx.draw_circle(c, r * 0.75, Color.WHITE)
+		# star: 8 spikes, long ones along the hit
+		var grow := minf(1.0, age / 0.08)
+		var fade := clampf(1.0 - (age - 0.12) / 0.2, 0.0, 1.0)
+		if fade > 0.0:
+			var pts := PackedVector2Array()
+			var inner := PackedVector2Array()
+			for j in 16:
+				var a := j * TAU / 16.0 + d.angle()
+				var along := absf(cos(a - d.angle()))
+				var rr := r * (0.6 + 0.6 * grow) * ((1.0 + 0.5 * along) if j % 2 == 0 else 0.45)
+				pts.append(c + Vector2(cos(a), sin(a)) * rr)
+				inner.append(c + Vector2(cos(a), sin(a)) * rr * 0.62)
+			_fx.draw_colored_polygon(pts, Color(edge, fade))
+			_fx.draw_colored_polygon(inner, Color(1, 1, 1, fade))
+		# ring
+		_fx.draw_arc(c, r * (0.8 + 1.4 * k), 0.0, TAU, 20, Color(edge, 1.0 - k), 1.0)
+		# sparks fly on along the hit
+		var rng := RandomNumberGenerator.new()
+		rng.seed = int(float(fx.t0) * 1000.0)
+		for j in (6 if fx.tier in ["FULL", "PERFECT"] else 4):
+			var a := d.angle() + rng.randf_range(-0.9, 0.9)
+			var v := Vector2(cos(a), sin(a))
+			var p0 := c + v * (r * 0.5 + age * rng.randf_range(90.0, 160.0))
+			_fx.draw_line(p0, p0 + v * 3.0, Color(edge if j % 2 else Color.WHITE, 1.0 - k), 1.0)
+	impacts = keep
+
+
+# ---------------------------------------------------------------- to-do checklist (user 12-11: "I can't see what I
+# haven't done yet"): every task of the step, one line each, with a box that gets a tick.
+
+const TOUR_NAME := {"glass": "GLASS", "thick": "THICK WALL", "steel": "STEEL", "door": "DOOR", "low": "LOW WALL",
+	"barrel": "BARREL", "crate": "AIRDROP CRATE"}
+
+
+func _checklist(i: int, s: Dictionary) -> Array:
+	match step:
+		S_BANG:
+			return [["TAP", tiers[i].has("TAP")], ["FULL", tiers[i].has("FULL")], ["PERFECT", tiers[i].has("PERFECT")]]
+		S_WALLS:
+			var out := []
+			if tour[i].size() >= TOUR.size():
+				# every wall tried: the list turns into the four items
+				for kind: int in POD_KINDS:
+					out.append(["GET THE " + String(_item_info(kind)[0]), got[i].has(kind)])
+				return out
+			for k in TOUR:
+				out.append([TOUR_NAME[k], tour[i].has(k)])
+			return out
+		S_HAZARDS:
+			return [["RUN WITH THE BELT", haz[i].has("belt")], ["STAY CLEAR OF AN ERUPTION", haz[i].has("dodge")],
+				["CARRY THE PART HOME", haz[i].has("home")]]
+		S_CREWS:
+			var out := []
+			for k in CREW_PADS:
+				out.append(["BANG AS " + String(k[1]), crews[i].has(k[0])])
+			return out
+		S_PARTS:
+			var carrying: bool = not m.players[i].inventory.is_empty()
+			return [["PICK UP A PART", carrying or done[i]], ["CARRY IT HOME", done[i]]]
+		S_DIG:
+			var g := 3 if done[i] else _dig_stage(i)
+			return [["DIG IT OUT", g >= 1], ["PICK IT UP", g >= 2], ["CARRY IT HOME", done[i]]]
+		S_STEAL:
+			var g := 3 if done[i] else _steal_stage(i)
+			return [["HIT THE BOT", g >= 1], ["PICK UP THE PART", g >= 2], ["CARRY IT HOME", done[i]]]
+	return [[String(s.task), done[i]]]
+
+
+func _draw_checklist(C: Dictionary, i: int, s: Dictionary, t: float) -> void:
+	var rows := _checklist(i, s)
+	var tm: Dictionary = ui.TEAM[i]
+	var rh := 11.0 if rows.size() > 4 else 13.0
+	var wmax := 0.0
+	for r in rows:
+		wmax = maxf(wmax, ui._tw(r[0], true))
+	var head := ("BLUE" if i == 0 else "ORANGE") + " TO DO"
+	var left := 0
+	for r in rows:
+		if not r[1]:
+			left += 1
+	if left == 0:
+		head = ("BLUE" if i == 0 else "ORANGE") + " ALL DONE!"
+	wmax = maxf(wmax + 18.0, ui._tw(head, false) + 4.0)
+	var w := wmax + 12.0
+	var h := 14.0 + rows.size() * rh + 3.0
+	var x: float = 8.0 if i == 0 else 632.0 - w
+	var y := chip_y
+	ui._r(x, y, w, h, ui.K)
+	ui._r(x + 1, y + 1, w - 2, h - 2, Color("#151f2e", 0.92))
+	ui._r(x + 1, y + 1, w - 2, 9, tm.E)
+	ui._t(head, x + 5, y + 3, C.ok if left == 0 else tm.L, false, false)
+	for k in rows.size():
+		var label: String = rows[k][0]
+		var ok: bool = rows[k][1]
+		var key := "%d:%s:%d" % [i, label, step]
+		if ok and not ticked.has(key):
+			ticked[key] = ui._clock
+		var age: float = ui._clock - float(ticked.get(key, -9.0)) if ok else 9.0
+		var ry := y + 13.0 + k * rh
+		var bx := x + 5.0
+		var by := ry + (rh - 9.0) / 2.0
+		# a fresh tick pops: the row flashes and the box swells for a moment
+		if age < 0.5:
+			ui._r(x + 1, ry, w - 2, rh, Color(C.ok, 0.35 * (1.0 - age / 0.5)))
+		var pop := 2.0 if age < 0.12 else (1.0 if age < 0.25 else 0.0)
+		ui._r(bx - pop, by - pop, 9 + pop * 2, 9 + pop * 2, ui.K)
+		ui._r(bx + 1 - pop, by + 1 - pop, 7 + pop * 2, 7 + pop * 2, C.ok if ok else Color("#22304a"))
+		if ok:
+			for q in [[1, 4], [2, 5], [3, 6], [4, 5], [5, 4], [6, 3], [7, 2]]:
+				ui._r(bx + q[0], by + q[1] - 1, 1, 2, ui.K)
+		ui._t(label, bx + 14, by + 1, C.ok if ok else C.w, true, false)
+
+
+## Walls demo, low wall: where the loose part waits in front of it, and how long blue charges to knock it over.
+const LOW_PART_AT := Vector2(972, 345)
+var _low_part: LobangLoot
+const LOW_PART_CHARGE := 0.5
+
+
+## One blob of lava thrown from `from` to `to` (as an eruption throws them), for the demos.
+func _lob_lava(from: Vector2, to: Vector2) -> void:
+	var hz = m.hazards
+	hz.blobs.append({"from": from, "to": to, "t": 0.0, "total": hz.blob_flight, "height": 70.0 + from.distance_to(to) * 0.45,
+		"r": hz.blob_radius})
+	hz.lava_thrown.emit(from)

@@ -94,7 +94,14 @@ var _struggle_label: Label
 ## User 12-11 (a tap that lands should still show): a tap BANG gives a little shove, about half a body (no stun);
 ## it still cancels the other one's charge and knocks parts loose as before.
 @export var tap_push := 200.0
+## A medium BANG pushes at least this many times a tap.
+@export var medium_push := 1.6
 @export var clash_knock := 460.0
+## Knocked into a wall (user 12-12): stunned this long; a breakable wall loses one layer, two when they hit it at
+## slam_hard or faster (about a full BANG's throw); glass and crates just break. If it breaks they fly on through.
+@export var slam_stun := 0.6
+@export var slam_hard := 560.0
+var slams := 0
 ## Parts knocked off can't be picked up at once (user 12-09: some landed at someone's feet and were gone at once).
 ## The one who lost them waits drop_lockout, the one who knocked them off drop_lock_attacker (short, so the attacker
 ## gets first go), anyone else drop_lock_others (when nobody knocked them off: a misfire). They blink while locked.
@@ -201,6 +208,7 @@ func _ready() -> void:
 		player.detonated.connect(_on_detonated)
 		player.rammed.connect(_on_rammed)
 		player.rammed_player.connect(_on_rammed_player)
+		player.slammed.connect(_on_slammed)
 		player.shield_blocked.connect(func(who: LobangPlayer) -> void: _visual_blast(who.position, 30.0, Color("#ffcd53"), "BLOCK!"))
 		player.item_key.connect(shop.on_item_key)
 	_apply_picks()
@@ -1098,6 +1106,20 @@ func _start_clash(a: Dictionary, b: Dictionary) -> void:
 		"clash": true, "b_area": area_b, "b_power": b.power, "b_perfect": b.perfect, "b_force": _force(pb, b.power, b.perfect)})
 
 
+func _on_slammed(player: LobangPlayer, collider: Object, point: Vector2, normal: Vector2, speed: float) -> void:
+	slams += 1
+	player.receive_bang(Vector2.ZERO, slam_stun, true)
+	var broke := false
+	if collider is LobangWall and (collider as LobangWall).breakable():
+		_breaker = player.knocked_by
+		broke = (collider as LobangWall).take_hit(1, 2 if speed >= slam_hard else 1, point - normal * 4.0)
+		_breaker = null
+		shake = maxf(shake, 6.0)
+	if not broke:
+		# The wall held: they stop against it instead of grinding along it.
+		player.knockback = player.knockback.slide(normal) * 0.3
+
+
 func _force(player: LobangPlayer, power: float, perfect: bool) -> float:
 	return lerpf(player.min_knockback, player.max_knockback, power) * (1.26 if perfect else 1.0)
 
@@ -1106,6 +1128,8 @@ func _knock_apart(a: LobangPlayer, b: LobangPlayer) -> void:
 	var dir := a.position.direction_to(b.position)
 	if dir == Vector2.ZERO:
 		dir = a.facing
+	a.knocked_by = b
+	b.knocked_by = a
 	if not banks[a.player_number - 1].contains_player(a):
 		a.receive_bang(-dir * clash_knock, 0.0, true)
 	if not banks[b.player_number - 1].contains_player(b):
@@ -1141,12 +1165,20 @@ func _fire(shot: Dictionary, hit_players := true) -> void:
 		if opponent.try_block({"power": power, "perfect": perfect, "from": player.position, "by": player}):
 			continue
 		var stun := player.hit_stun_duration if perfect or (power >= player.medium_power and power < 1.0) else 0.0
+		# Knock-back grows with the charge (user 12-12): tap < medium < full < PERFECT. A medium BANG used to stun
+		# without pushing at all, so it moved them less than a tap. The robot's tap is scaled by the root of its
+		# hit_force only (its tap threw people too far).
 		var push := 0.0
+		var mult := player.hit_force
 		if perfect or power >= 1.0:
 			push = force
 		elif power < player.medium_power:
 			push = tap_push
-		var impulse := _push_dir(area, opponent.position) * push * player.hit_force
+			mult = sqrt(player.hit_force)
+		else:
+			push = maxf(tap_push * medium_push, force * 0.7)
+		var impulse := _push_dir(area, opponent.position) * push * mult
+		opponent.knocked_by = player
 		opponent.receive_bang(impulse, stun, perfect or power < player.medium_power)
 		# strong: a stun or a real throw (the hit camera); a tap's shove isn't one.
 		player_hit.emit(player, opponent, power, perfect, stun > 0.0 or perfect or power >= 1.0)
@@ -1292,6 +1324,7 @@ func _dodge_hop(victim: LobangPlayer, dir: Vector2) -> Vector2:
 ## The struggle's winning hit: struggle_knock x the push, at least struggle_stun, every part drops.
 func _crush(attacker: LobangPlayer, victim: LobangPlayer, area: Dictionary, force: float, power: float, perfect: bool) -> void:
 	var impulse := _push_dir(area, victim.position) * force * attacker.hit_force * struggle_knock
+	victim.knocked_by = attacker
 	victim.receive_bang(impulse, maxf(struggle_stun, attacker.hit_stun_duration), true)
 	player_hit.emit(attacker, victim, power, perfect, true)
 	_drop_inventory(victim, Vector2.ZERO, false, 0, true, attacker)
@@ -1507,6 +1540,7 @@ func _on_rammed_player(player: LobangPlayer, other: LobangPlayer) -> void:
 	var push := player.lunge_velocity.normalized()
 	if push == Vector2.ZERO:
 		push = player.position.direction_to(other.position)
+	other.knocked_by = player
 	other.receive_bang(push * player.ram_knock, player.ram_stun, true)
 	player_hit.emit(player, other, 1.0, false, true)
 	_drop_inventory(other, Vector2.ZERO, false, 0, true, player)
@@ -1546,6 +1580,7 @@ func _environment_blast(point: Vector2, radius: float) -> void:
 			if player.try_block():
 				continue
 			var impulse := point.direction_to(player.position) * 480.0
+			player.knocked_by = _breaker
 			player.receive_bang(impulse, 0.35, true)
 			_drop_inventory(player, impulse, false, 0, false, _breaker)
 	for wall in _walls_in_blast(area):
