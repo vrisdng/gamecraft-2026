@@ -207,35 +207,57 @@ func _initialize() -> void:
 	await shot("3_bang_practice")
 	check(await wait_step(3), "tap, full and PERFECT done: the wall tour starts")
 
-	# ---- 4 wall tour: one BANG at each station
-	check(m.arena.level_path == tut.LEVEL_WALLS, "the wall tour has its own lanes")
-	check(tut._chip_text(0, tut.STEPS[3]) == "WALLS 0/5", "the chip counts the stations (0/5)")
+	# ---- lesson 4 (walls): the demo (each character on glass and the thick wall), then one BANG at each station
+	check(tut.demo_on and tut.demo_name == "walls" and m.arena.level_path == tut.LEVEL_WALLS, "lesson 4 opens with its demo on the walls ground")
+	var kinds := {}
+	var barrel_went := false
+	for k in 6000:
+		if not tut.demo_on:
+			break
+		kinds[P[0].kind] = true
+		if m.arena.barrels.size() < 2:
+			barrel_went = true
+		if k == 300:
+			await shot("4_walls_demo")
+		await physics_frame
+	check(not tut.demo_on, "the walls demo ends by itself")
+	check(kinds.has(LobangCharacters.Kind.AGILE) and kinds.has(LobangCharacters.Kind.HEAVY), "the demo shows ZIP and the robot on the walls too")
+	check(barrel_went, "the demo sets the barrel off")
+	check(P[0].kind == LobangCharacters.Kind.BALANCED and P[1].kind == LobangCharacters.Kind.BALANCED, "back to the balanced character for practice")
+	check(tut.split != null, "wall practice is split screen")
+	check(tut._chip_text(0, tut.STEPS[3]) == "WALLS 0/7", "the chip counts the stations (0/7)")
 	check(m.arena.corner_doors.size() == 2 and m.arena.barrels.size() == 2 and m.arena.slot_pairs.size() == 1, "a door, a barrel and a change slot in each lane")
+	for p in P:
+		p.is_bot = true
+		p.bot_move = Vector2.ZERO
 	await shot("4_walls")
-	var stations := [["steel", Vector2(364, 350), Vector2.UP, "half"], ["door", Vector2(470, 254), Vector2.RIGHT, "half"],
-		["low", Vector2(720, 380), Vector2.UP, "full"], ["barrel", Vector2(890, 410), Vector2.UP, "half"]]
+	var stations := [["glass", ["tap"]], ["thick", ["full", "tap"]], ["steel", ["half"]], ["door", ["half"]],
+		["low", ["full"]], ["barrel", ["half"]]]
 	for st in stations:
-		place(P[0], st[1], st[2])
-		place(P[1], turned(st[1]), -st[2])
-		await frames(70)
-		await bang_both(st[3], 0.5)
+		var stand: Array = tut.TOUR_STAND[st[0]]
+		for mode in st[1]:
+			place(P[0], stand[0], stand[1])
+			place(P[1], turned(stand[0]), -stand[1])
+			await frames(70)
+			await bang_both(mode, 1.0 if mode == "full" else 0.5)
 		await frames(20)
 		check(tut.tour[0].has(st[0]) and tut.tour[1].has(st[0]), "a BANG at the %s station ticks it for both" % st[0])
 	var grown := false
-	for k in 400:
+	for k in 600:
 		if m.arena.slot_pairs[0].state == "filled":
 			grown = true
 			break
 		await physics_frame
 	check(grown, "the flashing spot grows a crate")
-	place(P[0], Vector2(1100, 350), Vector2.UP)
-	place(P[1], turned(Vector2(1100, 350)), Vector2.DOWN)
+	var cstand: Array = tut.TOUR_STAND["crate"]
+	place(P[0], cstand[0], cstand[1])
+	place(P[1], turned(cstand[0]), -cstand[1])
 	await frames(70)
 	await shot("4_walls_crate")
 	await bang_both("half", 0.5)
 	await frames(20)
 	check(tut.tour[0].has("crate") and tut.tour[1].has("crate"), "smashing the crate that grew ticks the last station")
-	check(await wait_step(4), "all five stations done: the training robot step starts")
+	check(await wait_step(4), "all seven stations done: the training robot step starts")
 
 	# ---- 5 knock the training robot's part loose, take it home
 	check(tut.bots.size() == 2 and tut.bots[0].part and tut.bots[1].part, "a training robot with a part in each lane")

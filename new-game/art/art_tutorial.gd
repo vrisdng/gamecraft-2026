@@ -20,8 +20,8 @@ const STEPS := [
 		"keys": [[["TAP", "@p1_bang"], "BLUE"], [["TAP", "@p2_bang"], "ORANGE"]], "note": "FACE THE HEAP AND TAP FAST"},
 	{"name": "BANG", "title": "YOUR TURN: HIT THE DUMMY WITH A TAP, A FULL AND A PERFECT", "task": "BANG", "demo": "bang",
 		"keys": [[["@p1_bang"], "BLUE"], [["@p2_bang"], "ORANGE"]], "note": "HOLD TOO LONG = IT BLOWS UP ON YOU"},
-	{"name": "WALLS", "title": "BANG EVERY WALL ONCE AND SEE WHAT IT DOES", "task": "WALLS",
-		"sub": "STEEL NEVER BREAKS. A DOOR SWINGS. BANG FLIES OVER LOW WALLS, YOU DON'T. BARRELS GO BOOM. FLASHING SPOTS GROW NEW WALLS."},
+	{"name": "WALLS", "title": "YOUR TURN: BANG EVERY WALL AND SEE WHAT IT DOES", "task": "WALLS", "demo": "walls",
+		"sub": "FOLLOW THE ARROW: ONE BANG AT EACH SIGN. THE FLASHING SPOT NEEDS A MOMENT TO GROW ITS CRATE."},
 	{"name": "STEAL", "title": "HIT THE BOT, GRAB THE PART IT DROPS, CARRY IT HOME", "task": "STOLEN",
 		"sub": "A BANG KNOCKS ITS PART ONTO THE FLOOR. WALK OVER THE PART TO PICK IT UP. IN A MATCH, THIS IS HOW YOU STEAL."},
 	{"name": "MASH", "title": "MASH YOUR BANG KEY! PULL THE BAR YOUR WAY", "task": "WIN THE MASH",
@@ -42,13 +42,17 @@ const S_HAZARDS := 6
 const S_MATCH := 7
 ## Wall tour (user 12-11: the training ground didn't show what every wall does). Stations in the order they stand
 ## along blue's lane, and the sign each one gets.
-const TOUR := ["steel", "door", "low", "barrel", "crate"]
-const TOUR_SIGN := {"steel": "STEEL: NEVER BREAKS", "door": "DOOR: BANG SWINGS IT", "low": "LOW WALL: BANG GOES OVER",
-	"barrel": "BARREL: BOOM! STAND BACK", "crate": "FLASHING SPOT: A CRATE GROWS"}
-## Where each station's sign sits in blue's lane, between the station and the walkway, on two rows so neighbours
-## don't overlap (orange's lane: turned).
-const TOUR_AT := {"steel": Vector2(364, 316), "door": Vector2(540, 350), "low": Vector2(720, 322), "barrel": Vector2(890, 356),
-	"crate": Vector2(1100, 316)}
+const TOUR := ["glass", "thick", "steel", "door", "low", "barrel", "crate"]
+const TOUR_SIGN := {"glass": "GLASS: ONE HIT", "thick": "THICK: 3 LAYERS", "steel": "STEEL: NEVER BREAKS",
+	"door": "DOOR: SWINGS", "low": "LOW WALL: BANG GOES OVER", "barrel": "BARREL: BOOM!", "crate": "FLASHING SPOT: CRATE"}
+## Where each station's sign sits in blue's lane, on the walkway under it, on two rows so neighbours don't overlap
+## (orange's lane: turned).
+const TOUR_AT := {"glass": Vector2(336, 300), "thick": Vector2(476, 330), "steel": Vector2(600, 300),
+	"door": Vector2(730, 330), "low": Vector2(920, 330), "barrel": Vector2(1096, 300), "crate": Vector2(1290, 330)}
+## Where a player stands to try each station (blue's lane), and which way they face.
+const TOUR_STAND := {"glass": [Vector2(336, 320), Vector2.UP], "thick": [Vector2(476, 320), Vector2.UP],
+	"steel": [Vector2(600, 330), Vector2.UP], "door": [Vector2(670, 256), Vector2.RIGHT], "low": [Vector2(920, 370), Vector2.UP],
+	"barrel": [Vector2(1096, 400), Vector2.UP], "crate": [Vector2(1290, 360), Vector2.UP]}
 ## Goal intro before step 1 (user 12-11: the "learn from Dave the Diver" storyboard, reworked to show the goal: grab
 ## parts, bring them home, steal the other side's). Baked frames, any key skips.
 const INTRO := preload("res://art/ui/intro_goal.gd")
@@ -217,7 +221,6 @@ func _begin(n: int) -> void:
 		S_BANG:
 			tiers = [{}, {}]
 		S_WALLS:
-			_load_ground(LEVEL_WALLS)
 			tour = [{}, {}]
 			tour_crate = [null, null]
 		S_STEAL:
@@ -245,9 +248,11 @@ func _begin(n: int) -> void:
 
 
 ## Swaps the training ground's map mid-tutorial: players back at their spawns, no parts lying around.
-func _load_ground(path: String) -> void:
-	if m.arena.level_path == path:
+func _load_ground(path: String, fresh := false) -> void:
+	if m.arena.level_path == path and not fresh:
 		return
+	if fresh:
+		m.arena.level_path = ""
 	m.select_level(path)
 	for wall in m.arena.walls:
 		if not wall.broken.is_connected(m._on_wall_broken):
@@ -489,6 +494,20 @@ func _tick(i: int, station: String) -> void:
 ## The tour stations a player has tried: the door swung, the glass in the pen broke (only a BANG gets in), the barrel
 ## went off, the crate the flashing spot grew got smashed. Steel is checked when a BANG goes off (_on_detonated).
 func _check_tour(i: int) -> void:
+	var glass_left := 0
+	var thick_left := 0
+	for w: LobangWall in m.arena.walls:
+		if not w.alive or not _in_lane(w.center(), i):
+			continue
+		var q := w.center() if i == 0 else turned(w.center())
+		if w.kind == LobangWall.Kind.BRICK and q.x < 400.0:
+			glass_left += 1
+		elif w.kind == LobangWall.Kind.THICK:
+			thick_left += 1
+	if glass_left < 3:
+		_tick(i, "glass")
+	if thick_left == 0:
+		_tick(i, "thick")
 	for door: Dictionary in m.arena.corner_doors:
 		if _in_lane(door.wall.center(), i) and int(door.index) != 0:
 			_tick(i, "door")
@@ -531,7 +550,7 @@ static func _strip_touches(area: Dictionary, rect: Rect2) -> bool:
 ## Inside the low-wall pen (blue's lane, or its turned twin).
 static func _in_pen(p: Vector2) -> bool:
 	var q := p if p.y < CENTER.y else turned(p)
-	return Rect2(660, 216, 120, 88).has_point(q)
+	return Rect2(860, 216, 120, 88).has_point(q)
 
 
 func _sign_at(key: String, team: int) -> Vector2:
@@ -1105,8 +1124,8 @@ func _tier(player: LobangPlayer, power: float, was_perfect: bool) -> String:
 
 func _start_demo(which: String) -> void:
 	demo_name = which
-	# Demos play in the open room, the two together (practice may have split it).
-	_load_ground(LEVEL_LESSON)
+	# Demos play in the open room, the two together (practice may have split it); the walls demo on its own ground.
+	_load_ground(LEVEL_WALLS if which == "walls" else LEVEL_LESSON, which == "walls")
 	demo_beats = _demo_script(which)
 	demo_on = not demo_beats.is_empty()
 	if not demo_on:
@@ -1128,6 +1147,9 @@ func _end_demo() -> void:
 		return
 	demo_on = false
 	_set_slow(false)
+	for i in 2:
+		if m.players[i].kind != LobangCharacters.Kind.BALANCED:
+			_kind(i, LobangCharacters.Kind.BALANCED)
 	if ui.skin != null and ui.skin.get("prompt_bots") != null:
 		ui.skin.prompt_bots = false
 	goals = [null, null]
@@ -1287,6 +1309,67 @@ func _demo_script(which: String) -> Array:
 				{"cap": "PICK IT UP AND CARRY IT HOME", "dur": 7.0, "follow": true, "go": func():
 					goals[0] = demo_part.position if is_instance_valid(demo_part) else heap,
 					"at": [[1.6, func(): goals[0] = home]]},
+			]
+		"walls":
+			var K := LobangCharacters.Kind
+			var bal: Dictionary = LobangCharacters.DATA[K.BALANCED]
+			var hv: Dictionary = LobangCharacters.DATA[K.HEAVY]
+			var pl := b.perfect_length
+			var w := 1.4
+			return [
+				{"cap": "LESSON 4: WALLS", "sub": "EVERY WALL TAKES A BANG ITS OWN WAY", "dur": 3.5, "go": func():
+					_put(1, turned(Vector2(1290, 400)), Vector2.DOWN)
+					_station("glass", true)
+					_cam_goal = Vector2(520, 300)
+					_cam_focus = _cam_goal},
+				{"cap": "GLASS: ONE TAP SHATTERS IT", "keys": [[["TAP", "@p1_bang"], ""]], "dur": 4.0, "result": "SHATTERED!",
+					"who": 0, "go": func(): _station("glass"),
+					"at": [[w, 0, &"charge"], [w + 0.08, 0, &"release"]]},
+				{"cap": "ZIP IS TOO LIGHT: IT CAN'T BREAK WALLS", "sub": "IT GOES ROUND THEM INSTEAD", "dur": 4.5, "result": "NOTHING...",
+					"who": 0, "go": func():
+						_fresh_walls()
+						_kind(0, K.AGILE)
+						_station("glass"),
+					"at": [[w, 0, &"charge"], [w + 0.6, 0, &"release"]]},
+				{"cap": "THE ROBOT RAMS RIGHT THROUGH GLASS", "dur": 4.5, "result": "SMASHED THROUGH!", "who": 0, "go": func():
+						_fresh_walls()
+						_kind(0, K.HEAVY)
+						_station("glass", false, Vector2(0, 40)),
+					"at": [[w, 0, &"charge"], [w + float(hv.charge_time) * 0.6, 0, &"release"]]},
+				{"cap": "THICK WALL: 3 LAYERS", "sub": "PUFF: A TAP TAKES 1 LAYER, A FULL BANG TAKES 2",
+					"keys": [[["HOLD", "@p1_bang"], ""]], "dur": 7.5, "result": "BROKEN IN 2 HITS", "who": 0, "go": func():
+						_fresh_walls()
+						_kind(0, K.BALANCED)
+						_station("thick"),
+					"at": [[w, 0, &"charge"], [w + 0.08, 0, &"release"], [w + 2.0, 0, &"charge"], [w + 2.0 + float(bal.charge_time) + 0.1, 0, &"release"]]},
+				{"cap": "ROBOT: A PERFECT TAKES ALL 3 AT ONCE", "sub": "A TAP TAKES 1, A FULL BANG 2",
+					"keys": [[["HOLD", "@p1_bang"], ""]], "dur": 6.0, "result": "ONE HIT!", "who": 0, "go": func():
+						_fresh_walls()
+						_kind(0, K.HEAVY)
+						_station("thick"),
+					"at": [[w, 0, &"charge"], [w + float(hv.charge_time) - pl * 0.5, 0, &"release"]]},
+				{"cap": "STEEL NEVER BREAKS", "sub": "AND IT STOPS A BANG DEAD: HIDE BEHIND IT", "dur": 5.0, "result": "CLANG!", "who": 0,
+					"go": func():
+						_kind(0, K.BALANCED)
+						_station("steel"),
+					"at": [[w, 0, &"charge"], [w + float(bal.charge_time) + 0.1, 0, &"release"]]},
+				{"cap": "A DOOR SWINGS WHEN YOU BANG IT", "sub": "IT CAN'T BREAK. IT FLIPS TO THE OTHER SIDE", "dur": 4.5, "result": "SWUNG!",
+					"who": 0, "go": func(): _station("door"),
+					"at": [[w, 0, &"charge"], [w + 0.5, 0, &"release"]]},
+				{"cap": "LOW WALL: YOU CAN'T WALK OVER IT...", "sub": "PARTS AND BANGS FLY OVER IT", "dur": 3.2, "go": func():
+						_station("low", false, Vector2(0, 40))
+						goals[0] = TOUR_STAND.low[0] + Vector2(0, -60)},
+				{"cap": "...BUT YOUR BANG GOES OVER", "sub": "THE GLASS INSIDE IS ONLY REACHED BY A BANG", "dur": 4.5, "result": "OVER THE WALL!",
+					"who": 0, "go": func(): goals[0] = null,
+					"at": [[0.8, 0, &"charge"], [0.8 + float(bal.charge_time) + 0.1, 0, &"release"]]},
+				{"cap": "BARREL: BANG IT AND IT BLOWS UP", "sub": "THE BOOM SMASHES WALLS AND THROWS PEOPLE. STAND BACK!", "dur": 5.0,
+					"result": "BOOM!", "who": 0, "go": func(): _station("barrel"),
+					"at": [[w, 0, &"charge"], [w + float(bal.charge_time) + 0.1, 0, &"release"]]},
+				{"cap": "A FLASHING SPOT GROWS A NEW WALL", "sub": "HERE A CRATE. SMASH A CRATE FOR AN ITEM", "dur": 10.0, "result": "ITEM!",
+					"who": 0, "go": func():
+						_fresh_walls()
+						_station("crate"),
+					"at": [[7.0, 0, &"charge"], [7.0 + 0.5, 0, &"release"]]},
 			]
 		"bang":
 			# User 12-11 (first mockup): too quick, slow it down a little; explain the charge bar.
@@ -1493,6 +1576,14 @@ func _draw_result(C: Dictionary, beat: Dictionary) -> void:
 ## dummy in front.
 func _practice(which: String) -> void:
 	match which:
+		"walls":
+			_load_ground(LEVEL_WALLS, true)
+			tour = [{}, {}]
+			tour_crate = [null, null]
+			for i in 2:
+				var me := Vector2(400, 390)
+				_put(i, me if i == 0 else turned(me), Vector2.UP if i == 0 else Vector2.DOWN)
+			_split_on()
 		"parts", "dig":
 			_load_ground(LEVEL_SPLIT)
 			_clear_parts()
@@ -1595,6 +1686,9 @@ func _split_look(i: int) -> Vector2:
 			return p.position.lerp(bot.home, 0.5)
 	if step in [S_PARTS, S_DIG]:
 		return p.position.lerp(m.arena.homes[i].get_center(), 0.3)
+	if step == S_WALLS:
+		# The stations are up the lane from the walkway (orange's: down).
+		return p.position + Vector2(0, -20 if i == 0 else 100)
 	return p.position
 
 
@@ -1623,6 +1717,24 @@ func _view_art(i: int, world: Vector2) -> Vector2:
 ## Split-screen markers: an arrow over each half's dummy until that player is done, what the last hit was over the
 ## dummy, and BLEW UP / MISSED over the player.
 func _draw_split_marks(C: Dictionary, t: float) -> void:
+	if step == S_WALLS:
+		for i in 2:
+			var next := ""
+			for key: String in TOUR:
+				var a := _view_art(i, _sign_at(key, i))
+				if not tour[i].has(key) and next == "":
+					next = key
+				if not a.is_finite():
+					continue
+				if tour[i].has(key):
+					_tag(a - Vector2(ui._tw(TOUR_SIGN[key], false) / 2.0 + 3, 0), TOUR_SIGN[key], ui.K, C.ok)
+				else:
+					_tag(a - Vector2(ui._tw(TOUR_SIGN[key], false) / 2.0 + 3, 0), TOUR_SIGN[key], ui.TEAM[i].L, Color("#05080c", 0.9))
+			if next != "" and not done[i]:
+				var a := _view_art(i, _sign_at(next, i))
+				if a.is_finite():
+					_arrow(a, ui.TEAM[i].M, t, 4.0)
+		return
 	if step in [S_PARTS, S_DIG]:
 		for i in 2:
 			if done[i]:
@@ -1686,3 +1798,33 @@ func _draw_slots(C: Dictionary, t: float, y: float) -> void:
 		if k < have and _part_icon != null:
 			ui._c.draw_texture(_part_icon, Vector2(x + (size - _part_icon.get_width()) / 2.0, y + (size - _part_icon.get_height()) / 2.0))
 	ui._t("= WIN!", x0 + w + 8, y + 5, C.G, true, false)
+
+
+func _kind(i: int, kind: int) -> void:
+	m.picks[i] = kind
+	m.players[i].apply_kind(kind)
+
+
+## Walls demo: the actor steps onto a station's spot (placed, or walking the last bit), the camera on it.
+func _station(key: String, placed := false, back := Vector2.ZERO) -> void:
+	var stand: Vector2 = TOUR_STAND[key][0]
+	var facing: Vector2 = TOUR_STAND[key][1]
+	if placed:
+		_put(0, stand + back, facing)
+	else:
+		var p: LobangPlayer = m.players[0]
+		p.knockback = Vector2.ZERO
+		if p.position.distance_to(stand + back) > 160.0:
+			_put(0, stand + back + Vector2(-90, 30), facing)
+		goals[0] = stand + back
+		face[0] = facing
+	_cam_goal = Vector2(stand.x, 290)
+
+
+## Walls demo: every wall back as it was (the level built again), the actors where they stand.
+func _fresh_walls() -> void:
+	var at := [m.players[0].position, m.players[1].position]
+	_load_ground(LEVEL_WALLS, true)
+	for i in 2:
+		m.players[i].position = at[i]
+		m.players[i].lunge_from = at[i]

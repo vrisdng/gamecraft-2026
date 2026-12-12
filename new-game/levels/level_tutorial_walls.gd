@@ -1,8 +1,8 @@
 extends RefCounted
-## Tutorial wall tour (art/art_tutorial.gd step WALLS, user 12-11: "the training ground doesn't show what every wall
-## does"). Glass and thick walls have their own steps; this lane has the rest, one station each, left to right in
-## blue's lane (orange gets the turned twin): a steel post, a corner door, glass inside a low-wall pen, a barrel with
-## glass beside it, and a change slot that grows a crate.
+## Tutorial lesson 4, walls (art/art_tutorial.gd step WALLS, user 12-11: show what every wall does, and how each
+## character takes them on). One station each, left to right along the top of blue's lane (orange gets the turned
+## twin), all hit from the walkway below: glass, a thick wall, a steel post, a corner door, glass inside a low-wall pen,
+## a barrel with glass beside it, and a change slot that grows a crate.
 const DATA := {
 	"name": "Training ground: walls",
 	"floor": Rect2(152, 208, 1232, 480),
@@ -14,17 +14,23 @@ const DATA := {
 	"half": {
 		"edges": [],
 		"walls": [
-			{"kind": "steel", "rects": [Rect2(352, 236, 24, 64)]},
+			# Glass in 24 blocks: a BANG breaks the blocks its strip reaches.
+			{"kind": "brick", "rects": [Rect2(300, 240, 24, 24)]},
+			{"kind": "brick", "rects": [Rect2(324, 240, 24, 24)]},
+			{"kind": "brick", "rects": [Rect2(348, 240, 24, 24)]},
+			{"kind": "thick", "rects": [Rect2(452, 240, 24, 24)]},
+			{"kind": "thick", "rects": [Rect2(476, 240, 24, 24)]},
+			{"kind": "steel", "rects": [Rect2(588, 228, 24, 56)]},
 			# Inside the pen: only a BANG gets there, over the low walls.
-			{"kind": "brick", "rects": [Rect2(696, 240, 48, 24)]},
+			{"kind": "brick", "rects": [Rect2(896, 240, 48, 24)]},
 			# Beside the barrel: its BOOM shatters them.
-			{"kind": "brick", "rects": [Rect2(944, 232, 16, 24)]},
-			{"kind": "brick", "rects": [Rect2(944, 256, 16, 24)]},
+			{"kind": "brick", "rects": [Rect2(1150, 232, 16, 24)]},
+			{"kind": "brick", "rects": [Rect2(1150, 256, 16, 24)]},
 		],
-		"corner_doors": [{"hinge": Vector2(520, 290), "frames": [Rect2(512, 230, 16, 48), Rect2(532, 282, 48, 16)], "start": 0}],
-		"barrels": [Vector2(890, 262)],
-		"slots": [{"at": Vector2(1100, 266), "piece": "crate"}],
-		"low_walls": [Rect2(152, 440, 616, 8), Rect2(652, 216, 8, 96), Rect2(780, 216, 8, 96), Rect2(652, 304, 136, 8)],
+		"corner_doors": [{"hinge": Vector2(720, 290), "frames": [Rect2(712, 230, 16, 48), Rect2(732, 282, 48, 16)], "start": 0}],
+		"barrels": [Vector2(1096, 262)],
+		"slots": [{"at": Vector2(1290, 290), "piece": "crate"}],
+		"low_walls": [Rect2(152, 440, 616, 8), Rect2(852, 216, 8, 96), Rect2(980, 216, 8, 96), Rect2(852, 304, 136, 8)],
 	},
 	"fixed": {"edges": [], "walls": []},
 }
