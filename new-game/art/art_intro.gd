@@ -44,6 +44,9 @@ var veil := 0.0             ## 1..0: black over the screen that follows the film
 var _starts := PackedFloat32Array()
 var _sheet: Texture2D
 var _sheet_no := -1
+## The second sheet, loaded together with the first when the film starts (12-12: loading it mid-film cost a 60 ms
+## hitch at frame 308; at the start it hides in the first black frame).
+var _sheet2: Texture2D
 var _cues: Array = []
 var _cue := 0
 var _sounds := {}
@@ -88,6 +91,7 @@ func play() -> void:
 	_cue = 0
 	veil = 0.0
 	_page(0)
+	_sheet2 = load(SHEET % 1)
 	if ui.music != null and not _ducked:
 		_music_db = ui.music.volume_db
 		ui.music.volume_db = _music_db + DUCK_DB
@@ -99,7 +103,11 @@ func play() -> void:
 func _page(i: int) -> Texture2D:
 	if _sheet_no != i:
 		_sheet = null
-		_sheet = load(SHEET % i)
+		if i == 1 and _sheet2 != null:
+			_sheet = _sheet2
+			_sheet2 = null
+		else:
+			_sheet = load(SHEET % i)
 		_sheet_no = i
 	return _sheet
 
@@ -133,6 +141,7 @@ func _end(skipped: bool) -> void:
 	active = false
 	veil = 1.0
 	_sheet = null
+	_sheet2 = null
 	_sheet_no = -1
 	if skipped:
 		for voice in _voices:

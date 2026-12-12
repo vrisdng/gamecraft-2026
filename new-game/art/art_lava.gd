@@ -128,16 +128,36 @@ static func bake(img: Image, rects: Array, seed := 5) -> Dictionary:
 		if rng.randf() < 0.3:
 			inside.erase(p)
 	# Distance out from the pit, counting diagonals (1 = crust, 2 = glow, 3-4 = halftone glow).
+	# Only the pixels within 2 px of a rect's edge can touch the outside, so the search starts from those (12-12: the
+	# whole bake ran at every map change and showed as a hitch; the result is the same pixel for pixel).
+	var flat := PackedByteArray()
+	flat.resize(w * h)
+	for p: Vector2i in inside:
+		flat[p.y * w + p.x] = 1
 	var dist := {}
-	var front: Array = inside.keys()
+	var front: Array = []
+	for r: Rect2i in rects:
+		for y in range(maxi(r.position.y, 0), mini(r.end.y, h)):
+			for x in range(maxi(r.position.x, 0), mini(r.end.x, w)):
+				if x - r.position.x < 2 or r.end.x - 1 - x < 2 or y - r.position.y < 2 or r.end.y - 1 - y < 2:
+					if flat[y * w + x] == 1:
+						front.append(Vector2i(x, y))
 	for d in range(1, 5):
 		var next: Array = []
 		for p: Vector2i in front:
 			for dy in range(-1, 2):
+				var qy := p.y + dy
+				if qy < 0 or qy >= h:
+					continue
 				for dx in range(-1, 2):
-					var q := p + Vector2i(dx, dy)
-					if q.x < 0 or q.y < 0 or q.x >= w or q.y >= h or inside.has(q) or dist.has(q):
+					var qx := p.x + dx
+					if qx < 0 or qx >= w:
 						continue
+					var qi := qy * w + qx
+					if flat[qi] != 0:
+						continue
+					flat[qi] = 2
+					var q := Vector2i(qx, qy)
 					dist[q] = d
 					next.append(q)
 		front = next
@@ -189,7 +209,7 @@ static func bake(img: Image, rects: Array, seed := 5) -> Dictionary:
 				inner.append(p)
 	inner.sort()
 	if layers:
-		_bake_depth(mask)
+		_bake_depth(mask, rects)
 	var bubbles: Array = []
 	for i in mini(BUBBLES, inner.size()):
 		bubbles.append([inner[rng.randi_range(0, inner.size() - 1)], rng.randf()])
@@ -210,37 +230,47 @@ static func _dot(p: Vector2i, step: int, level: int) -> bool:
 
 
 ## Layers: green = px in from the edge of the molten surface, blue = px down from the rock lip (both /15).
-static func _bake_depth(mask: Image) -> void:
+## Flat byte arrays over the pit rects only: scanning the whole floor with get_pixel took about a quarter of a second
+## at every map change (a visible hitch in the tutorial, 12-12). Same result as before, pixel for pixel.
+static func _bake_depth(mask: Image, rects: Array) -> void:
 	var w := mask.get_width()
 	var h := mask.get_height()
-	var lit := func(x: int, y: int) -> bool:
-		return x >= 0 and y >= 0 and x < w and y < h and mask.get_pixel(x, y).r > 0.5
-	var depth := {}
-	var front: Array[Vector2i] = []
-	for y in h:
-		for x in w:
-			if not lit.call(x, y):
-				continue
-			for n: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
-				if not lit.call(x + n.x, y + n.y):
-					depth[Vector2i(x, y)] = 1
-					front.append(Vector2i(x, y))
-					break
+	var data := mask.get_data()
+	var bpp := 3 if mask.get_format() == Image.FORMAT_RGB8 else 1
+	var lit := PackedByteArray()
+	lit.resize(w * h)
+	var cells := PackedInt32Array()
+	for r: Rect2i in rects:
+		for y in range(maxi(r.position.y, 0), mini(r.end.y, h)):
+			for x in range(maxi(r.position.x, 0), mini(r.end.x, w)):
+				var i := y * w + x
+				if lit[i] == 0 and data[i * bpp] > 127:
+					lit[i] = 1
+					cells.append(i)
+	var depth := PackedByteArray()
+	depth.resize(w * h)
+	var front := PackedInt32Array()
+	for i in cells:
+		var x := i % w
+		var y := i / w
+		if x == 0 or y == 0 or x == w - 1 or y == h - 1 or lit[i - 1] == 0 or lit[i + 1] == 0 or lit[i - w] == 0 or lit[i + w] == 0:
+			depth[i] = 1
+			front.append(i)
 	for d in range(2, 16):
-		var next: Array[Vector2i] = []
-		for p in front:
-			for n: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
-				var q := p + n
-				if depth.has(q) or not lit.call(q.x, q.y):
+		var next := PackedInt32Array()
+		for i in front:
+			var x := i % w
+			var y := i / w
+			for q in [i - 1 if x > 0 else -1, i + 1 if x < w - 1 else -1, i - w if y > 0 else -1, i + w if y < h - 1 else -1]:
+				if q < 0 or depth[q] != 0 or lit[q] == 0:
 					continue
 				depth[q] = d
 				next.append(q)
 		front = next
-	for y in h:
-		for x in w:
-			if not lit.call(x, y):
-				continue
-			var s := 0
-			while s < 15 and lit.call(x, y - s - 1):
-				s += 1
-			mask.set_pixel(x, y, Color(1.0, float(depth.get(Vector2i(x, y), 15)) / 15.0, float(s) / 15.0))
+	for i in cells:
+		var x := i % w
+		var y := i / w
+		var s := 0
+		while s < 15 and y - s - 1 >= 0 and lit[i - (s + 1) * w] == 1:
+			s += 1
+		mask.set_pixel(x, y, Color(1.0, float(depth[i] if depth[i] > 0 else 15) / 15.0, float(s) / 15.0))
