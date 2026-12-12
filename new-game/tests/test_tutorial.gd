@@ -375,7 +375,13 @@ func _initialize() -> void:
 				await frames(120)
 				continue
 			var c: Vector2 = pod.center()
-			place(P[k], c + Vector2(-60, 0), Vector2.RIGHT)
+			# Come at the pod from a side with open floor: a pod can land against a wall (it did on the left, 12-12),
+			# and a player placed inside that wall is pushed out away from the pod.
+			for side: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+				place(P[k], c + side * 60.0, -side)
+				await frames(3)
+				if P[k].position.distance_to(c + side * 60.0) < 4.0:
+					break
 			P[k].bot_press(&"charge")
 			await frames(int(P[k].full_charge_time * 60) + 4)
 			P[k].bot_press(&"release")
