@@ -46,6 +46,20 @@ func _initialize() -> void:
 		check(not stand.is_empty() and stand.w == 30 and stand.h == 44 and stand.n == 6 and not skin._sheet("rocket_pad_" + team).is_empty(), "%s upright rocket (v3.5): 30x44, stages 0-5, and its pad" % team)
 	check(skin._sheet("rocket_lying_seg").get("n", 0) == 5 and skin._sheet("rocket_up_seg").get("n", 0) == 5 and skin._sheet("rocket_stand_seg").get("n", 0) == 5, "a flash silhouette for each of the 5 pieces")
 	check(skin._sounds.has("rocket_part") and skin._sounds.has("rocket_full"), "piece and lift-off sounds load")
+	# v3.9: each race builds its own ship (ZIP saucer, PUFF moon rocket, robot block rocket).
+	for kind in ["zip", "puff", "robot"]:
+		for team in ["blue", "orange"]:
+			var sh: Dictionary = skin._sheet("ship_%s_%s" % [kind, team])
+			check(not sh.is_empty() and sh.w == 30 and sh.h == 44 and sh.n == 6, "%s %s ship: 30x44, stages 0-5" % [team, kind])
+		check(skin._sheet("ship_%s_seg" % kind).get("n", 0) == 5 and skin.SHIP_PIECE_AT[kind].size() == 5, "%s ship: a flash silhouette and a spark spot for each piece" % kind)
+	var was: int = m.players[0].kind
+	var kinds := []
+	for k in [LobangCharacters.Kind.AGILE, LobangCharacters.Kind.BALANCED, LobangCharacters.Kind.HEAVY]:
+		m.players[0].kind = k
+		kinds.append(skin._ship_kind(0))
+	m.players[0].kind = was
+	check(kinds == ["zip", "puff", "robot"], "the ship follows the team's character: %s" % [kinds])
+	check(skin._ship_sheet(1).begins_with("ship_") and skin._ship_sheet(1).ends_with("_orange") and skin._ship_sheet(1, true).ends_with("_seg"), "orange's ship sheet: %s" % skin._ship_sheet(1))
 	var stages := []
 	for pair in [[0, 5], [1, 5], [2, 5], [4, 5], [5, 5], [1, 3], [2, 3], [3, 3], [6, 7], [7, 7], [1, 1], [9, 5]]:
 		stages.append(skin.rocket_stage(pair[0], pair[1]))
@@ -77,10 +91,16 @@ func _initialize() -> void:
 	check(skin._rocket_seen[0] == 4 and skin._rocket_from[0] == 2, "a second part: window and fins go on")
 	await _bank(1, 1)
 	check(skin._rocket_seen[1] == 2, "Orange banks a part: its rocket starts too")
+	m.players[0].kind = LobangCharacters.Kind.AGILE   # the saucer: it lifts off on its beam
+	m.players[1].kind = LobangCharacters.Kind.HEAVY
 	await _bank(0, 1)
 	check(not m.playing and skin._rocket_seen[0] == 5, "the third part finishes Blue's rocket (and wins)")
 	# The full rocket fires: a few frames draw without errors and the flame flickers.
 	await frames(10)
+	check(skin._ship_kind(0) == "zip" and skin._ship_kind(1) == "robot", "Blue's saucer lifts off on its beam, Orange has the block rocket")
+	await frames(40)
+	m.players[0].kind = was
+	m.players[1].kind = was
 	check(skin._rocket_seen[0] == 5, "the finished rocket stays finished")
 	# v3.5: it stands on the deck and lifts off in a smoke cloud; the results wait for it.
 	var base: Vector2 = skin._stand_base(0)

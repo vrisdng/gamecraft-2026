@@ -2654,6 +2654,20 @@ const LIFT_IGNITE := 0.45   ## engine lit, shaking, before it moves
 const SMOKE := [Color("#f4f0f8"), Color("#d2ccdf"), Color("#a7a0b8"), Color("#7a738d")]
 const SMOKE_LINE := Color("#261f33")
 const FLAME := [Color("#fff6d0"), Color("#ffd84a"), Color("#ff8f2a"), Color("#d83a1c")]
+## v3.9 (user 12-11: "each race's ship is different", "by race, not by looks; the aliens fly a UFO", "remember it's a
+## spaceship"): each team builds the ship of its character's race, same 30x44 frame and five pieces as rocket_stand,
+## baked by the art team's pixel/ships/rocket_kinds.py into ship_{zip,puff,robot}_{blue,orange} and ship_*_seg.
+## ZIP = flying saucer (rides up on its tractor beam, no flame), PUFF = moon rocket, robot = factory-built block rocket
+## with three thrusters. Off = everyone builds rocket_stand.
+const PER_RACE_SHIPS := true
+const SHIP_KIND := {"agile": "zip", "mid": "puff", "heavyA": "robot"}
+## Each ship's piece centres (for the sparks when a piece goes on), like STAND_PIECE_AT.
+const SHIP_PIECE_AT := {
+	"zip": [Vector2(15, 36), Vector2(15, 30), Vector2(15, 25), Vector2(15, 22), Vector2(15, 16)],
+	"puff": [Vector2(15, 37), Vector2(15, 26), Vector2(15, 16), Vector2(7, 32), Vector2(15, 9)],
+	"robot": [Vector2(15, 37), Vector2(15, 26), Vector2(15, 17), Vector2(3, 19), Vector2(15, 8)]}
+## Engine x offsets from the middle (art px). The saucer has none.
+const SHIP_NOZZLES := {"zip": [], "puff": [0.0], "robot": [-5.0, 0.0, 5.0]}
 
 
 ## The rocket's foot on the deck (art px): the middle of the home.
@@ -2661,12 +2675,29 @@ func _stand_base(t: int) -> Vector2:
 	return _a(arena.homes[t]).get_center().round()
 
 
+## Which race's ship team `t` builds: "zip", "puff", "robot", or "" for the old rocket_stand.
+func _ship_kind(t: int) -> String:
+	if not PER_RACE_SHIPS:
+		return ""
+	var kind := "puff"
+	for player: LobangPlayer in m.players:
+		if player.player_number == t + 1:
+			kind = SHIP_KIND.get(SPRITE.get(player.kind, "mid"), "puff")
+			break
+	return kind if not _sheet("ship_%s_blue" % kind).is_empty() else ""
+
+
+## The sheet for team `t`'s ship (or the white piece silhouettes with `seg`).
+func _ship_sheet(t: int, seg := false) -> String:
+	var kind := _ship_kind(t)
+	return ("rocket_stand" if kind == "" else "ship_" + kind) + "_" + ("seg" if seg else ("orange" if t else "blue"))
+
+
 ## The standing rocket with its pieces so far. It goes see-through while someone is behind it.
 func _draw_rocket_stand(ci: CanvasItem, t: int) -> void:
 	var stage: int = _rocket_seen[t]
 	if stage >= 5 and _clock - _rocket_t[t] < 60.0:
 		return   # lifting off: drawn on top (_draw_liftoffs)
-	var team := "orange" if t else "blue"
 	var base := _stand_base(t)
 	var at := base - Vector2(15, STAND_BASE)
 	var u := (_clock - _rocket_t[t]) / ROCKET_SNAP
@@ -2679,12 +2710,13 @@ func _draw_rocket_stand(ci: CanvasItem, t: int) -> void:
 		var p := player.position * 0.5
 		if player.position.y + player.body_radius < foot_y and absf(p.x - base.x) < 13.0 and p.y > base.y - 50.0:
 			alpha = 0.45
-	_frame(ci, "rocket_stand_" + team, stage, at, false, Color(1, 1, 1, alpha))
+	_frame(ci, _ship_sheet(t), stage, at, false, Color(1, 1, 1, alpha))
 	if u < 0.0 or u >= 1.0:
 		return
+	var centres: Array = SHIP_PIECE_AT.get(_ship_kind(t), STAND_PIECE_AT)
 	for piece in range(_rocket_from[t], stage):
-		_frame(ci, "rocket_stand_seg", piece, at, false, Color(1, 1, 1, pow(1.0 - u, 1.5)))
-		var c: Vector2 = at + STAND_PIECE_AT[piece]
+		_frame(ci, _ship_sheet(t, true), piece, at, false, Color(1, 1, 1, pow(1.0 - u, 1.5)))
+		var c: Vector2 = at + centres[piece]
 		for k in 6:
 			var q := (c + Vector2.from_angle(k * TAU / 6.0 + piece) * (5.0 + 13.0 * u)).round()
 			var col := Color(COL.w if k % 2 else COL.u, 1.0 - u)
@@ -2712,22 +2744,30 @@ func _draw_liftoffs(ci: CanvasItem) -> void:
 		var base := _stand_base(t)
 		var rise := liftoff_rise(e)
 		var shake := (1.0 if int(e * 30.0) % 2 else -1.0) if e < 0.6 else 0.0
-		var puffs := _liftoff_puffs(e, base)
+		var kind := _ship_kind(t)
+		var beam := kind == "zip"
+		var nozzles: Array = SHIP_NOZZLES.get(kind, [0.0])
+		var puffs := [] if beam else _liftoff_puffs(e, base)
 		var back: Array = []
 		var front: Array = []
 		for pf in puffs:
 			(back if pf[1] < base.y - 1.0 or rise > 4.0 else front).append(pf)
 		_draw_smoke(ci, back)
 		if e >= 0.1:
-			_draw_flame(ci, Vector2(base.x, base.y - rise + 1.0), e, 4.0 + minf(16.0, 26.0 * (e - 0.1)))
+			if beam:
+				_draw_tractor_beam(ci, base, rise, e)
+			else:
+				var length := 4.0 + minf(16.0, 26.0 * (e - 0.1))
+				for nx: float in nozzles:
+					_draw_flame(ci, Vector2(base.x + nx, base.y - rise + 1.0), e, length * (0.75 if nozzles.size() > 1 else 1.0))
 		var at := Vector2(base.x - 15.0 + shake, roundf(base.y - rise) - STAND_BASE)
-		_frame(ci, "rocket_stand_" + ("orange" if t else "blue"), 5, at)
+		_frame(ci, _ship_sheet(t), 5, at)
 		_draw_smoke(ci, front)
 		if e >= 0.1 and e < 0.2:
 			for k in 12:
 				for d in range(3, 9):
 					var q := base + Vector2(cos(k * TAU / 12.0) * d, 2.0 + sin(k * TAU / 12.0) * d * 0.5)
-					_r(ci, roundf(q.x), roundf(q.y), 1, 1, FLAME[0])
+					_r(ci, roundf(q.x), roundf(q.y), 1, 1, PSY_CYAN if beam else FLAME[0])
 
 
 ## Every puff alive `e` s into a lift-off from `base`: [x, y, radius, shade 0-3, fade 0-1].
@@ -2782,6 +2822,34 @@ func _draw_smoke(ci: CanvasItem, puffs: Array) -> void:
 		ci.draw_circle(c - Vector2(r, r) * 0.2, r * 0.85, Color(SMOKE[sh], alpha))
 		if sh > 0 and r > 3.0:
 			ci.draw_circle(c - Vector2(r, r) * 0.35, r * 0.35, Color(SMOKE[sh - 1], alpha))
+
+
+## The saucer's lift-off: a dithered cyan tractor beam from its lens down to the deck, light motes riding up it,
+## fading out as the saucer leaves.
+func _draw_tractor_beam(ci: CanvasItem, base: Vector2, rise: float, e: float) -> void:
+	var top := roundf(base.y - rise) - 3.0
+	var bottom := base.y + 2.0
+	var h := int(bottom - top)
+	var fade := clampf((e - 0.1) / 0.25, 0.0, 1.0) * clampf((3.5 - e) / 1.0, 0.0, 1.0)
+	if h < 1 or fade <= 0.0:
+		return
+	var tick := int(e * 20.0)
+	for yy in h:
+		var f := float(yy) / float(h)
+		var half := int(2.0 + 5.0 * minf(1.0, f * float(h) / 40.0))
+		for dx in range(-half, half + 1):
+			var edge := absi(dx) == half
+			if not edge and (dx + yy + tick) % 2 == 0:
+				continue
+			_r(ci, roundf(base.x) + dx, top + yy, 1, 1, Color(COL.W if edge else PSY_CYAN, fade * (0.8 if edge else 0.45)))
+	for k in 6:
+		var y := bottom - fmod(e * 60.0 + k * 11.0, float(h))
+		var x := roundf(base.x) + roundi((_hash01(k, 9) - 0.5) * 6.0)
+		_r(ci, x, roundf(y), 1, 1, Color(COL.W, fade))
+	for k in 16:
+		var q := base + Vector2(cos(k * TAU / 16.0) * 8.0, 2.0 + sin(k * TAU / 16.0) * 3.0)
+		if (k + tick) % 2 == 0:
+			_r(ci, roundf(q.x), roundf(q.y), 1, 1, Color(PSY_CYAN, fade * 0.8))
 
 
 func _draw_flame(ci: CanvasItem, nozzle: Vector2, e: float, length: float) -> void:
