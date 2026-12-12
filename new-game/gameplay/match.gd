@@ -16,6 +16,8 @@ signal gold_picked(player: LobangPlayer, loot: LobangLoot)
 signal gold_banked(player: LobangPlayer, count: int)
 ## Gold leaves a carrier for any reason except falling in a pit (blast, ram, misfire, swinging door).
 signal gold_knocked_loose(player: LobangPlayer, count: int)
+## A lost part (in lava, or stuck in a bank) came back: `from` is where it was lost, loot.position where it is now.
+signal gold_respawned(loot: LobangLoot, from: Vector2)
 ## A player took an item off the floor (kind is LobangItem.Kind).
 signal item_picked(player: LobangPlayer, kind: int)
 ## A BANG or ram landed on `victim`. strong: it knocks them away or stuns them (not a tap that only stops a charge).
@@ -48,6 +50,9 @@ signal struggle_ended(attacker: LobangPlayer, victim: LobangPlayer, attacker_won
 ## and cargo pods fall from orbit instead of the level's fixed item crates. Numbers on the Hazards node.
 @export var lava_eruptions := true
 @export var cargo_drops := true
+## A part that falls into a lava pit (on its own or with whoever carried it) comes back in a random gold zone other
+## than the one it first appeared in (user 12-11), not back where it started. False: back at its starting spot.
+@export var lava_respawn_elsewhere := true
 @export var clash_struggles := true
 @export var clash_gap := 18.0
 ## The struggle going on, or empty: attacker, victim, area, power, perfect, force, t (from -struggle_intro), tug
@@ -496,29 +501,37 @@ func _set_up_bots(enabled := true) -> void:
 func _spawn_gold(zone_index := 0) -> bool:
 	var final := issued == total_gold - 1
 	zone_index = posmod(zone_index, arena.spawn_zones.size())
-	var zone := arena.spawn_zones[zone_index]
+	var point := _free_spot_in_zone(zone_index)
+	if point == Vector2.INF:
+		return false
+	var loot := LOOT.instantiate() as LobangLoot
+	loot.position = point
+	loot.origin = point
+	loot.zone = zone_index
+	loot.final_gold = final
+	resources.add_child(loot)
+	issued += 1
+	if final:
+		ui.notice = "LAST PART"
+	return true
+
+
+## A random spot in gold zone `zone_index` where a part may appear (not in a wall, pit or home, and clear of the
+## other parts, `skip` aside), or INF when none turns up.
+func _free_spot_in_zone(zone_index: int, skip: LobangLoot = null) -> Vector2:
+	var zone := arena.spawn_zones[posmod(zone_index, arena.spawn_zones.size())]
 	for attempt in range(80):
 		var point := Vector2(randf_range(zone.position.x, zone.end.x), randf_range(zone.position.y, zone.end.y))
 		if not arena.can_spawn_at(point):
 			continue
 		var clear := true
 		for loot: LobangLoot in resources.get_children():
-			if not loot.is_queued_for_deletion() and loot.position.distance_to(point) < 40.0:
+			if loot != skip and not loot.is_queued_for_deletion() and loot.position.distance_to(point) < 40.0:
 				clear = false
 				break
-		if not clear:
-			continue
-		var loot := LOOT.instantiate() as LobangLoot
-		loot.position = point
-		loot.origin = point
-		loot.zone = zone_index
-		loot.final_gold = final
-		resources.add_child(loot)
-		issued += 1
-		if final:
-			ui.notice = "LAST PART"
-		return true
-	return false
+		if clear:
+			return point
+	return Vector2.INF
 
 
 func _step_loot(delta: float) -> void:
@@ -533,7 +546,7 @@ func _step_loot(delta: float) -> void:
 			_magnet_pull(loot, delta)
 			_move_loot(loot, delta)
 			if arena.pit_at(loot.position):
-				_recover_loot(loot)
+				_recover_loot(loot, lava_respawn_elsewhere)
 		if not loot.refill_triggered and loot.position.distance_to(loot.origin) > 22.0:
 			_mark_moved(loot)
 		if loot.carrier == null and loot.reveal_left <= 0.0:
@@ -762,10 +775,22 @@ func _in_any_bank(player: LobangPlayer) -> bool:
 	return false
 
 
-func _recover_loot(loot: LobangLoot) -> void:
-	loot.position = loot.origin
+## Puts a lost part back: where it first appeared, or with `elsewhere` (it fell into lava) at a free spot in another
+## gold zone, picked at random, which becomes its new starting spot (the same zone on a map with only one).
+func _recover_loot(loot: LobangLoot, elsewhere := false) -> void:
+	var lost_at := loot.position
+	var point := loot.origin
+	if elsewhere and not arena.spawn_zones.is_empty():
+		var zone := other_zone(loot.zone)
+		var spot := _free_spot_in_zone(zone, loot)
+		if spot != Vector2.INF:
+			point = spot
+			loot.zone = zone
+			loot.origin = spot
+	loot.position = point
 	loot.velocity = Vector2.ZERO
 	loot.reveal_left = 1.0
+	gold_respawned.emit(loot, lost_at)
 
 
 ## count 0 drops everything; otherwise only the last `count` pieces picked up.
@@ -789,7 +814,7 @@ func _drop_inventory(player: LobangPlayer, toward: Vector2, recover := false, co
 			loot.velocity = toward.rotated((index - 1) * 0.19)
 		loot.show()
 		if recover:
-			_recover_loot(loot)
+			_recover_loot(loot, lava_respawn_elsewhere)
 	var dropped := player.inventory.size() - keep
 	player.inventory.resize(keep)
 	if dropped > 0 and not recover:
