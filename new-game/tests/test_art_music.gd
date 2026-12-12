@@ -27,7 +27,8 @@ func _initialize() -> void:
 		return
 	var s: AudioStream = music.stream
 	check(s is AudioStreamOggVorbis and s.loop, "the music is the ogg and loops")
-	check(absf(s.get_length() - 73.07) < 0.3, "the music is the Tatamusic track (user 12-12, %.2f s)" % s.get_length())
+	check(ui._track == "menu" and absf(s.get_length() - 28.16) < 0.3,
+		"the main menu plays the Mykola Sosin menu track (user 12-12, %.2f s)" % s.get_length())
 	check(music.playing and ui.screen == ui.Screen.MAIN, "it plays on the main menu")
 	check(music.bus == "Music", "it is on the Music bus")
 	var bus := AudioServer.get_bus_index("Music")
@@ -39,9 +40,13 @@ func _initialize() -> void:
 	ui._enter_lobby([false, true], "local")
 	ui._start_local()
 	await wait(30)
-	check(music.playing and ui.screen == ui.Screen.PLAY, "it keeps playing in a match")
+	check(music.playing and ui.screen == ui.Screen.PLAY, "music plays in a match")
+	var b: AudioStream = music.stream
+	check(ui._track == "battle" and b is AudioStreamOggVorbis and b.loop and absf(b.get_length() - 73.07) < 0.3,
+		"a match plays the Tatamusic battle track, looping (%.2f s)" % b.get_length())
 	ui._open_pause()
 	await wait(10)
-	check(music.playing and not music.stream_paused, "and on the pause screen (the tree is paused, the music isn't)")
+	check(music.playing and not music.stream_paused and ui._track == "battle",
+		"the battle track keeps going on the pause screen (the tree is paused, the music isn't)")
 	print("art music test: %d failure(s)" % failures)
 	quit(1 if failures > 0 else 0)
