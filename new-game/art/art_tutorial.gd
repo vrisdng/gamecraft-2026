@@ -26,7 +26,7 @@ const STEPS := [
 		"sub": "ZIP IS FAST WITH A LONG LUNGE. PUFF IS GOOD AT EVERYTHING. THE ROBOT IS SLOW BUT HITS HARDEST."},
 	{"name": "STEAL", "title": "HIT THE BOT, GRAB THE PART IT DROPS, CARRY IT HOME", "task": "STOLEN",
 		"sub": "A BANG KNOCKS ITS PART ONTO THE FLOOR. WALK OVER THE PART TO PICK IT UP. IN A MATCH, THIS IS HOW YOU STEAL."},
-	{"name": "MASH", "title": "MASH YOUR BANG KEY! PULL THE BAR YOUR WAY", "task": "WIN THE MASH",
+	{"name": "MASH", "title": "MASH YOUR BANG KEY! PULL THE BAR YOUR WAY", "task": "WIN THE MASH", "demo": "showdown",
 		"keys": [[["@p1_bang"], "BLUE"], [["@p2_bang"], "ORANGE"]], "note": "HAPPENS WHEN CHARGED BANGS MEET HEAD-ON, OR ON THE EDGE"},
 	{"name": "HAZARDS", "title": "DODGE THE SHADOWS. SMASH A POD FOR AN ITEM", "task": "ITEM",
 		"sub": "RED RING = LAVA LANDS THERE. HOT LAVA SLOWS YOU. STEEL WALLS NEVER BREAK."},
@@ -238,8 +238,7 @@ func _begin(n: int) -> void:
 				bots.append({"team": i, "pos": at, "home": at, "dir": 1.0 if i == 0 else -1.0, "vel": Vector2.ZERO,
 					"stun": 0.0, "part": true, "regrow": 0.0, "hit_t": -9.0})
 		S_MASH:
-			_load_ground(LEVEL_OPEN)
-			_set_up_mash()
+			mash_wait = -1.0
 		S_HAZARDS:
 			_set_hazards(true)
 			m.hazards.reset()
@@ -482,7 +481,7 @@ func _on_item(player: LobangPlayer, _kind: int) -> void:
 
 
 func _on_struggle_ended(a: LobangPlayer, b: LobangPlayer, won: bool) -> void:
-	if not active or step != S_MASH:
+	if not active or step != S_MASH or demo_on:
 		return
 	if won:
 		done[a.player_number - 1] = true
@@ -1125,6 +1124,8 @@ var _cam_on := false              ## the tutorial owns the camera (a demo, or ea
 var _cam_k := 0.0                 ## 0 = normal view, 1 = fully pushed in
 var _cam_focus := CENTER
 var _cam_goal := CENTER
+var _cam_zoom := DEMO_ZOOM        ## the demo's push-in now (a beat can ask for its own, "zoom"; "cut" jumps to it)
+var _cam_zoom_goal := DEMO_ZOOM
 var demo_part: LobangLoot         ## the part orange carries through a demo (kept, so it keeps its look)
 var _slow := false
 var split: CanvasLayer            ## practice split screen (user 12-11 picked "real split screen, two cameras")
@@ -1195,20 +1196,40 @@ func _next_beat() -> void:
 		return
 	var beat: Dictionary = demo_beats[demo_i]
 	_set_slow(beat.get("slow", false))
+	_cam_zoom_goal = float(beat.get("zoom", DEMO_ZOOM))
 	if beat.has("go"):
 		(beat.go as Callable).call()
+	if beat.get("cut", false):
+		_cam_zoom = _cam_zoom_goal
+		_cam_focus = _cam_goal
 
 
 func _step_demo(delta: float) -> void:
+	var beat0: Dictionary = demo_beats[demo_i]
+	if not m.struggle.is_empty() and not m.struggle.has("demo_rates"):
+		# Script who wins the mash: "rates" (presses a second, [blue, orange]) from this beat or the next.
+		var rb: Dictionary = beat0
+		if not rb.has("rates") and demo_i + 1 < demo_beats.size():
+			rb = demo_beats[demo_i + 1]
+		if rb.has("rates"):
+			var r: Array = rb.rates
+			var att: int = m.players.find(m.struggle.attacker)
+			m.struggle.bot_rate = [r[att], r[1 - att]]
+		m.struggle["demo_rates"] = true
+	if beat0.get("hold", false) and not m.struggle.is_empty():
+		# The mash runs its own clock; the beat waits for it.
+		demo_total += delta
+		return
+	var was := demo_t
 	demo_t += delta
 	demo_total += delta
 	var beat: Dictionary = demo_beats[demo_i]
 	for a in beat.get("at", []):
 		# [time, player, action] or [time, Callable]: fires once, on the frame the beat's clock passes it.
-		if a.size() == 2 and demo_t - delta < a[0] and demo_t >= a[0]:
+		if a.size() == 2 and was <= a[0] and a[0] < demo_t:
 			(a[1] as Callable).call()
 			continue
-		if a.size() == 3 and demo_t - delta < a[0] and demo_t >= a[0]:
+		if a.size() == 3 and was <= a[0] and a[0] < demo_t:
 			var p: LobangPlayer = m.players[a[1]]
 			if beat.get("dig", false) and (demo_part == null or not is_instance_valid(demo_part) or demo_part.stuck == LobangLoot.Stuck.NONE):
 				continue   # dug out: stop tapping (another tap would be a real BANG)
@@ -1329,6 +1350,46 @@ func _demo_script(which: String) -> Array:
 				{"cap": "PICK IT UP AND CARRY IT HOME", "dur": 7.0, "follow": true, "go": func():
 					goals[0] = demo_part.position if is_instance_valid(demo_part) else heap,
 					"at": [[1.6, func(): goals[0] = home]]},
+			]
+		"showdown":
+			# User 12-11: the head-on clash told like a western standoff: wide shot, close-ups cut back and forth, both
+			# draw (charge) in silence, then they go at once.
+			var gap := 300.0
+			var mid := CENTER
+			var a := mid - Vector2(gap * 0.5, 0)
+			var o := mid + Vector2(gap * 0.5, 0)
+			var edge_off: float = b.bang_width * 0.5 + b.body_radius + 3.0
+			return [
+				{"cap": "HIGH NOON ON THE ROCK", "sub": "TWO CREWS. ONE PART. NOBODY BLINKS", "dur": 3.2, "western": true, "zoom": 1.25, "cut": true,
+					"go": func():
+						_clear_parts()
+						_put(0, a - Vector2(160, 0), Vector2.RIGHT)
+						_put(1, o + Vector2(160, 0), Vector2.LEFT)
+						goals = [a, o]
+						face = [Vector2.RIGHT, Vector2.LEFT]
+						var loot := _drop_part(mid + Vector2(0, -60), Vector2.ZERO)
+						loot.lock_player(0, 99.0)
+						loot.lock_player(1, 99.0)
+						_cam_goal = mid},
+				{"cap": "", "dur": 1.0, "western": true, "zoom": 4.5, "cut": true, "go": func(): _cam_goal = a + Vector2(0, -10)},
+				{"cap": "", "dur": 0.9, "western": true, "zoom": 4.5, "cut": true, "go": func(): _cam_goal = o + Vector2(0, -10),
+					"at": [[0.1, 0, &"charge"], [0.1, 1, &"charge"]]},
+				{"cap": "", "dur": 0.5, "western": true, "zoom": 5.0, "cut": true, "go": func(): _cam_goal = mid + Vector2(0, -60)},
+				{"cap": "BOTH CHARGED. BOTH GO.", "sub": "TWO BANGS MEET HEAD-ON: A CLASH!", "dur": 0.8, "western": true, "zoom": 1.9,
+					"cut": true, "go": func(): _cam_goal = mid,
+					"at": [[0.25, 0, &"release"], [0.25, 1, &"release"]]},
+				{"cap": "MASH YOUR BANG KEY!", "sub": "WHOEVER MASHES FASTER PULLS THE BAR AND LANDS THEIR BANG",
+					"keys": [[["@p1_bang"], "BLUE"], [["@p2_bang"], "ORANGE"]], "dur": 3.0, "hold": true, "rates": [14.0, 6.0],
+					"result": "BLUE WINS!", "who": 0, "at": [[0.0, func(): pass]]},
+				{"cap": "CLIPPED BY THE EDGE OF A BANG?", "sub": "THE YELLOW-BLACK STRIPES ON ITS SIDES: THAT'S THE EDGE", "dur": 1.0 + b.full_charge_time + 0.1, "go": func():
+						_put(0, mid - Vector2(140, 0), Vector2.RIGHT)
+						_put(1, mid + Vector2(60, edge_off), Vector2.LEFT)
+						_cam_goal = mid
+						_cam_zoom_goal = 2.0,
+					"at": [[1.0, 0, &"charge"]]},
+				{"cap": "MASH TO DODGE IT!", "sub": "MASH FASTER THAN THE ONE WHO HIT YOU AND YOU SLIP AWAY",
+					"keys": [[["@p2_bang"], "ORANGE"]], "dur": 3.0, "hold": true, "rates": [5.0, 14.0], "result": "DODGED!", "who": 1,
+					"at": [[0.0, 0, &"release"]]},
 			]
 		"crews":
 			var K := LobangCharacters.Kind
@@ -1475,9 +1536,10 @@ func _cam_step(delta: float) -> void:
 	var want := 1.0 if demo_on else 0.0
 	_cam_k = move_toward(_cam_k, want, real / 0.7)
 	_cam_focus = _cam_focus.lerp(_cam_goal, 1.0 - exp(-4.0 * real))
+	_cam_zoom = lerpf(_cam_zoom, _cam_zoom_goal, 1.0 - exp(-3.0 * real))
 	var fit: Array = m.camera_fit()
 	var e := _cam_k * _cam_k * (3.0 - 2.0 * _cam_k)
-	m.camera.zoom = (fit[0] as Vector2) * lerpf(1.0, DEMO_ZOOM, e)
+	m.camera.zoom = (fit[0] as Vector2) * lerpf(1.0, _cam_zoom, e)
 	m.camera.position = (fit[1] as Vector2).lerp(_cam_focus, e)
 	if not demo_on and _cam_k <= 0.0:
 		_cam_on = false
@@ -1489,6 +1551,9 @@ func _cam_step(delta: float) -> void:
 func _draw_demo(C: Dictionary, t: float) -> void:
 	var beat: Dictionary = demo_beats[demo_i]
 	var bar := 34.0
+	if beat.get("western", false):
+		_draw_western(C, t)
+		bar = 52.0
 	var cine := String(ui._cine.get("mode", "")) != ""
 	# Black fade while the actors are put on their marks.
 	if demo_total < DEMO_FADE + 0.3:
@@ -1635,6 +1700,9 @@ func _draw_result(C: Dictionary, beat: Dictionary) -> void:
 ## dummy in front.
 func _practice(which: String) -> void:
 	match which:
+		"showdown":
+			_load_ground(LEVEL_OPEN)
+			_set_up_mash()
 		"crews":
 			_load_ground(LEVEL_SPLIT)
 			_clear_parts()
@@ -1973,3 +2041,15 @@ func _step_crew_pads(i: int) -> void:
 		if p.position.distance_to(pad[0]) < 20.0 and p.kind != kind and not p.charging and p.lunge_left <= 0.0:
 			_kind(i, kind)
 			ui._play("gold", 1.8, -12.0)
+
+
+## Western look for the showdown beats: a warm wash, dust blowing across, a faint film flicker.
+func _draw_western(C: Dictionary, t: float) -> void:
+	var flick := 0.03 * (1.0 if int(t * 24.0) % 5 == 0 else 0.0)
+	ui._r(0, 0, 640, 360, Color(0.95, 0.62, 0.28, 0.2 + flick))
+	for k in 26:
+		var seed := float(k) * 37.1
+		var y := fmod(seed * 3.7, 250.0) + 55.0
+		var x := fmod(seed * 11.0 + t * (160.0 + fmod(seed, 90.0)), 700.0) - 30.0
+		var len := 6.0 + fmod(seed, 14.0)
+		ui._r(x, y, len, 1, Color(0.95, 0.82, 0.6, 0.35))

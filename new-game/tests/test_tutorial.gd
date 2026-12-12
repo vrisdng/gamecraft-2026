@@ -324,6 +324,26 @@ func _initialize() -> void:
 	check(m.scores[0] < m.target_score, "practice never finishes a rocket")
 	check(await wait_step(6), "the mash step starts")
 
+	# ---- 6 the showdown demo (user 12-11: a western standoff): a head-on clash blue wins, then an edge graze orange dodges
+	check(tut.demo_on and tut.demo_name == "showdown", "lesson 7 opens with the showdown demo")
+	var mashes: Array = []
+	var saw_close := false
+	var on_end := func(a: LobangPlayer, _b: LobangPlayer, won: bool): mashes.append([m.struggle_last.get("clash", false), a.player_number, won])
+	m.struggle_ended.connect(on_end)
+	for i in 60 * 30:
+		await physics_frame
+		if tut.demo_on and tut._cam_zoom > 4.0:
+			saw_close = true
+		if not tut.demo_on:
+			break
+	m.struggle_ended.disconnect(on_end)
+	check(saw_close, "the standoff cuts to close-ups")
+	check(mashes.size() == 2, "the demo shows two mashes (%d)" % mashes.size())
+	if mashes.size() == 2:
+		check(mashes[0][0] and ((mashes[0][1] == 1) == mashes[0][2]), "first: a head-on clash, and blue wins it")
+		check(not mashes[1][0] and mashes[1][1] == 1 and not mashes[1][2], "then: blue grazes orange with the edge, orange mashes free")
+	check(not tut.demo_on and tut.step == 6 and tut.done == [false, false], "the demo ends by itself and ticks nothing")
+
 	# ---- 6 the mash starts by itself, waits for the first press, a win passes
 	check(m.arena.level_path == tut.LEVEL_OPEN, "the divider is gone for the mash step")
 	for p in P:
