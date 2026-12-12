@@ -36,6 +36,7 @@ func _initialize() -> void:
 	var m = load("res://main.tscn").instantiate()
 	m.cargo_drops = false  # v3.5: tests the level as built (fixed crates, no lava bursts)
 	m.lava_eruptions = false
+	m.stuck_chance = 0.0  # 12-11: it moves refills by hand; a stuck one would stay put (stuck parts: test_stuck_parts)
 	root.add_child.call_deferred(m)
 	await process_frame
 	await process_frame
