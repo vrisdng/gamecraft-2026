@@ -439,14 +439,8 @@ func _input_list(event: InputEventKey) -> void:
 		if _lock > 0.0:
 			return
 		var id: String = ids[at]
-		if screen == Screen.RESULTS and id == "rematch" and not _online_match and not (_bot[0] or _bot[1]):
-			# Local 2P: both have to press their own key (a mashed key can't skip the results).
-			_rematch[0] = _rematch[0] or event.physical_keycode == KEY_E
-			_rematch[1] = _rematch[1] or event.physical_keycode in [KEY_1, KEY_KP_1, KEY_ENTER, KEY_KP_ENTER]
-			_play("perfect_in", 1.2)
-			if _rematch[0] and _rematch[1]:
-				_click("rematch")
-			return
+		# Local 2P (user 12-12): either player's own key (P1 E, P2 1) starts the next match straight away; _lock
+		# still stops a BANG mashed at the end of the match from skipping the results.
 		_click(id)
 
 
@@ -2104,20 +2098,18 @@ func _draw_results() -> void:
 		_r(320 - lw / 2.0 - 10, 300, lw + 20, 16, Color("#05080c", 0.6))
 		_tc(line, 320, 305, C.mut, false, false)
 	elif not (_bot[0] or _bot[1]):
+		# Either player can start the next match (user 12-12): BLUE [E] OR ORANGE [1]: PLAY AGAIN.
 		var draw_line := func(dry: bool) -> int:
 			var x := 0.0 if dry else _rx
 			var w := 0
-			w += (_tw("REMATCH NEEDS BOTH:", false) if dry else _t("REMATCH NEEDS BOTH:", x + w, 306, C.mut, false, false)) + 8
 			for i in 2:
-				var done := _rematch[i]
-				var s := "%s %s" % [TEAM[i].name, "✓" if done else "…"]
+				var s: String = TEAM[i].name
 				w += (_tw(s) if dry else _t(s, x + w, 305, TEAM[i].M)) + 4
-				var s2 := "PRESSED" if done else "PRESS"
-				w += (_tw(s2, false) if dry else _t(s2, x + w, 306, C.dim, false, false)) + 3
 				var key := "E" if i == 0 else "1"
-				w += (_tw(key, false) + 4 if dry else _keycap(x + w, 304, key)) + (8 if i == 0 else 0)
+				w += (_tw(key, false) + 4 if dry else _keycap(x + w, 304, key)) + 6
 				if i == 0:
-					w += (_tw("·") if dry else _t("·", x + w, 305, C.dim)) + 8
+					w += (_tw("OR", false) if dry else _t("OR", x + w, 306, C.dim, false, false)) + 6
+			w += (_tw("TO PLAY AGAIN", false) if dry else _t("TO PLAY AGAIN", x + w, 306, C.mut if _lock > 0.0 else C.G, false, false))
 			return w
 		var lw: int = draw_line.call(true)
 		_rx = 320 - floorf(lw / 2.0)

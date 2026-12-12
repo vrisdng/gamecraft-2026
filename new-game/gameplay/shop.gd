@@ -16,11 +16,13 @@ extends Node2D
 ##   player, the close-up plays, they go round the planet and land face down next to you, stunned MECH_DAZE. Hits in
 ##   front dent the armour (MECH_HP; full BANG 2, PERFECT 3, medium 1), a hit in the back or an orbital strike wrecks
 ##   it; the item key climbs out (it is gone for good).
-## ZIP (AGILE): POWER CORE (1): CORE_TIME seconds of harder BANGs: one wall layer per hit, knock-back x CORE_FORCE,
-##   CORE_STUN of stun and every part knocked loose. ENERGY DOME (2): the other base is shut for DOME_TIME seconds;
-##   nothing can be delivered there and its owner bounces off. REMOTE (3): a signal flies at the other player; when it
+## ZIP (AGILE): ENERGY DOME (1): the other base is shut for DOME_TIME seconds; nothing can be delivered there and its
+##   owner bounces off. POWER CORE (2, user 12-12): ZIP hits as hard as the robot (walls: tap 1 layer, full 2, PERFECT
+##   3; the robot's knock-back) until ZIP falls in the lava; no time limit.
+##   REMOTE (3): a signal flies at the other player; when it
 ##   lands the close-up plays, then every part they carry drops and their controls are reversed for REVERSE_TIME.
-## ROBOT (HEAVY): BOMB (1): thrown ahead, goes off BOMB_FUSE after it lands, like a barrel. MAGNET (2, one go): pulls
+## ROBOT (HEAVY): BOMB (1): thrown ahead, goes off BOMB_FUSE after it lands, like a barrel; it can't be hit or knocked
+##   away (a BANG clanks off it), the only way out is to run out of its ring. MAGNET (2, one go): pulls
 ##   every loose part in MAGNET_REACH to you and one off the other player's back if they are close; pulled parts fly
 ##   over lava. ORBITAL STRIKE (3): the close-up plays, then STRIKES beams come down one after another, each on the
 ##   other player: its red ring follows them and locks STRIKE_LOCK before the beam, so someone who keeps running can
@@ -47,6 +49,10 @@ signal mech_dented(player: LobangPlayer, damage: int)
 signal mech_wrecked(player: LobangPlayer)
 signal bomb_thrown(bomb: Dictionary)
 signal bomb_blew(point: Vector2)
+## After a bomb went off: who it caught (they fly, go dizzy, lose their parts).
+signal bomb_done(bomb: Dictionary, caught: Array)
+## A BANG at a bomb on the floor: it doesn't move, the attacker bounces off (user 12-12: you can only run).
+signal bomb_clanked(player: LobangPlayer, bomb: Dictionary)
 signal magnet_pulled(player: LobangPlayer)
 signal strike_landed(point: Vector2)
 signal dome_bounced(player: LobangPlayer)
@@ -55,7 +61,7 @@ signal cg_ended(cg: Dictionary)
 
 const GEAR := {
 	LobangCharacters.Kind.BALANCED: ["missile", "jetpack", "mech"],
-	LobangCharacters.Kind.AGILE: ["core", "dome", "remote"],
+	LobangCharacters.Kind.AGILE: ["dome", "core", "remote"],
 	LobangCharacters.Kind.HEAVY: ["bomb", "magnet", "orbital"],
 }
 const NAMES := {"missile": "HOMING MISSILE", "jetpack": "JETPACK", "mech": "EXO MECH", "core": "POWER CORE",
@@ -66,7 +72,7 @@ const CAST := [1.5, 2.4, 3.6]
 const PART_RETURN := 5.0
 ## Close-ups (baked from the opening-film thread's storyboards, art/shop/cg_*.gd): their length in seconds, plus
 ## CG_BARS at each end where the black bars slide over the game.
-const CG_LEN := {"mech": 7.55, "remote": 4.38, "orbital": 4.42}
+const CG_LEN := {"mech": 7.55, "remote": 4.38, "orbital": 4.18}
 const CG_BARS := 0.3
 
 const MISSILE_SHOTS := 2
@@ -92,9 +98,8 @@ const CLAW_SHOW := 0.35
 const MECH_THROW := 70.0
 const MECH_DAZE := 5.0
 const WRECK_STUN := 1.2
-const CORE_TIME := 10.0
-const CORE_FORCE := 1.5
-const CORE_STUN := 0.5
+## The POWER CORE gives ZIP these of the robot's numbers.
+const CORE_STATS := ["wall_layers", "wall_full_layers", "wall_perfect_layers", "hit_force", "hit_reward"]
 const DOME_TIME := 10.0
 const DOME_PUSH := 380.0
 const REMOTE_SPEED := 420.0
@@ -105,6 +110,10 @@ const BOMB_THROW := 190.0
 const BOMB_FLIGHT := 0.45
 const BOMB_FUSE := 1.0
 const BOMB_RADIUS := 136.0
+## Whoever it catches is dizzy at least this long (the approved bomb-hit mockup: lands sooty and dizzy).
+const BOMB_STUN := 1.0
+## How hard a BANG at the bomb throws the attacker back.
+const BOMB_RECOIL := 260.0
 const MAGNET_REACH := 230.0
 const MAGNET_STEAL := 200.0
 const MAGNET_TIME := 1.6
@@ -385,10 +394,6 @@ func _step_player(i: int, delta: float) -> void:
 				st.left = 0.0
 				if st.uses <= 0:
 					_lose_gear(player)
-		"core":
-			st.left = maxf(0.0, st.left - delta)
-			if st.left <= 0.0:
-				_lose_gear(player)
 		"mech":
 			pass
 	if st.magnet > 0.0:
@@ -424,13 +429,9 @@ func _finish_cast(player: LobangPlayer, tier: int) -> void:
 			player.bang_override = _claw
 			player.absorb = _armour
 		"core":
-			st.left = CORE_TIME
-			player.wall_layers = maxi(player.wall_layers, 1)
-			player.wall_full_layers = maxi(player.wall_full_layers, 1)
-			player.wall_perfect_layers = maxi(player.wall_perfect_layers, 1)
-			player.hit_force *= CORE_FORCE
-			player.hit_stun_bonus = CORE_STUN
-			player.drop_all = true
+			var robot: Dictionary = LobangCharacters.DATA[LobangCharacters.Kind.HEAVY]
+			for stat in CORE_STATS:
+				player.set(stat, robot[stat])
 	gear_arrived.emit(player, gear)
 
 
@@ -440,8 +441,6 @@ func _restore(player: LobangPlayer) -> void:
 	player.speed_scale = 1.0
 	player.bang_override = Callable()
 	player.absorb = Callable()
-	player.hit_stun_bonus = 0.0
-	player.drop_all = false
 	player.flying = false
 	player.hold = false
 	player.hop_left = 0.0
@@ -609,6 +608,13 @@ func on_bang(player: LobangPlayer, area: Dictionary) -> void:
 			missile.t = 0.0
 			missile.vel = (player.position.direction_to(missile.pos) if near else area.facing as Vector2) * 220.0
 			missile_knocked.emit(missile)
+	# The bomb can't be hit or knocked away (user 12-12): the BANG clanks off it and throws the attacker back.
+	for bomb in bombs:
+		if bomb.landed and m._reaches(area, bomb.to, 8.0):
+			player.cancel_lunge()
+			player.knockback = -(area.facing as Vector2) * BOMB_RECOIL
+			bomb_clanked.emit(player, bomb)
+			break
 
 
 # ---- remote
@@ -644,11 +650,15 @@ func _step_bombs(delta: float) -> void:
 			bomb_blew.emit(bomb.to)
 			# Whoever it threw gets the PERFECT-style hit camera (user 12-12: "zoom in, the impact").
 			var owner_i := _i(bomb.owner)
+			var caught: Array = []
 			for k in [1 - owner_i, owner_i]:
 				var victim: LobangPlayer = m.players[k]
 				if victim.stun_left > before[k] + 0.01:
-					m.player_hit.emit(bomb.owner, victim, 1.0, true, true)
-					break
+					victim.stun_left = maxf(victim.stun_left, BOMB_STUN)
+					if caught.is_empty():
+						m.player_hit.emit(bomb.owner, victim, 1.0, true, true)
+					caught.append(victim)
+			bomb_done.emit(bomb, caught)
 
 
 func bomb_pos(bomb: Dictionary) -> Vector2:

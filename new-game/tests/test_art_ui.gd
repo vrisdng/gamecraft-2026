@@ -1,7 +1,7 @@
 extends SceneTree
 ## The pixel menus and HUD of the art version (art/art_ui.gd): every screen opens, the keys move through them, a local
-## match starts from the fighter screen, Esc pauses (and the match really stops), the results screen needs both
-## players for a rematch, bot-vs-bot runs on its own, and the online room never leaves the session grabbing input.
+## match starts from the fighter screen, Esc pauses (and the match really stops), either player's key on the
+## results screen starts a rematch, bot-vs-bot runs on its own, and the online room never leaves the session grabbing input.
 ## Run: godot --headless --fixed-fps 60 --path . --script res://tests/test_art_ui.gd
 var failures := 0
 var ui
@@ -113,10 +113,8 @@ func _initialize() -> void:
 	await key(KEY_E)
 	check(ui.screen == ui.Screen.RESULTS, "keys in the first moment after the win do nothing (no mashing past it)")
 	await wait(60)
-	await key(KEY_E)
-	check(ui.screen == ui.Screen.RESULTS and ui._rematch[0] and not ui._rematch[1], "P1 E alone doesn't rematch")
 	await key(KEY_1)
-	check(ui.screen == ui.Screen.PLAY and m.playing and m.scores[0] == 0, "P2 1 too: rematch starts")
+	check(ui.screen == ui.Screen.PLAY and m.playing and m.scores[0] == 0, "P2's 1 alone starts the rematch (user 12-12: either player's key)")
 	# Back to the menu through pause.
 	await key(KEY_ESCAPE)
 	await key(KEY_UP)

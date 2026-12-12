@@ -151,9 +151,8 @@ var bot_move := Vector2.ZERO
 ## Set by the shop (gameplay/shop.gd, SHOP mode). hold: the shop menu is open or a trade is under way, so the player
 ## stands still and BANG does nothing. flying: the jetpack carries them over lava pits (no fall, no lava slow, lunges
 ## cross pits). speed_scale: the mech is slow. reverse_left: the REMOTE turned their controls round. hurt_left: a
-## homing missile hit them, they limp at hurt_speed. hit_stun_bonus / drop_all: the POWER CORE (every hit stuns at
-## least this long and knocks every part loose). bang_override: while set, pressing BANG calls it instead of charging
-## (the mech's claw). absorb: while set, try_block() asks it first (the mech takes hits on its armour).
+## homing missile hit them, they limp at hurt_speed. bang_override: while set, pressing BANG calls it instead of
+## charging (the mech's claw). absorb: while set, try_block() asks it first (the mech takes hits on its armour).
 ## hop_left / hop_velocity / hop_time: a jetpack hop under way (the shop sets them; the player moves at hop_velocity
 ## instead of walking until hop_left runs out, flying over lava).
 var hold := false
@@ -165,8 +164,6 @@ var speed_scale := 1.0
 var reverse_left := 0.0
 var hurt_left := 0.0
 var hurt_speed := 0.5
-var hit_stun_bonus := 0.0
-var drop_all := false
 var bang_override := Callable()
 var absorb := Callable()
 

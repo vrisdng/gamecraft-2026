@@ -1141,8 +1141,6 @@ func _fire(shot: Dictionary, hit_players := true) -> void:
 		if opponent.try_block({"power": power, "perfect": perfect, "from": player.position, "by": player}):
 			continue
 		var stun := player.hit_stun_duration if perfect or (power >= player.medium_power and power < 1.0) else 0.0
-		# The POWER CORE (shop): every hit stuns at least hit_stun_bonus and knocks every part loose.
-		stun = maxf(stun, player.hit_stun_bonus)
 		var push := 0.0
 		if perfect or power >= 1.0:
 			push = force
@@ -1153,7 +1151,7 @@ func _fire(shot: Dictionary, hit_players := true) -> void:
 		# strong: a stun or a real throw (the hit camera); a tap's shove isn't one.
 		player_hit.emit(player, opponent, power, perfect, stun > 0.0 or perfect or power >= 1.0)
 		# Heavy only loses one piece to a tap or medium BANG (user 12-08); full and PERFECT knock everything loose.
-		var drop := 0 if perfect or power >= 1.0 or player.drop_all else opponent.light_hit_drop
+		var drop := 0 if perfect or power >= 1.0 else opponent.light_hit_drop
 		# The gold scatters around the one who was hit (user 12-08); it no longer flies to the attacker.
 		_drop_inventory(opponent, Vector2.ZERO, false, drop, true, player)
 		player.boost_left = 0.7 * player.hit_reward

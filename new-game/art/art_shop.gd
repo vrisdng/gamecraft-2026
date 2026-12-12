@@ -15,6 +15,14 @@ const CYAN := Color("#80edff")
 const RED := Color("#e0483f")
 const RED_L := Color("#ff7a6e")
 const GOLD := Color("#ffcd53")
+## The ENERGY DOME's force field (user 12-12: the cyan one was hard to see): magenta, which neither base colour,
+## the floor nor the lava uses.
+const FIELD := Color("#ff4fd8")
+const FIELD_L := Color("#ffc2f3")
+const FIELD_D := Color("#7a1a72")
+## A padlock, 9 x 11: K outline, W shackle, F body.
+const LOCK_PIX := ["..KKKKK..", ".KWWWWWK.", ".KW...WK.", ".KW...WK.", "KKKKKKKKK", "KFFFFFFFK", "KFFFKFFFK",
+	"KFFKKKFFK", "KFFFKFFFK", "KFFFFFFFK", "KKKKKKKKK"]
 const WHITE := Color("#f5f8ff")
 const ORANGE := Color("#ff963c")
 const VIOLET := Color("#b07bff")
@@ -49,10 +57,28 @@ func _init(art_skin: Node2D) -> void:
 	shop.missile_hit.connect(func(_mi: Dictionary, v: LobangPlayer) -> void:
 		_fx.append({"kind": "explo", "at": v.position, "t": skin._clock, "size": 1.0, "seed": randi() % 97})
 		skin._play("bang_l", 1.1, -4.0))
+	# The bomb (approved mockup dave_study/bomb_fx): three fireballs fill the ring, steel shrapnel, two shock rings,
+	# a big scorch; whoever it caught is sooty for a while, someone who got out gets a SAFE.
 	shop.bomb_blew.connect(func(at: Vector2) -> void:
-		_fx.append({"kind": "explo", "at": at, "t": skin._clock, "size": 2.0, "seed": randi() % 97})
-		_fx.append({"kind": "scorch", "at": at, "t": skin._clock})
+		var c: float = skin._clock
+		var reach := LobangShop.BOMB_RADIUS * 0.42
+		_fx.append({"kind": "explo", "at": at, "t": c, "size": 2.0, "seed": randi() % 97})
+		_fx.append({"kind": "explo", "at": at + Vector2(-reach, reach * 0.25), "t": c + 0.06, "size": 1.4, "seed": randi() % 97})
+		_fx.append({"kind": "explo", "at": at + Vector2(reach, -reach * 0.2), "t": c + 0.11, "size": 1.4, "seed": randi() % 97})
+		_fx.append({"kind": "shock", "at": at, "t": c + 0.04})
+		_fx.append({"kind": "shock", "at": at, "t": c + 0.16})
+		_fx.append({"kind": "shrapnel", "at": at, "t": c, "seed": randi() % 97})
+		_fx.append({"kind": "scorch", "at": at, "t": c, "size": 3.0})
 		skin._play("bang_l", 0.75, -2.0))
+	shop.bomb_done.connect(func(bomb: Dictionary, caught: Array) -> void:
+		for who: LobangPlayer in caught:
+			_fx.append({"kind": "soot", "who": who, "t": skin._clock})
+		for who: LobangPlayer in m.players:
+			if who != bomb.owner and not caught.has(who) and who.position.distance_to(bomb.to) < LobangShop.BOMB_RADIUS * 2.0:
+				_fx.append({"kind": "safe", "who": who, "t": skin._clock}))
+	shop.bomb_clanked.connect(func(_who: LobangPlayer, bomb: Dictionary) -> void:
+		_fx.append({"kind": "clank", "at": bomb.to, "t": skin._clock})
+		skin._play("hit", 1.7, -6.0))
 	shop.claw_thrown.connect(func(_p: LobangPlayer, _c: bool) -> void: skin._play("bang_s", 0.7, -8.0))
 	shop.mech_dented.connect(func(p: LobangPlayer, dmg: int) -> void:
 		_fx.append({"kind": "dent", "who": p, "dmg": dmg, "t": skin._clock})
@@ -71,7 +97,9 @@ func _init(art_skin: Node2D) -> void:
 		_fx.append({"kind": "beam", "at": at, "t": skin._clock})
 		_fx.append({"kind": "explo", "at": at, "t": skin._clock, "size": 1.3, "seed": randi() % 97})
 		skin._play("bang_l", 0.8, -5.0))
-	shop.dome_bounced.connect(func(_p: LobangPlayer) -> void: skin._play("shield_break", 1.6, -10.0))
+	shop.dome_bounced.connect(func(who: LobangPlayer) -> void:
+		_fx.append({"kind": "dome_hit", "at": who.position, "t": skin._clock})
+		skin._play("shield_break", 1.6, -10.0))
 	shop.gear_used.connect(func(p: LobangPlayer, gear: String) -> void:
 		if gear == "dome":
 			skin._play("perfect_go", 0.8, -6.0)
@@ -147,13 +175,13 @@ func draw_floor(ci: CanvasItem) -> void:
 	if not shop.active:
 		return
 	var clock: float = skin._clock
-	# The energy dome's footprint: a glowing hex rim round the shut base.
+	# The energy dome's glow on the floor round the shut base (the field itself is drawn over everything).
 	for b in 2:
 		if shop.domes[b] > 0.0:
 			var r := skin._a(m.banks[b].area_rect()) as Rect2
-			var blink := shop.domes[b] > 2.0 or int(clock * 8.0) % 2 == 0
-			if blink:
-				_dash_rect(ci, r.grow(3), Color(CYAN, 0.8), int(clock * 12.0))
+			for k in 3:
+				var g := r.grow(5.0 + k * 3.0)
+				_frame(ci, g, 3.0, Color(FIELD, 0.16 - k * 0.04))
 	# Orbital strike warnings: a red ring that closes in, a cross in the middle. It follows the other player, then
 	# locks (solid, brighter, a lock tick round it); the last one is gold, bigger and never locks.
 	for strike in shop.strikes:
@@ -185,14 +213,21 @@ func draw_floor(ci: CanvasItem) -> void:
 		if bomb.landed:
 			var p := _p(bomb.to)
 			var fuse := clampf((bomb.t - LobangShop.BOMB_FLIGHT) / LobangShop.BOMB_FUSE, 0.0, 1.0)
-			skin._ring(ci, p, LobangShop.BOMB_RADIUS * 0.5, Color(RED, 0.25 + 0.5 * fuse), 0.0, TAU, 4)
+			# The blast range (approved mockup): a red ring that blinks faster as the fuse runs down, a faint red floor
+			# inside it, and an inner ring closing in on the bomb.
+			var rr := LobangShop.BOMB_RADIUS * 0.5
+			var on := int(clock * lerpf(4.0, 18.0, fuse)) % 2 == 0
+			skin._ellipse(ci, p.x, p.y, rr, rr, Color(RED, 0.10 + 0.08 * fuse))
+			skin._ring(ci, p, rr, Color(RED_L if on else RED, 0.95 if on else 0.6))
+			skin._ring(ci, p, rr - 1.0, Color(RED, 0.7 if on else 0.4))
+			skin._ring(ci, p, maxf(2.0, rr * (1.0 - fuse)), Color(RED_L, 0.55), 0.0, TAU, 3)
 	# Scorch where a beam came down; the hole a mech's victim was dropped into.
 	for fx in _fx:
 		if fx.kind == "beam" or fx.kind == "scorch":
 			var age: float = clock - fx.t
 			if age < 5.0:
 				var p := _p(fx.at)
-				var big := 2.0 if fx.kind == "scorch" else 1.0
+				var big: float = fx.get("size", 2.0) if fx.kind == "scorch" else 1.0
 				skin._ellipse(ci, p.x, p.y, 14.0 * big, 8.0 * big, Color(0.05, 0.03, 0.04, 0.5 * (1.0 - age / 5.0)))
 	for i in 2:
 		var st: Dictionary = shop.ps[i]
@@ -242,6 +277,14 @@ func _draw_bomb(ci: CanvasItem, bomb: Dictionary) -> void:
 	var fuse := clampf((bomb.t - LobangShop.BOMB_FLIGHT) / LobangShop.BOMB_FUSE, 0.0, 1.0)
 	skin._ellipse(ci, p.x, p.y + 6, 7.0, 2.0, Color(0, 0, 0, 0.35))
 	_bomb_sprite(ci, p.x, p.y - 1, true, fuse)
+	# A little dial over it that fills red as the fuse burns.
+	var d := Vector2(p.x, p.y - 17)
+	skin._ellipse(ci, d.x, d.y, 4.5, 4.5, OUTL)
+	skin._ellipse(ci, d.x, d.y, 3.5, 3.5, Color("#f5f8ff"))
+	var steps := int(ceilf(fuse * 16.0))
+	for k in steps:
+		var a := -PI / 2.0 + (k + 0.5) * TAU / 16.0
+		skin._line(ci, d, d + Vector2(cos(a), sin(a)) * 3.5, RED)
 
 
 ## The robot's scrap bomb: riveted shell, glowing forge seam, a red eye that blinks faster as the fuse runs down,
@@ -693,15 +736,13 @@ func _draw_gear(ci: CanvasItem, i: int) -> void:
 			for k in LobangShop.JET_USES:
 				_box(ci, f.x - 8 + k * 6, f.y + 4, f.x - 5 + k * 6, f.y + 6, GOLD if k < int(st.uses) else STEEL_DD)
 		"core":
-			# A crackling cyan aura and a countdown under the feet.
-			var left := clampf(st.left / LobangShop.CORE_TIME, 0.0, 1.0)
+			# A crackling cyan aura; no countdown (the core lasts until ZIP falls in the lava, user 12-12).
 			var p := Vector2(f.x, f.y - 10)
 			var rr := 9.0 + sin(clock * 10.0)
 			skin._ring(ci, p, rr, Color(CYAN, 0.55), clock * 4.0, TAU * 0.6, 2)
 			for k in 3:
 				var a := clock * 7.0 + k * TAU / 3.0
 				_px(ci, p.x + cos(a) * (rr + 1), p.y + sin(a) * (rr + 1), WHITE)
-			_r(ci, f.x - 8, f.y + 4, roundf(17 * left), 1, CYAN)
 		"dome", "remote", "magnet", "orbital", "bomb":
 			# Held up beside the head, bobbing, until it is used.
 			var q := Vector2(head.x + s * 10.0, head.y - 4.0 + roundf(sin(clock * 5.0)))
@@ -712,8 +753,8 @@ func _draw_gear(ci: CanvasItem, i: int) -> void:
 					_px(ci, q.x + 1, q.y - 12, RED_L)
 					_r(ci, q.x + 2, q.y - 5, 3, 3, RED)
 				"dome":
-					skin._ellipse(ci, q.x, q.y - 3, 5.0, 4.0, Color(CYAN, 0.5))
-					skin._ring(ci, Vector2(q.x, q.y - 3), 5.0, CYAN, PI, PI)
+					skin._ellipse(ci, q.x, q.y - 3, 5.0, 4.0, Color(FIELD, 0.6))
+					skin._ring(ci, Vector2(q.x, q.y - 3), 5.0, FIELD_L, PI, PI)
 					_r(ci, q.x - 5, q.y - 1, 11, 2, STEEL)
 				"magnet":
 					skin._ring(ci, Vector2(q.x, q.y - 3), 5.0, RED, PI * 0.5, PI)
@@ -805,27 +846,74 @@ func _draw_domes(ci: CanvasItem) -> void:
 		var left: float = shop.domes[b]
 		if left <= 0.0:
 			continue
-		var r := skin._a(m.banks[b].area_rect()) as Rect2
-		var blink := left > 2.0 or int(clock * 8.0) % 2 == 0
-		if not blink:
+		var full := skin._a(m.banks[b].area_rect()).grow(2.0) as Rect2
+		# It drops in from the top over DROP s (shop time), then holds; it blinks for its last 2 s.
+		var age := LobangShop.DOME_TIME - left
+		var drop := clampf(age / 0.35, 0.0, 1.0)
+		var r := Rect2(full.position, Vector2(full.size.x, roundf(full.size.y * drop)))
+		if left < 2.0 and int(clock * 8.0) % 2 == 1:
+			_frame(ci, full, 1.0, Color(FIELD, 0.5))
 			continue
-		var c := r.get_center()
-		var rx := r.size.x * 0.5 + 4.0
-		var ry := r.size.y * 0.5 + 4.0
-		# A see-through dome: hex dots, a bright rim, a sheen that sweeps round.
-		for y in range(int(c.y - ry), int(c.y + ry) + 1, 4):
-			for x in range(int(c.x - rx), int(c.x + rx) + 1, 4):
-				var dx := (x - c.x) / rx
-				var dy := (y - c.y) / ry
-				if dx * dx + dy * dy <= 1.0 and (x / 4 + y / 4) % 2 == 0:
-					_px(ci, x, y, Color(CYAN, 0.35))
-		var sweep := fmod(clock * 1.5, TAU)
-		for k in 64:
-			var a := k * TAU / 64.0
-			var q := c + Vector2(cos(a) * rx, sin(a) * ry)
-			var lit := absf(wrapf(a - sweep, -PI, PI)) < 0.5
-			_px(ci, q.x, q.y, Color(WHITE if lit else CYAN, 0.95 if lit else 0.7))
-		skin._text57(ci, "%d" % ceili(left), c.x - 3, c.y - 4, WHITE)
+		var pulse := 0.5 + 0.5 * sin(clock * 6.0)
+		# A strong tint over the whole base.
+		_r(ci, r.position.x, r.position.y, r.size.x, r.size.y, Color(FIELD, 0.24 + 0.06 * pulse))
+		# Hex cells: rows of short bars, every other row shifted, a bright band sweeping down through them.
+		var scan := fmod(clock * 70.0, full.size.y + 40.0) - 20.0
+		var y := r.position.y + 3.0
+		var row := 0
+		while y < r.end.y - 2.0:
+			var x := r.position.x + 2.0 + (4.0 if row % 2 == 1 else 0.0)
+			var near := clampf(1.0 - absf(y - r.position.y - scan) / 18.0, 0.0, 1.0)
+			var cell := Color(FIELD_L, 0.32 + 0.5 * near)
+			while x < r.end.x - 3.0:
+				_r(ci, x, y, 3, 1, cell)
+				x += 8.0
+			y += 4.0
+			row += 1
+		if drop >= 1.0 and scan > 0.0 and scan < full.size.y:
+			_r(ci, full.position.x, full.position.y + scan, full.size.x, 1, Color(WHITE, 0.55))
+		# The rim: dark outside, a thick bright band that pulses, white corners.
+		_frame(ci, r.grow(1.0), 1.0, Color(FIELD_D, 0.95))
+		_frame(ci, r, 2.0, FIELD.lerp(WHITE, 0.35 * pulse))
+		var c := 5.0 + roundf(pulse)
+		for corner in [r.position, Vector2(r.end.x - c, r.position.y), Vector2(r.position.x, r.end.y - 2.0), Vector2(r.end.x - c, r.end.y - 2.0)]:
+			_r(ci, corner.x, corner.y, c, 2, WHITE)
+		for corner in [r.position, Vector2(r.end.x - 2.0, r.position.y), Vector2(r.position.x, r.end.y - c), Vector2(r.end.x - 2.0, r.end.y - c)]:
+			_r(ci, corner.x, corner.y, 2, c, WHITE)
+		if drop < 1.0:
+			# The leading edge of the field as it comes down.
+			_r(ci, r.position.x - 2.0, r.end.y - 1.0, r.size.x + 4.0, 2, WHITE)
+			continue
+		# A big padlock in the middle with LOCKED over it and the seconds left under it.
+		var mid := full.get_center() + Vector2(0.0, roundf(sin(clock * 3.0)))
+		var k := 2.0
+		var lx := roundf(mid.x - 4.5 * k)
+		var ly := roundf(mid.y - 5.5 * k)
+		_r(ci, lx - 2, ly - 2, 9 * k + 4, 11 * k + 4, Color(FIELD_D, 0.55))
+		for j in LOCK_PIX.size():
+			var line: String = LOCK_PIX[j]
+			for i in line.length():
+				var ch := line[i]
+				if ch == ".":
+					continue
+				var col: Color = OUTL if ch == "K" else (WHITE if ch == "W" else FIELD.lerp(WHITE, 0.25 * pulse))
+				_r(ci, lx + i * k, ly + j * k, k, k, col)
+		var word := "LOCKED"
+		var ww: float = skin._text57_w(word)
+		skin._text57(ci, word, roundf(mid.x - ww * 0.5) + 1, ly - 11, OUTL)
+		skin._text57(ci, word, roundf(mid.x - ww * 0.5), ly - 12, WHITE)
+		var num := "%d" % ceili(left)
+		var nw: float = skin._text57_w(num, 2)
+		skin._text57(ci, num, roundf(mid.x - nw * 0.5) + 1, ly + 11 * k + 5, OUTL, 2)
+		skin._text57(ci, num, roundf(mid.x - nw * 0.5), ly + 11 * k + 4, WHITE, 2)
+
+
+## A rectangle's outline, `t` pixels thick, inside `r`.
+func _frame(ci: CanvasItem, r: Rect2, t: float, c: Color) -> void:
+	_r(ci, r.position.x, r.position.y, r.size.x, t, c)
+	_r(ci, r.position.x, r.end.y - t, r.size.x, t, c)
+	_r(ci, r.position.x, r.position.y + t, t, r.size.y - 2.0 * t, c)
+	_r(ci, r.end.x - t, r.position.y + t, t, r.size.y - 2.0 * t, c)
 
 
 func _draw_orbital(ci: CanvasItem) -> void:
@@ -856,8 +944,80 @@ func _draw_fx(ci: CanvasItem) -> void:
 		var age: float = clock - fx.t
 		match fx.kind:
 			"explo":
-				if age < 1.4:
+				if age >= 0.0 and age < 1.4:
 					_draw_explo(ci, fx, age)
+			"shock":
+				# A thin white shock ring racing out along the ground past the blast range.
+				if age >= 0.0 and age < 0.4:
+					var at := _p(fx.at)
+					var u := age / 0.4
+					var rr := LobangShop.BOMB_RADIUS * 0.5 * (0.3 + 1.0 * u)
+					skin._ring(ci, at, rr, Color(WHITE, 0.9 * (1.0 - u)))
+					skin._ring(ci, at, rr - 1.0, Color(GOLD, 0.5 * (1.0 - u)))
+			"shrapnel":
+				# Bits of the steel shell flung out in arcs, tumbling, then lying there a moment.
+				if age < 0.9:
+					var at := _p(fx.at)
+					var rng := RandomNumberGenerator.new()
+					rng.seed = int(fx.seed) + 7
+					for k in 12:
+						var a := rng.randf() * TAU
+						var sp := rng.randf_range(50.0, 110.0)
+						var t := minf(age, 0.55)
+						var q := at + Vector2(cos(a), sin(a) * 0.6) * sp * t - Vector2(0, 60.0 * t - 110.0 * t * t)
+						var col := STEEL if k % 3 else STEEL_D
+						_r(ci, q.x, q.y, 2 if k % 2 else 1, 1 if k % 2 else 2, Color(col, clampf((0.9 - age) / 0.3, 0.0, 1.0)))
+			"clank":
+				# A BANG at the bomb does nothing: a grey clank star and a crossed-out BANG over it.
+				if age < 0.8:
+					var at := _p(fx.at)
+					if age < 0.3:
+						var rr := 4.0 + 10.0 * (age / 0.3)
+						for k in 8:
+							var a := k * TAU / 8.0
+							var ln := rr * (1.0 if k % 2 == 0 else 0.55)
+							skin._line(ci, at + Vector2(0, -2), at + Vector2(cos(a), sin(a) - 0.2) * ln, Color(STEEL if k % 2 else WHITE, 1.0 - age / 0.3))
+					var word := "BANG"
+					var ww: float = skin._text57_w(word)
+					var y := at.y - 30.0 - age * 6.0
+					var a2 := clampf((0.8 - age) / 0.25, 0.0, 1.0)
+					_r(ci, at.x - ww * 0.5 - 3, y - 2, ww + 6, 11, Color(OUTL, 0.8 * a2))
+					skin._text57(ci, word, at.x - ww * 0.5, y, Color(STEEL, a2))
+					skin._line(ci, Vector2(at.x - ww * 0.5 - 3, y + 8), Vector2(at.x + ww * 0.5 + 3, y - 1), Color(RED_L, a2))
+			"soot":
+				# Caught by the bomb: dark soot specks on them and smoke curling off their head for a few seconds.
+				if age < 3.0:
+					var who: LobangPlayer = fx.who
+					var head := _head(who.player_number - 1)
+					var f := _feet(who)
+					var a3 := clampf((3.0 - age) / 0.8, 0.0, 1.0)
+					for k in 7:
+						var q := Vector2(f.x - 6 + (k * 5) % 13, lerpf(head.y + 6.0, f.y - 3.0, float((k * 3) % 7) / 6.0))
+						_r(ci, q.x, q.y, 2, 1, Color(0.06, 0.05, 0.07, 0.75 * a3))
+					for k in 3:
+						var py := head.y - 2.0 - fmod(age * 14.0 + k * 4.0, 12.0)
+						skin._ellipse(ci, head.x + sin(age * 4.0 + k) * 2.0, py, 1.8, 1.4, Color(0.35, 0.33, 0.4, 0.5 * a3))
+			"safe":
+				# Got out of the ring in time.
+				if age < 1.1:
+					var who: LobangPlayer = fx.who
+					var head := _head(who.player_number - 1)
+					var word := "SAFE"
+					var ww: float = skin._text57_w(word)
+					var y := head.y - 14.0 - age * 8.0
+					var a4 := clampf((1.1 - age) / 0.3, 0.0, 1.0)
+					skin._text57(ci, word, head.x - ww * 0.5 + 1, y + 1, Color(OUTL, a4))
+					skin._text57(ci, word, head.x - ww * 0.5, y, Color(CYAN, a4))
+			"dome_hit":
+				# The owner bounced off the field: a magenta ripple and a few sparks where they touched it.
+				if age < 0.45:
+					var at := _p(fx.at)
+					var u := age / 0.45
+					skin._ring(ci, at, 4.0 + 18.0 * u, Color(FIELD_L, 1.0 - u))
+					skin._ring(ci, at, 2.0 + 10.0 * u, Color(WHITE, 0.8 * (1.0 - u)))
+					for k in 6:
+						var an := k * TAU / 6.0 + 0.4
+						_px(ci, at.x + cos(an) * (6.0 + 22.0 * u), at.y + sin(an) * (6.0 + 22.0 * u), Color(FIELD, 1.0 - u))
 			"got":
 				if age < 1.4:
 					var who: LobangPlayer = fx.who

@@ -291,20 +291,12 @@ func _initialize() -> void:
 	await press(KEY_R)
 	check(not shop.in_mech(p1) and shop.gear_of(p1) == "", "R climbs out of the mech for good")
 
-	# ---- ZIP: POWER CORE, ENERGY DOME, REMOTE.
+	# ---- ZIP (user 12-12): ENERGY DOME 1 part, POWER CORE 2, REMOTE 3.
 	await fresh(LobangCharacters.Kind.AGILE, LobangCharacters.Kind.BALANCED)
+	check(shop.gear_list(p1) == ["dome", "core", "remote"], "ZIP's menu: ENERGY DOME, POWER CORE, REMOTE")
 	await buy(p1, 1)
-	check(shop.gear_of(p1) == "core" and p1.wall_layers == 1 and p1.hit_stun_bonus > 0.0 and p1.drop_all, "POWER CORE: ZIP breaks a wall layer, every hit stuns and knocks every part loose")
-	give(p2, 2)
-	p2.position = p1.position + Vector2(40, 0)
-	m._fire({"player": p1, "point": p1.position, "power": 0.1, "perfect": false, "facing": Vector2.RIGHT})
-	check(p2.inventory.is_empty() and p2.stun_left >= 0.4, "with the core even a tap stuns and knocks every part off")
-	shop.ps[0].left = 0.01
-	await frames(3)
-	check(shop.gear_of(p1) == "" and p1.wall_layers == 0, "after 10 s ZIP is back to normal")
-	await buy(p1, 2)
 	await press(KEY_R)
-	check(shop.domed(1), "ENERGY DOME: R shuts the other base (%s, cast %s)" % [shop.gear_of(p1), shop.ps[0].cast])
+	check(shop.domed(1), "ENERGY DOME (1 part): R shuts the other base (%s, cast %s)" % [shop.gear_of(p1), shop.ps[0].cast])
 	p2.stun_left = 0.0
 	p2.knockback = Vector2.ZERO
 	give(p2, 1)
@@ -313,8 +305,30 @@ func _initialize() -> void:
 	await frames(3)
 	check(m.scores[1] == score and p2.inventory.size() == 1, "nothing can be delivered under the dome")
 	check(p2.knockback.length() > 100.0, "...and its owner bounces off")
+	check(skin_fx("dome_hit") > 0, "...with a ripple on the field (user 12-12: the dome must be easy to see)")
 	await frames(int(LobangShop.DOME_TIME * 60))
 	check(not shop.domed(1), "the dome lifts after 10 s")
+	await fresh(LobangCharacters.Kind.AGILE, LobangCharacters.Kind.BALANCED)
+	check(p1.wall_layers == 0, "plain ZIP can't break glass")
+	await buy(p1, 2)
+	var robot: Dictionary = LobangCharacters.DATA[LobangCharacters.Kind.HEAVY]
+	var as_robot := true
+	for stat in LobangShop.CORE_STATS:
+		as_robot = as_robot and is_equal_approx(float(p1.get(stat)), float(robot[stat]))
+	check(shop.gear_of(p1) == "core" and as_robot and p1.wall_layers == 1 and p1.wall_full_layers == 2 and p1.wall_perfect_layers == 3, "POWER CORE (2 parts): ZIP hits as hard as the robot (walls: tap 1, full 2, PERFECT 3)")
+	var glass: LobangWall = null
+	for wall in m.arena.walls:
+		if wall.alive and wall.kind == LobangWall.Kind.BRICK:
+			glass = wall
+			break
+	if glass != null:
+		var piece: Rect2 = glass.pieces[0]
+		var dir := Vector2.DOWN if piece.size.x >= piece.size.y else Vector2.RIGHT
+		var from: Vector2 = glass.center() - dir * (minf(piece.size.x, piece.size.y) * 0.5 + 16.0)
+		m._fire({"player": p1, "point": from, "power": 0.1, "perfect": false, "facing": dir})
+		check(not glass.alive, "with the core a tap breaks glass (user 12-12: it didn't)")
+	await frames(60 * 12)
+	check(shop.gear_of(p1) == "core" and p1.wall_layers == 1, "the core has no time limit (still on after 12 s)")
 	await fresh(LobangCharacters.Kind.AGILE, LobangCharacters.Kind.BALANCED)
 	await buy(p1, 3)
 	give(p2, 2)
@@ -349,7 +363,31 @@ func _initialize() -> void:
 	Engine.time_scale = 1.0
 	check(shop.bombs.is_empty() and p2.inventory.is_empty() and p2.stun_left > 0.0, "it goes off a second after landing: P2 thrown, parts dropped")
 	check(booms[0] == 1 and cams[0] == 1, "the blast plays the explosion and the PERFECT hit camera on P2")
-	check(skin_fx("explo") > 0, "the art draws an explosion")
+	check(skin_fx("explo") >= 3 and skin_fx("shrapnel") > 0 and skin_fx("soot") > 0, "the art draws three fireballs, shrapnel and soot on P2 (%d)" % skin_fx("explo"))
+	check(p2.stun_left >= LobangShop.BOMB_STUN - 0.1, "P2 is dizzy for a second (%.2f)" % p2.stun_left)
+	# The bomb can't be hit (user 12-12): a BANG clanks off it, the attacker bounces back, it still goes off.
+	await fresh(LobangCharacters.Kind.HEAVY, LobangCharacters.Kind.BALANCED)
+	await buy(p1, 1)
+	p1.facing = Vector2.RIGHT
+	await press(KEY_R)
+	await frames(int(LobangShop.BOMB_FLIGHT * 60) + 3)
+	var bomb: Dictionary = shop.bombs[0]
+	var spot: Vector2 = bomb.to
+	p2.position = spot + Vector2(40, 0)
+	p2.knockback = Vector2.ZERO
+	var clanks := [0]
+	shop.bomb_clanked.connect(func(_w: LobangPlayer, _b: Dictionary) -> void: clanks[0] += 1)
+	m._fire({"player": p2, "point": p2.position, "power": 1.0, "perfect": false, "facing": Vector2.LEFT})
+	check(clanks[0] == 1 and shop.bombs.size() == 1 and (shop.bombs[0].to as Vector2) == spot, "a BANG at the bomb does nothing to it")
+	check(p2.knockback.x > 100.0, "...and throws the attacker back (%.0f)" % p2.knockback.x)
+	p2.position = spot + Vector2(LobangShop.BOMB_RADIUS + 60.0, 0)
+	p2.knockback = Vector2.ZERO
+	for i in 180:  # a full BANG's hit-stop holds the game for a moment, so wait on the bomb itself
+		if shop.bombs.is_empty():
+			break
+		await physics_frame
+	await frames(2)
+	check(shop.bombs.is_empty() and p2.stun_left == 0.0 and skin_fx("safe") > 0, "it still goes off; P2 ran out of the ring: SAFE")
 	await fresh(LobangCharacters.Kind.HEAVY, LobangCharacters.Kind.BALANCED)
 	await buy(p1, 2)
 	var loose := m.LOOT.instantiate() as LobangLoot
@@ -437,11 +475,11 @@ func _initialize() -> void:
 
 	# ---- Falling in a pit loses the gear.
 	await fresh(LobangCharacters.Kind.AGILE, LobangCharacters.Kind.BALANCED)
-	await buy(p1, 1)
+	await buy(p1, 2)
 	if not m.arena.pits.is_empty():
 		p1.position = (m.arena.pits[0] as Rect2).get_center()
 		await frames(3)
-		check(shop.gear_of(p1) == "", "a fall into lava loses the gear")
+		check(shop.gear_of(p1) == "" and p1.wall_layers == 0, "a fall into lava loses the gear (the POWER CORE too)")
 
 	# ---- Bots play SHOP mode: they buy and use things, nothing breaks.
 	m.shop_mode = true
