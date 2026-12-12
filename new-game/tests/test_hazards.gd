@@ -71,6 +71,13 @@ func _initialize() -> void:
 	await frames(int(hz.cargo_fall * 60.0) + 2)
 	check(hz.falling.is_empty() and crates(m).size() == hz.cargo_opening and hz.pods.size() == hz.cargo_opening,
 		"%d s later they're on the floor as crates" % hz.cargo_fall)
+	# Clear them away and drop no more: they land at random and can sit right where the checks below stand someone.
+	for w: LobangWall in hz.pods:
+		m.arena.walls.erase(w)
+		m.arena.remove_child(w)
+		w.queue_free()
+	hz.pods.clear()
+	hz._next_cargo = 1e9
 
 	# 2. A pod landing on someone throws them clear, stuns them and knocks their parts loose.
 	var p1: LobangPlayer = m.players[0]
@@ -98,6 +105,9 @@ func _initialize() -> void:
 	hz.lava_thrown.connect(func(_from: Vector2) -> void: thrown[0] += 1)
 	var landed := [0]
 	hz.lava_landed.connect(func(_at: Vector2) -> void: landed[0] += 1)
+	# Where every throw comes from, from the very first one, to tell which pit threw it.
+	var froms: Array[Vector2] = []
+	hz.lava_thrown.connect(func(from: Vector2) -> void: froms.append(from))
 	hz.clock = 0.0
 	hz._next_erupt = 0.0
 	hz.blob_count = Vector2i(6, 6)
@@ -106,25 +116,24 @@ func _initialize() -> void:
 	var halves_ok: bool = vents.size() == 2 and ((vents[0] as Rect2).get_center().x < m.arena.center.x) != ((vents[1] as Rect2).get_center().x < m.arena.center.x)
 	check(hz.rumbles.size() == 2 and halves_ok and hz.rumbles[1].left > hz.rumbles[0].left + hz.vent_delay.x - 0.05,
 		"two pits start to rumble, one in each half of the map, the second %.1f s later" % (hz.rumbles[1].left - hz.rumbles[0].left))
+	var thrown_from := func(k: int) -> int:
+		return froms.filter(func(f: Vector2) -> bool: return (vents[k] as Rect2).grow(1.0).has_point(f)).size()
 	await frames(int((hz.rumble_time + hz.vent_delay.y) * 60.0) + 2)
-	check(hz.rumbles.is_empty() and hz.eruptions.size() == 2 and hz.blobs.size() >= 2, "then both erupt: blobs are out")
-	var quiet := [true, true]
-	var on_throw := func(from: Vector2) -> void:
-		for k in 2:
-			if (vents[k] as Rect2).grow(1.0).has_point(from):
-				quiet[k] = false
-	hz.lava_thrown.connect(on_throw)
+	# Each pit throws its first blob the moment it erupts (blobs from the first may already have landed, so count
+	# throws, not blobs in the air).
+	check(hz.rumbles.is_empty() and hz.eruptions.size() == 2 and thrown_from.call(0) >= 1 and thrown_from.call(1) >= 1,
+		"then both erupt: lava flies out of each")
 	# It keeps erupting for erupt_time, throwing the rest one after another.
 	var targets_ok := true
 	var most := 0
 	for i in int(hz.erupt_time * 60.0) + 4:
-		await process_frame
+		await physics_frame
 		for b in hz.blobs:
 			if m.arena.pit_at(b.to) or not m.arena.floor_rect.has_point(b.to):
 				targets_ok = false
 		most = maxi(most, hz.blobs.size())
 	var erupted_ok: bool = hz.eruptions.is_empty() and thrown[0] >= 8
-	check(not quiet[0] and not quiet[1], "lava comes out of both pits")
+	check(thrown_from.call(0) >= 3 and thrown_from.call(1) >= 3, "lava comes out of both pits, again and again (%d and %d throws)" % [thrown_from.call(0), thrown_from.call(1)])
 	check(targets_ok, "every blob lands on the floor, not in a pit")
 	await frames(int(hz.blob_flight * 1.2 * 60.0) + 4)
 	# A throw can be a cluster of 2-3 (12-11), so compare with the blobs, not the throws.
@@ -134,6 +143,11 @@ func _initialize() -> void:
 		"they land and leave %d splashes from %d throws" % [hz.splats.size(), thrown[0]])
 	await frames(int(hz.splat_life * 60.0) + 4)
 	check(hz.splats.is_empty(), "the splashes cool off after %.1f s" % hz.splat_life)
+	# No more eruptions from here on: the next one (erupt_every after the first) would rain on the checks below.
+	hz._next_erupt = 1e9
+	hz.rumbles.clear()
+	hz.eruptions.clear()
+	hz.blobs.clear()
 
 	# 3b. User 12-11 ("the lava is not spread out, too even"): landings near, mid and deep into the map, in sizes,
 	# some in clusters, each stretched along its flight. 300 throws from one pit group, seeded.
