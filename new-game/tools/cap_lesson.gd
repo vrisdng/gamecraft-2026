@@ -78,6 +78,7 @@ func _initialize() -> void:
 	# Practice: both players hit their dummy with a tap, a full and a PERFECT.
 	for p in m.players:
 		p.is_bot = true
+	var blue: LobangPlayer = m.players[0]
 	var spots := [m.players[0].position, m.players[1].position]
 	for mode in ["tap", "full", "perfect"]:
 		for i in 2:
@@ -85,15 +86,14 @@ func _initialize() -> void:
 			m.players[i].facing = Vector2.RIGHT if i == 0 else Vector2.LEFT
 		for p in m.players:
 			p.bot_press(&"charge")
-		var p: LobangPlayer = m.players[0]
-		var goal: float = 0.05 if mode == "tap" else (1.6 if mode == "full" else p.perfect_start + p.perfect_window * 0.5)
-		while m.players[0].charge_time < goal:
+		var goal: float = 0.05 if mode == "tap" else (1.6 if mode == "full" else blue.perfect_start + blue.perfect_window * 0.5)
+		while blue.charge_time < goal:
 			if mode == "tap":
 				await physics_frame
 				await physics_frame
 				break
 			await physics_frame
-			if m.players[0].charge_time >= goal - 0.25 or int(m.players[0].charge_time * 60) % 4 == 0:
+			if blue.charge_time >= goal - 0.25 or int(blue.charge_time * 60) % 4 == 0:
 				await snap(1)
 		for p in m.players:
 			p.bot_press(&"release")
