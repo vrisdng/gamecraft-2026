@@ -83,6 +83,8 @@ var _frag_count := 0
 var _just_broken: Array[Dictionary] = []
 var _walls_sig := 0
 ## v3.8 home props (see HOME_LAYOUTS): [{name, team, at (feet, art px), flip, broken, broke_t, phase, seed}], built per map.
+## The shop's art (SHOP mode): art/art_shop.gd.
+var _shop_art: RefCounted
 var _home_props: Array[Dictionary] = []
 var _home_extras: Array[Dictionary] = []
 var _home_key := ""
@@ -158,6 +160,8 @@ func setup(game: Node2D) -> void:
 	_top.draw.connect(_draw_top)
 	add_child(_top)
 	Walls.floor_col = COL.floor
+	if m.get("shop") != null:
+		_shop_art = preload("res://art/art_shop.gd").new(self)
 	for name in ["bang_s", "bang_m", "bang_l", "bonk", "clash", "crumble", "fall", "gold", "hit", "perfect_go", "perfect_in", "respawn", "splat", "glass", "item_pop", "item_get", "item_get_big", "shield_break", "rocket_part", "rocket_full",
 			"rumble", "erupt", "lava_splat", "pod_fall", "pod_land", "pod_break"]:
 		if ResourceLoader.exists(SND + name + ".wav"):
@@ -1857,6 +1861,8 @@ func _draw_chargebar(ci: CanvasItem, player: LobangPlayer, o: Vector2) -> void:
 
 
 func _draw_player(ci: CanvasItem, i: int) -> void:
+	if _shop_art != null and _shop_art.draws_player(ci, i):
+		return
 	var player: LobangPlayer = m.players[i]
 	var st: Dictionary = _state[i]
 	var kind: String = SPRITE[player.kind]
@@ -2365,8 +2371,12 @@ func _draw_actors() -> void:
 			_draw_gold(ci, loot)
 	_draw_home_floor(ci)
 	_draw_stuck_holes(ci)
+	if _shop_art != null:
+		_shop_art.draw_floor(ci)
 	# Everything that stands up, back to front by its bottom edge.
 	var list: Array = []
+	if _shop_art != null:
+		_shop_art.list_actors(ci, list)
 	_list_home_props(ci, list)
 	var snapshot = m.online.snapshot
 	var walls: Array = snapshot.wall_view.get_children() if snapshot.active else arena.walls
@@ -2624,6 +2634,8 @@ func _draw_top() -> void:
 	for i in 2:
 		_draw_daze(ci, i)
 		_draw_hit(ci, i)
+	if _shop_art != null:
+		_shop_art.draw_top(ci)
 
 
 # ---------------------------------------------------------------- the rocket in each home (12-10)

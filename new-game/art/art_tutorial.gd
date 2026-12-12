@@ -138,8 +138,11 @@ static func _grey(tex: Texture2D) -> Texture2D:
 func start() -> void:
 	if not active:
 		_saved = {"level": m.arena.level_path, "picks": m.picks.duplicate(), "target": m.target_score,
-			"cargo": m.get("cargo_drops"), "lava": m.get("lava_eruptions"), "bots": ui._bot.duplicate()}
+			"cargo": m.get("cargo_drops"), "lava": m.get("lava_eruptions"), "bots": ui._bot.duplicate(), "shop": m.get("shop_mode")}
 	active = true
+	# The tutorial plays without the shop (SHOP mode is the menu's choice for real matches).
+	if m.get("shop_mode") != null:
+		m.shop_mode = false
 	finished = false
 	ui._bot.assign([false, false])
 	m.picks[0] = LobangCharacters.Kind.BALANCED
@@ -180,6 +183,8 @@ func stop() -> void:
 	m.set_rocket_parts(_saved.target)
 	m.select_level(_saved.level)
 	ui._bot.assign(_saved.bots)
+	if _saved.get("shop") != null:
+		m.shop_mode = _saved.shop
 
 
 func _set_hazards(cargo: bool, lava = null) -> void:

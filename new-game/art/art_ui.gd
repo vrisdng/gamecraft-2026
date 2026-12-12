@@ -115,7 +115,17 @@ var film: Node
 ## tutorial every time, "never" = always the main menu. A replay from the menu always returns to the menu.
 const INTRO_THEN_TUTORIAL := "first"
 var _intro_at_launch := false
-var _cfg := {"music": 0.6, "sfx": 0.8, "full": false, "shake": 0, "cards": true, "tut_seen": false}
+var _cfg := {"music": 0.6, "sfx": 0.8, "full": false, "shake": 0, "cards": true, "tut_seen": false, "shop_mode": false, "shop_seen": false}
+## The shop's close-ups (art/art_shop_cg.gd).
+var shop_cg: Node
+## The shop intro (user 12-12: "the first time someone plays SHOP mode, an animation introduces the shop"; the
+## tutorial thread makes it). If SHOP_INTRO exists it plays once before the first SHOP match, any key skips it, and
+## _cfg.shop_seen remembers it. Its script works like art/art_intro.gd: signal finished(skipped), setup(art_ui),
+## play(), frame(delta), skip(), draw() (640x360 art pixels), fade(delta) and veil.
+const SHOP_INTRO := "res://art/art_shop_intro.gd"
+var shop_intro: Node
+## What the INTRO screen is showing: the opening film or the shop intro.
+var _reel: Node
 
 
 func setup(game: Node2D) -> void:
@@ -164,6 +174,19 @@ func setup(game: Node2D) -> void:
 	add_child(film)
 	film.setup(self)
 	film.finished.connect(_on_intro_finished)
+	_reel = film
+	if m.get("shop") != null:
+		shop_cg = preload("res://art/art_shop_cg.gd").new()
+		shop_cg.name = "ShopCG"
+		add_child(shop_cg)
+		shop_cg.setup(self)
+		m.shop_mode = bool(_cfg.shop_mode)
+	if ResourceLoader.exists(SHOP_INTRO):
+		shop_intro = load(SHOP_INTRO).new()
+		shop_intro.name = "ShopIntro"
+		add_child(shop_intro)
+		shop_intro.setup(self)
+		shop_intro.finished.connect(_on_shop_intro_finished)
 	screen = Screen.MAIN
 
 
@@ -185,9 +208,11 @@ func _process(delta: float) -> void:
 	if old_button != null and online.socket == null and old_button.visible:
 		old_button.visible = false
 	film.fade(delta / maxf(0.01, Engine.time_scale))
+	if shop_intro != null:
+		shop_intro.fade(delta / maxf(0.01, Engine.time_scale))
 	match screen:
 		Screen.INTRO:
-			film.frame(delta / maxf(0.01, Engine.time_scale))
+			_reel.frame(delta / maxf(0.01, Engine.time_scale))
 		Screen.LOBBY:
 			_step_countdown(delta)
 		Screen.ONLINE:
@@ -307,7 +332,7 @@ func _input(event: InputEvent) -> void:
 		if event is InputEventKey or event is InputEventMouseButton:
 			_handled()
 			if event.pressed and not event.is_echo():
-				film.skip()
+				_reel.skip()
 		return
 	if screen == Screen.PLAY:
 		_input_play(event)
@@ -521,8 +546,15 @@ func _click(id: String) -> void:
 ## business; from the menu it simply comes back to the menu.
 func play_intro(at_launch := false) -> void:
 	_intro_at_launch = at_launch
+	_reel = film
 	_go(Screen.INTRO)
 	film.play()
+
+
+## The shop intro is over (or skipped): the SHOP match it was waiting for starts.
+func _on_shop_intro_finished(_skipped: bool) -> void:
+	_reel = film
+	_start_local()
 
 
 func _on_intro_finished(_skipped: bool) -> void:
@@ -585,6 +617,9 @@ func _input_lobby(event: InputEventKey) -> void:
 		_count = -1.0
 		_go(Screen.MAIN)
 		return
+	if event.physical_keycode == KEY_TAB and not event.echo:
+		_set_shop_mode(not m.shop_mode)
+		return
 	for i in 2:
 		var p := "p%d_" % (i + 1)
 		if _is(event, [p + "left"]):
@@ -604,6 +639,9 @@ func _input_lobby(event: InputEventKey) -> void:
 
 
 func _click_lobby(id: String) -> void:
+	if id.begins_with("mode:"):
+		_set_shop_mode(id == "mode:1")
+		return
 	match id:
 		"back":
 			_count = -1.0
@@ -618,6 +656,18 @@ func _click_lobby(id: String) -> void:
 				"player": _set_bot(i, false)
 				"bot": _set_bot(i, true)
 				"ready": _set_ready(i, not _ready[i])
+
+
+## CLASSIC or SHOP (user 12-12), remembered between runs.
+func _set_shop_mode(on: bool) -> void:
+	if m.get("shop") == null:
+		return
+	m.shop_mode = on
+	_cfg.shop_mode = on
+	if DisplayServer.get_name() != "headless":
+		_save_settings()
+	_restart_count()
+	_play("perfect_in", 1.2 if on else 0.9, -12.0)
 
 
 func _change_pick(i: int, step: int) -> void:
@@ -674,6 +724,19 @@ func _step_countdown(delta: float) -> void:
 
 
 func _start_local() -> void:
+	if m.shop_mode and shop_intro != null and not _cfg.shop_seen and not (_bot[0] and _bot[1]):
+		# Tests run headless with the player's own settings file: they must not use up the first-time shop intro.
+		if DisplayServer.get_name() != "headless":
+			_cfg.shop_seen = true
+			_save_settings()
+		else:
+			_cfg.shop_seen = true
+		_reel = shop_intro
+		_go(Screen.INTRO)
+		shop_intro.play()
+		return
+	if m.shop_mode and shop_cg != null:
+		shop_cg.warm()
 	get_tree().paused = false
 	_liftoff_wait = 0.0
 	_online_match = false
@@ -1047,9 +1110,11 @@ func _draw_ui() -> void:
 		Screen.RESULTS: _draw_results()
 		Screen.SETTINGS: _draw_settings()
 		Screen.HOWTO: _draw_howto()
-		Screen.INTRO: film.draw()
+		Screen.INTRO: _reel.draw()
 	if film.veil > 0.0:
 		_r(0, 0, 640, 360, Color("#05080c", film.veil))
+	if shop_intro != null and shop_intro.veil > 0.0:
+		_r(0, 0, 640, 360, Color("#05080c", shop_intro.veil))
 
 
 # ---------------------------------------------------------------- pieces
@@ -1389,14 +1454,19 @@ func _draw_lobby() -> void:
 		badge = "VS BOT"
 	elif _bot[0] and _bot[1]:
 		badge = "BOT VS BOT"
+	if m.shop_mode:
+		badge += " · SHOP"
 	_header("PICK YOUR FIGHTERS", badge)
 	_fighter_card(12, 36, 208, 300, 0)
 	_fighter_card(420, 36, 208, 300, 1)
 	var x := 228.0
 	var w := 184.0
 	_panel(x, 36, w, 160, C.card)
-	_t("NO MAP PICK", x + 10, 46, C.G)
-	_para("EVERY MATCH STARTS ON STAGE 1. WHEN THE FIGHT HEATS UP THE ARENA MOVES ON (UP TO 3 STAGES).", x + 10, 60, int(w - 20), C.mut)
+	# User 12-12: two modes, CLASSIC (no shop) and SHOP. Click one or press TAB.
+	_t("MODE", x + 10, 46, C.G)
+	_toggle("mode", x + 44, 44, ["CLASSIC", "SHOP"], 1 if m.shop_mode else 0)
+	var say := "CARRY PARTS AND PRESS R / 2 / RIGHT CLICK: TRADE THEM FOR YOUR CREW'S GEAR. TAB SWITCHES." if m.shop_mode else "THE PLAIN GAME: GRAB PARTS, BANG, BUILD YOUR ROCKET. NO SHOP. TAB SWITCHES."
+	_para(say, x + 10, 60, int(w - 20), C.mut)
 	var mm := _img("minimap")
 	if mm != null:
 		var tx := x + floorf((w - mm.get_width()) / 2.0) - 1
@@ -1772,6 +1842,8 @@ func _draw_play(frozen := false) -> void:
 	_hud_side(1)
 	_title("lobang", 320, -1, 1)
 	var sub := "BOT VS BOT · GAME %d" % _game_no if _spectate else ("ONLINE 1V1 · FIRST TO %d" % m.target_score if _online_match else "FIRST TO %d · STAGE 1" % m.target_score)
+	if m.shop_mode and not _online_match and not tut.active:
+		sub += " · SHOP"
 	_tc(sub, 320, 13, C.mut, false, false)
 	if not frozen:
 		_button("pause_btn", 372, 3, 15, 16, "II", {"big": false, "focusable": false})
@@ -1786,6 +1858,8 @@ func _draw_play(frozen := false) -> void:
 	if not frozen:
 		_draw_cine()
 	tut.draw_ui()
+	if shop_cg != null and m.shop.cg_on():
+		shop_cg.draw()
 
 
 func _draw_banner() -> void:

@@ -14,7 +14,8 @@ signal rammed_player(player: LobangPlayer, other: LobangPlayer)
 signal shield_blocked(player: LobangPlayer)
 ## A BANG tap next to a stuck part (user 12-11): released within mash_tap, so no BANG; the match pulls at `part`.
 signal mashed(player: LobangPlayer, part: Node)
-## The item key was pressed (user 12-11: R / 2 / right click = use an item or call the shop). Nothing listens yet.
+## The item key was pressed (user 12-11: R / 2 / right click = use an item or call the shop). The shop listens
+## (gameplay/shop.gd, SHOP mode only).
 signal item_key(player: LobangPlayer)
 
 @export_range(1, 2) var player_number := 1
@@ -146,6 +147,23 @@ var perfect_cues := 0
 ## (like Input.get_vector, length up to 1) and bot_press() stands in for the BANG key.
 var is_bot := false
 var bot_move := Vector2.ZERO
+
+## Set by the shop (gameplay/shop.gd, SHOP mode). hold: the shop menu is open or a trade is under way, so the player
+## stands still and BANG does nothing. flying: the jetpack carries them over lava pits (no fall, no lava slow, lunges
+## cross pits). speed_scale: the mech is slow. reverse_left: the REMOTE turned their controls round. hurt_left: a
+## homing missile hit them, they limp at hurt_speed. hit_stun_bonus / drop_all: the POWER CORE (every hit stuns at
+## least this long and knocks every part loose). bang_override: while set, pressing BANG calls it instead of charging
+## (the mech's claw). absorb: while set, try_block() asks it first (the mech takes hits on its armour).
+var hold := false
+var flying := false
+var speed_scale := 1.0
+var reverse_left := 0.0
+var hurt_left := 0.0
+var hurt_speed := 0.5
+var hit_stun_bonus := 0.0
+var drop_all := false
+var bang_override := Callable()
+var absorb := Callable()
 
 
 func _ready() -> void:
@@ -279,6 +297,10 @@ func reset_at(spawn_position: Vector2) -> void:
 	_actions.clear()
 	_charge_held = false
 	_was_perfect = false
+	hold = false
+	flying = false
+	reverse_left = 0.0
+	hurt_left = 0.0
 	shoes_left = 0.0
 	floor_slow = 1.0
 	magnet_left = 0.0
@@ -309,8 +331,11 @@ func take_item(item_kind: int) -> void:
 	queue_redraw()
 
 
-## A hit is coming. With a shield up, it is used up and the hit does nothing: returns true.
-func try_block() -> bool:
+## A hit is coming. With a shield up, it is used up and the hit does nothing: returns true. hit (optional) says what
+## is coming, for the mech's armour: {power, perfect, from (where it came from), edge (only the edge band)}.
+func try_block(hit := {}) -> bool:
+	if absorb.is_valid():
+		return absorb.call(self, hit)
 	if shield_left <= 0.0:
 		return false
 	shield_left = 0.0
@@ -395,6 +420,8 @@ func step(delta: float) -> void:
 	shoes_left = maxf(0.0, shoes_left - delta)
 	magnet_left = maxf(0.0, magnet_left - delta)
 	shield_left = maxf(0.0, shield_left - delta)
+	reverse_left = maxf(0.0, reverse_left - delta)
+	hurt_left = maxf(0.0, hurt_left - delta)
 	var movement := bot_move.limit_length(1.0) if is_bot else keyboard_move()
 	var aim := Vector2.INF
 	if remote_input:
@@ -402,7 +429,15 @@ func step(delta: float) -> void:
 		aim = remote_aim
 	elif mouse_controls and not is_bot:
 		aim = get_global_mouse_position()
-	if stun_left == 0.0 and lunge_left == 0.0:
+	if reverse_left > 0.0:
+		movement = -movement
+	if hold:
+		movement = Vector2.ZERO
+		_actions.clear()
+		_charge_held = false
+		if charging:
+			interrupt_charge()
+	if stun_left == 0.0 and lunge_left == 0.0 and not hold:
 		if aim.is_finite():
 			_face_aim(aim)
 		elif movement != Vector2.ZERO:
@@ -411,7 +446,12 @@ func step(delta: float) -> void:
 	for command in _actions:
 		match command.action:
 			&"charge":
-				if cooldown_left == 0.0 and stun_left == 0.0 and lunge_left == 0.0:
+				if bang_override.is_valid():
+					if cooldown_left == 0.0 and stun_left == 0.0 and lunge_left == 0.0:
+						if command.aim.is_finite():
+							_face_aim(command.aim)
+						bang_override.call(self)
+				elif cooldown_left == 0.0 and stun_left == 0.0 and lunge_left == 0.0:
 					_start_charge(command.aim)
 				else:
 					_charge_held = true
@@ -429,7 +469,7 @@ func step(delta: float) -> void:
 					else:
 						interrupt_charge()
 	_actions.clear()
-	if _charge_held and not charging and cooldown_left == 0.0 and stun_left == 0.0 and lunge_left == 0.0:
+	if _charge_held and not charging and cooldown_left == 0.0 and stun_left == 0.0 and lunge_left == 0.0 and not bang_override.is_valid():
 		_start_charge(Vector2.INF)
 
 	if charging:
@@ -449,7 +489,8 @@ func step(delta: float) -> void:
 	speed *= maxf(1.35 if boost_left > 0.0 else 1.0, shoes_speed if shoes_left > 0.0 else 1.0)
 	if strip_dir != Vector2.ZERO and movement != Vector2.ZERO and movement.normalized().dot(strip_dir) > 0.5:
 		speed *= strip_boost
-	speed *= floor_slow
+	speed *= 1.0 if flying else floor_slow
+	speed *= speed_scale * (hurt_speed if hurt_left > 0.0 else 1.0)
 	velocity = knockback
 	var lunging := lunge_left > 0.0
 	if lunging:
@@ -458,7 +499,7 @@ func step(delta: float) -> void:
 		var share := minf(lunge_left, delta) / maxf(delta, 0.0001)
 		lunge_left = maxf(0.0, lunge_left - delta)
 		# The lunge can't take you over or into a pit: it ends at the edge and the blast goes off there.
-		if pit_check.is_valid() and not pit_check.call(position) and pit_check.call(position + (velocity + lunge_velocity * share) * delta):
+		if pit_check.is_valid() and not flying and not pit_check.call(position) and pit_check.call(position + (velocity + lunge_velocity * share) * delta):
 			lunge_left = 0.0
 		else:
 			velocity += lunge_velocity * share

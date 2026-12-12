@@ -155,6 +155,10 @@ var _breaker: LobangPlayer
 ## Shared-screen bot choices: B cycles none, P2, P1, both.
 var bots: Array[bool] = [false, false]
 var _brains: Array[Node] = []
+## SHOP mode (user 12-12: "two modes, the first without the shop, the second with it"). Off: the classic game, the
+## item key does nothing. On: gameplay/shop.gd trades carried parts for each crew's gear.
+var shop_mode := false
+var shop: LobangShop
 ## Items lying on the floor (LobangItem). Kept apart from resources, which only holds gold.
 var items: Node2D
 
@@ -170,6 +174,10 @@ func _ready() -> void:
 	items.name = "Items"
 	$World.add_child(items)
 	$World.move_child(items, resources.get_index() + 1)
+	shop = LobangShop.new()
+	shop.name = "Shop"
+	$World.add_child(shop)
+	shop.setup(self)
 	ui.players = players
 	ui.scores = scores
 	ui.picks = picks
@@ -194,6 +202,7 @@ func _ready() -> void:
 		player.rammed.connect(_on_rammed)
 		player.rammed_player.connect(_on_rammed_player)
 		player.shield_blocked.connect(func(who: LobangPlayer) -> void: _visual_blast(who.position, 30.0, Color("#ffcd53"), "BLOCK!"))
+		player.item_key.connect(shop.on_item_key)
 	_apply_picks()
 	online.game = self
 	add_child(online)
@@ -244,6 +253,8 @@ func _input(event: InputEvent) -> void:
 					struggle_press(0 if player == struggle.attacker else 1)
 			return
 		for player in players:
+			if shop.takes_input(player, event):
+				continue
 			player.record_input(event)
 		return
 	if not ui.victory and ui.play_menu.mode != ui.PLAY_MENU.Mode.HOME:
@@ -294,6 +305,10 @@ func _apply_picks() -> void:
 func _physics_process(delta: float) -> void:
 	if not playing:
 		return
+	if shop.cg_on():
+		# A shop close-up (mech, remote, orbital strike) is playing: the match waits for it.
+		shop.step_cg(delta)
+		return
 	if not struggle.is_empty():
 		# Everything waits while the two mash it out.
 		_step_struggle(delta)
@@ -310,6 +325,7 @@ func _physics_process(delta: float) -> void:
 
 	_resolve_pending(delta)
 	hazards.step(delta)
+	shop.step(delta)
 	var blocked: Array[Vector3] = []
 	for player in players:
 		blocked.append(Vector3(player.position.x, player.position.y, player.body_radius))
@@ -319,15 +335,16 @@ func _physics_process(delta: float) -> void:
 	arena.step(delta, blocked)
 	debris.step(delta, players, banks)
 	for player in players:
-		if arena.pit_at(player.position):
+		if arena.pit_at(player.position) and not player.flying:
 			_drop_inventory(player, Vector2.ZERO, true)
+			shop.on_fell(player)
 			player.reset_at(spawns[player.player_number - 1])
 			player.stun_left = 0.45
 	_step_loot(delta)
 	_step_items(delta)
 	for index in range(players.size()):
 		var player := players[index]
-		if banks[index].contains_player(player) and not player.inventory.is_empty():
+		if banks[index].contains_player(player) and not player.inventory.is_empty() and not shop.domed(index):
 			var count := player.inventory.size()
 			scores[index] += count
 			_sync_rockets()
@@ -406,6 +423,7 @@ func return_to_menu() -> void:
 	playing = false
 	struggle = {}
 	struggle_last = {}
+	shop.reset(false)
 	_show_struggle_label()
 	players[0].mouse_controls = false
 	_set_up_bots(false)
@@ -430,6 +448,7 @@ func start_match() -> void:
 	for index in range(players.size()):
 		players[index].reset_at(spawns[index])
 		scores[index] = 0
+	shop.reset(shop_mode)
 	_set_up_bots()
 	blast_sound.stop()
 	shake = 0.0
@@ -1081,6 +1100,7 @@ func _fire(shot: Dictionary, hit_players := true) -> void:
 	var perfect: bool = shot.perfect
 	var area := _strip(shot)
 	var force := _force(player, power, perfect)
+	shop.on_bang(player, area)
 	_visual_blast(area.point, blast_size(power), Color("#80edff") if perfect else Color("#ffd45d"), "PERFECT!" if perfect else "BANG!", area.facing, Vector3(area.back, area.tip, area.width))
 	_launch_loose(area, force)
 	for opponent in players:
@@ -1089,12 +1109,14 @@ func _fire(shot: Dictionary, hit_players := true) -> void:
 		if opponent == player or banks[opponent.player_number - 1].contains_player(opponent):
 			continue
 		if not _reaches(area, opponent.position, opponent.body_radius):
-			if _can_struggle(player, power, perfect) and _reaches(widened(area, edge_margin), opponent.position, opponent.body_radius) and not opponent.try_block():
+			if _can_struggle(player, power, perfect) and _reaches(widened(area, edge_margin), opponent.position, opponent.body_radius) and not opponent.try_block({"edge": true}):
 				_start_struggle(player, opponent, area, power, perfect, force)
 			continue
-		if opponent.try_block():
+		if opponent.try_block({"power": power, "perfect": perfect, "from": player.position, "by": player}):
 			continue
 		var stun := player.hit_stun_duration if perfect or (power >= player.medium_power and power < 1.0) else 0.0
+		# The POWER CORE (shop): every hit stuns at least hit_stun_bonus and knocks every part loose.
+		stun = maxf(stun, player.hit_stun_bonus)
 		var push := 0.0
 		if perfect or power >= 1.0:
 			push = force
@@ -1105,7 +1127,7 @@ func _fire(shot: Dictionary, hit_players := true) -> void:
 		# strong: a stun or a real throw (the hit camera); a tap's shove isn't one.
 		player_hit.emit(player, opponent, power, perfect, stun > 0.0 or perfect or power >= 1.0)
 		# Heavy only loses one piece to a tap or medium BANG (user 12-08); full and PERFECT knock everything loose.
-		var drop := 0 if perfect or power >= 1.0 else opponent.light_hit_drop
+		var drop := 0 if perfect or power >= 1.0 or player.drop_all else opponent.light_hit_drop
 		# The gold scatters around the one who was hit (user 12-08); it no longer flies to the attacker.
 		_drop_inventory(opponent, Vector2.ZERO, false, drop, true, player)
 		player.boost_left = 0.7 * player.hit_reward
@@ -1456,7 +1478,7 @@ func _on_rammed_player(player: LobangPlayer, other: LobangPlayer) -> void:
 	if not mine.is_empty() and not rival.is_empty() and _can_clash(mine, rival):
 		_start_clash(mine, rival)
 		return
-	if other.try_block():
+	if other.try_block({"power": 1.0, "perfect": false, "from": player.position, "by": player}):
 		return
 	var push := player.lunge_velocity.normalized()
 	if push == Vector2.ZERO:

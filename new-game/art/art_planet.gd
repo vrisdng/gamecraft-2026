@@ -413,21 +413,21 @@ static func puddle(ci: CanvasItem, at: Vector2, radius: float, k: float, seed: i
 	var cool := clampf((k - 0.4) / 0.45, 0.0, 1.0)            # crust plates spread over this
 	var up := Vector2(-0.35, -0.55) * radius                   # where the light comes from (ground px)
 	# Ground: scorch ring, and a faint warm glow round it while it is hot.
-	ci.draw_colored_polygon(shape.call(1.32, Vector2.ZERO), Color(G.scorch, 0.55 * fade))
+	_fill(ci, shape.call(1.32, Vector2.ZERO), Color(G.scorch, 0.55 * fade))
 	if heat > 0.0:
-		ci.draw_colored_polygon(shape.call(1.2, Vector2.ZERO), Color(LAVA.dark, 0.35 * heat * fade))
+		_fill(ci, shape.call(1.2, Vector2.ZERO), Color(LAVA.dark, 0.35 * heat * fade))
 	# The lip: crust all round, a bit thicker at the bottom.
-	ci.draw_colored_polygon(shape.call(1.1, Vector2(0, radius * 0.18)), Color(LAVA.crust, fade))
-	ci.draw_colored_polygon(shape.call(1.08, Vector2.ZERO), Color(LAVA.crust, fade))
+	_fill(ci, shape.call(1.1, Vector2(0, radius * 0.18)), Color(LAVA.crust, fade))
+	_fill(ci, shape.call(1.08, Vector2.ZERO), Color(LAVA.crust, fade))
 	# Body, then a lighter pool and the hot heart, both set towards the light.
 	var body: Color = LAVA.crust.lerp(LAVA.deep, heat)
-	ci.draw_colored_polygon(shape.call(1.0, Vector2.ZERO), Color(body, fade))
+	_fill(ci, shape.call(1.0, Vector2.ZERO), Color(body, fade))
 	if heat > 0.0:
-		ci.draw_colored_polygon(shape.call(0.8, up * 0.15), Color(LAVA.deep.lerp(LAVA.body, heat), fade))
-		ci.draw_colored_polygon(shape.call(0.55, up * 0.28), Color(LAVA.body.lerp(LAVA.hot, heat), fade))
-		ci.draw_colored_polygon(shape.call(0.32, up * 0.38), Color(LAVA.hot.lerp(LAVA.bright, fresh), heat * fade))
+		_fill(ci, shape.call(0.8, up * 0.15), Color(LAVA.deep.lerp(LAVA.body, heat), fade))
+		_fill(ci, shape.call(0.55, up * 0.28), Color(LAVA.body.lerp(LAVA.hot, heat), fade))
+		_fill(ci, shape.call(0.32, up * 0.38), Color(LAVA.hot.lerp(LAVA.bright, fresh), heat * fade))
 	if fresh > 0.0:
-		ci.draw_colored_polygon(shape.call(0.14, up * 0.45), Color(LAVA.glow, fresh * 0.9))
+		_fill(ci, shape.call(0.14, up * 0.45), Color(LAVA.glow, fresh * 0.9))
 	# Crust plates: dark floating skins that grow and merge as it cools; the gaps between them glow.
 	if cool > 0.0:
 		for i in 5:
@@ -435,12 +435,15 @@ static func puddle(ci: CanvasItem, at: Vector2, radius: float, k: float, seed: i
 			var d := radius * (0.45 + 0.45 * _h(i + 90, seed))   # the edges crust first, the middle stays hot longest
 			var c: Vector2 = on_floor.call(Vector2(cos(a), sin(a)) * d)
 			var pr := radius * (0.08 + 0.42 * cool * cool) * (0.7 + 0.5 * _h(i + 100, seed))
+			if pr < 1.5:
+				# Too small to see: its rounded points collapse and the polygon can't be drawn (engine error).
+				continue
 			var plate := PackedVector2Array()
 			for j in 6:
 				var b := j * TAU / 6.0 + _h(i + j, seed)
 				var rr := pr * (0.7 + 0.4 * _h(i * 7 + j, seed + 3))
 				plate.append((c + Vector2(cos(b) * rr * stretch, sin(b) * rr * 0.6)).round())
-			ci.draw_colored_polygon(plate, Color(LAVA.dark.lerp(LAVA.crust, cool), fade))
+			_fill(ci, plate, Color(LAVA.dark.lerp(LAVA.crust, cool), fade))
 			# Its sunlit top edge, one pixel lighter.
 			_r(ci, c.x - pr * 0.4, c.y - pr * 0.6 * 0.7, maxf(1.0, pr * 0.7), 1, Color(LAVA.deep.lerp(LAVA.dark, cool), fade))
 	# Light rim along the upper edge (the surface catching the light).
@@ -479,3 +482,11 @@ static func puddle(ci: CanvasItem, at: Vector2, radius: float, k: float, seed: i
 			var u := fposmod(k * 5.0 + i / 3.0, 1.0)
 			var q := at + Vector2((_h(i + 70, seed) - 0.5) * radius, -u * 10.0)
 			_r(ci, q.x, q.y, 1, 1, Color(LAVA.smoke, 0.6 * (1.0 - u) * heat))
+
+
+## draw_colored_polygon, skipping shapes the engine can't fill: rounded to whole pixels, a small blob can collapse or
+## fold over itself (it is too small to see then anyway).
+static func _fill(ci: CanvasItem, pts: PackedVector2Array, c: Color) -> void:
+	if pts.size() < 3 or Geometry2D.triangulate_polygon(pts).is_empty():
+		return
+	ci.draw_colored_polygon(pts, c)
