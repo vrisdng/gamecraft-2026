@@ -168,11 +168,8 @@ func _beam_and_locks() -> void:
 
 
 
-## 12-11 (user: "the PERFECT position looks wrong", then "make PERFECT 0.3 s"): the charge bar's PERFECT zone and cyan
-## fill line up with in_perfect() for all three, though ZIP and the robot charge faster or slower than PUFF.
+## The charge bar's PERFECT zone and cyan fill follow the same window for all three characters.
 func _chargebar() -> void:
-	# User 12-11: PERFECT is the last 0.3 s before full for every character; the bar is drawn per character so its
-	# sections sit where the tiers start and the fill front stays in the section of the tier it shows.
 	var p: LobangPlayer = m.players[0]
 	var keep := p.kind
 	for kind in [LobangCharacters.Kind.AGILE, LobangCharacters.Kind.BALANCED, LobangCharacters.Kind.HEAVY]:
@@ -194,14 +191,14 @@ func _chargebar() -> void:
 				"red":
 					front_ok = front_ok and bar.fill >= bar.red
 				_:
-					front_ok = front_ok and bar.fill < bar.zone[0] + 1
+					front_ok = front_ok and bar.fill < bar.full
 			t += 0.005
 		var step := 0.05 * p.full_charge_time / p.base_charge_time
 		var cols: int = bar.zone[1] - bar.zone[0] + 1
 		p.charge_time = p.overcharge_time - 0.001
 		var last_fill: int = skin._chargebar_layout(p).fill
-		check(ok and front_ok and absf(cols - 0.3 / step) <= 1.0 and bar.zone[1] == bar.full - 1 and bar.full == 31 and bar.red == 37 and last_fill == 40,
-			"%s: PERFECT %.2f-%.2f s right up to full, cyan exactly then, zone %d columns (0.3 s = %.1f), full from column %d, red from %d" % [LobangCharacters.Kind.keys()[kind], p.perfect_start, p.perfect_start + p.perfect_window, cols, 0.3 / step, bar.full, bar.red])
+		check(ok and front_ok and absf(cols - 0.1 / step) <= 1.0 and bar.zone[1] < bar.full - 1 and bar.full == 31 and bar.red == 37 and last_fill == 40,
+			"%s: cyan for PERFECT at 1.0–1.1 s (%d columns), with room before full at column %d" % [LobangCharacters.Kind.keys()[kind], cols, bar.full])
 	# The PERFECT cue (the skin plays its sound when perfect_cues goes up): once per charge, right as the zone starts.
 	p.apply_kind(LobangCharacters.Kind.AGILE)
 	p.cooldown_left = 0.0

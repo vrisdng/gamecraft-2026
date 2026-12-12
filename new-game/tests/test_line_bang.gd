@@ -55,14 +55,16 @@ func _initialize() -> void:
 	# These checks are about the strip itself; the edge band and its struggle (12-10) have tests/test_struggle.gd.
 	m.edge_struggles = false
 
-	# 1. Per-character numbers, all charge tiers stretched with the full-charge time.
+	# 1. Per-character full charge and a shared PERFECT window.
 	var expect := {K.AGILE: [1.2, 350.0, 40.0], K.BALANCED: [1.5, 280.0, 56.0], K.HEAVY: [1.9, 230.0, 80.0]}
 	for kind in expect:
 		p1.apply_kind(kind)
 		var e: Array = expect[kind]
 		var stretch: float = e[0] / 1.5
-		check(is_equal_approx(p1.full_charge_time, e[0]) and is_equal_approx(p1.perfect_start, p1.full_charge_time - 0.3) and is_equal_approx(p1.perfect_window, 0.3) and is_equal_approx(p1.overcharge_time, 2.0 * stretch),
-			"%s: full charge %.2f s, PERFECT %.2f-%.2f s (the last 0.3 s before full), misfire at %.2f s" % [LobangCharacters.DATA[kind].name, p1.full_charge_time, p1.perfect_start, p1.perfect_start + p1.perfect_window, p1.overcharge_time])
+		check(is_equal_approx(p1.full_charge_time, e[0]) and is_equal_approx(p1.overcharge_time, 2.0 * stretch),
+			"%s: full charge %.2f s, misfire at %.2f s" % [LobangCharacters.DATA[kind].name, p1.full_charge_time, p1.overcharge_time])
+		check(not p1.in_perfect(0.999) and p1.in_perfect(1.0) and p1.in_perfect(1.099) and not p1.in_perfect(1.1),
+			"%s: PERFECT starts at 1.0 s and ends at 1.1 s" % LobangCharacters.DATA[kind].name)
 		check(absf(p1.lunge_distance(p1.full_charge_time) - e[1]) < 0.01 and is_equal_approx(p1.bang_width, e[2]),
 			"%s: full lunge %.0f px, strip %.0f px wide" % [LobangCharacters.DATA[kind].name, p1.lunge_distance(p1.full_charge_time), p1.bang_width])
 	check(absf(p1.lunge_distance(0.0) - 80.0) < 0.01, "a tap lunges 30 + 50 = 80 px")

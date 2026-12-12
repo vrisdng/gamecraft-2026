@@ -1392,7 +1392,7 @@ func _clear_parts() -> void:
 
 
 ## The beats of a demo. Times are seconds into the beat; a charge is pressed and released by the clock, so the
-## same lengths the players will feel (BALANCED: full at 1.5 s, PERFECT in the last 0.3 s before it, blows at 2.0 s).
+## same lengths the players will feel (Balanced: PERFECT at 1.0–1.1 s, full at 1.5 s, misfire at 2.0 s).
 func _demo_script(which: String) -> Array:
 	var b: LobangPlayer = m.players[0]
 	var full := b.full_charge_time
@@ -1525,7 +1525,6 @@ func _demo_script(which: String) -> Array:
 			var K := LobangCharacters.Kind
 			var bal: Dictionary = LobangCharacters.DATA[K.BALANCED]
 			var hv: Dictionary = LobangCharacters.DATA[K.HEAVY]
-			var pl := b.perfect_length
 			var w := 1.4
 			return [
 				{"cap": "LESSON 4: WALLS", "sub": "EVERY WALL TAKES A BANG ITS OWN WAY", "dur": 3.5, "go": func():
@@ -1558,7 +1557,7 @@ func _demo_script(which: String) -> Array:
 						_fresh_walls()
 						_kind(0, K.HEAVY)
 						_station("thick"),
-					"at": [[w, 0, &"charge"], [w + float(hv.charge_time) - pl * 0.5, 0, &"release"]]},
+					"at": [[w, 0, &"charge"], [w + perf, 0, &"release"]]},
 				{"cap": "STEEL NEVER BREAKS", "sub": "AND IT STOPS A BANG DEAD: HIDE BEHIND IT", "dur": 5.0, "result": "CLANG!", "who": 0,
 					"go": func():
 						_kind(0, K.BALANCED)
@@ -1805,8 +1804,10 @@ func _set_slow(on: bool) -> void:
 func _bar_zones(p: LobangPlayer) -> Array:
 	var mid := p.medium_power * p.full_charge_time
 	var warn := p.overcharge_time * 0.9
+	var perfect_end := p.perfect_start + p.perfect_window
 	return [[0.0, mid, "TAP", Color("#7d8ea3")], [mid, p.perfect_start, "HALF", Color("#c9d3df")],
-		[p.perfect_start, p.perfect_start + p.perfect_window, "PERFECT", Color("#80edff")],
+		[p.perfect_start, perfect_end, "PERFECT", Color("#80edff")],
+		[perfect_end, p.full_charge_time, "", Color("#c9d3df")],
 		[p.full_charge_time, warn, "FULL", Color("#ffd45d")], [warn, p.overcharge_time, "BOOM", Color("#ff635e")]]
 
 

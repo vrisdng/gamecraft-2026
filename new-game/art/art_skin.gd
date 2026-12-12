@@ -1763,11 +1763,8 @@ func _anim(player: LobangPlayer, st: Dictionary) -> Array:
 
 
 ## The charge bar over a charging player, 44 x 10 art px, drawn here instead of from the old 41-frame sprite strip.
-## One column is 0.05 s of the 1.5 s charge, stretched per character like the tiers, and every section sits exactly
-## where its tier starts (user 12-11): tap, the medium divider, the PERFECT zone (the last 0.3 s before full, the same
-## time for everyone, so it is wider for quick ZIP and narrower for the slow robot), full from column 31, then red from
-## the moment the bar turns red to the misfire at the end. The fill takes its colour from the player's own tier, so it
-## is cyan exactly while in_perfect() (the PERFECT sound is cued from the same test).
+## Full charge lines up across characters. The fixed-time PERFECT window spans different columns for each one.
+## The fill follows the player's current tier, using the same PERFECT check as the sound cue.
 const BAR_FILL := {
 	"tap": [Color("#eff3fa"), Color("#e8edf3"), Color("#aeb2b6")],
 	"medium": [Color("#fae8b6"), Color("#ffd45d"), Color("#bf9f46")],
@@ -1802,7 +1799,9 @@ static func _chargebar_layout(player: LobangPlayer) -> Dictionary:
 		tier = "medium"
 	var full := _bar_col(player.full_charge_time, step)
 	var red := mini(_bar_col(player.overcharge_time * 0.9, step), 41)
-	var zone := [_bar_col(player.perfect_start, step), full - 1]
+	var perfect_first := _bar_col(player.perfect_start, step)
+	var perfect_end := player.perfect_start + player.perfect_window
+	var zone := [perfect_first, maxi(perfect_first, _bar_col(perfect_end, step) - 1)]
 	var fill := mini(_bar_col(player.charge_time, step), 41)
 	# The front of the fill sits inside the section of the tier it shows (one column is a frame or three).
 	match tier:
@@ -1812,6 +1811,8 @@ static func _chargebar_layout(player: LobangPlayer) -> Dictionary:
 			fill = clampi(fill, full, red - 1)
 		"red":
 			fill = maxi(fill, red)
+		_:
+			fill = mini(fill, full - 1)
 	return {"fill": fill, "zone": zone, "mid": _bar_col(player.medium_power * player.full_charge_time, step) + 1, "full": full, "red": red, "tier": tier}
 
 
@@ -1822,6 +1823,7 @@ func _draw_chargebar(ci: CanvasItem, player: LobangPlayer, o: Vector2) -> void:
 	var zs: int = bar.zone[0]
 	var ze: int = bar.zone[1]
 	var mid: int = bar.mid
+	var full: int = bar.full
 	var red: int = bar.red
 	_r(ci, o.x + 1, o.y + 3, 42, 1, BAR_EDGE)
 	_r(ci, o.x + 1, o.y + 8, 42, 1, BAR_EDGE)
@@ -1842,7 +1844,7 @@ func _draw_chargebar(ci: CanvasItem, player: LobangPlayer, o: Vector2) -> void:
 				empty = BAR_ZONE
 			elif x >= red:
 				empty = BAR_RED
-			elif x > ze:
+			elif x >= full:
 				empty = BAR_HOLD
 			_r(ci, o.x + x, o.y + 4, 1, 4, empty)
 	# Ticks above and below: the PERFECT zone's two ends (cyan), where red starts (red).

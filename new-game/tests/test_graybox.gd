@@ -265,28 +265,28 @@ func _initialize() -> void:
 		await bang("p1", case[1])
 		check(p2.inventory.size() == case[2], "%s carrying 3, hit after holding %.2f s: keeps %d (expected %d)" % [LobangCharacters.DATA[case[0]].name, case[1], p2.inventory.size(), case[2]])
 
-	# --- PERFECT zone: the last 0.3 s before full (user 12-11), then straight to full, with a sound cue ---
+	# --- PERFECT between two medium-charge intervals, with a sound cue ---
 	await fresh(K.BALANCED, K.BALANCED)
 	place(p1, Vector2(200, A.gy[3] - 24.0), Vector2.RIGHT)
 	place(p2, m.spawns[1], Vector2.LEFT)
 	var cues_before: int = p1.perfect_cues
 	press("p1_bang", true)
-	await frames(66)
+	await frames(57)
 	var t_mid: String = p1.tier_name()
-	await frames(10)
-	var t_perfect: String = p1.tier_name()
-	await frames(11)
-	var t_late: String = p1.tier_name()
 	await frames(6)
+	var t_perfect: String = p1.tier_name()
+	await frames(9)
+	var t_late: String = p1.tier_name()
+	await frames(21)
 	var t_full: String = p1.tier_name()
 	press("p1_bang", false)
 	await frames(20)
-	check(t_mid == "MID" and t_perfect == "PERFECT" and t_late == "PERFECT" and t_full == "FULL", "tiers before PERFECT, early and late in it, then straight to Full: %s %s %s %s" % [t_mid, t_perfect, t_late, t_full])
+	check(t_mid == "MID" and t_perfect == "PERFECT" and t_late == "MID" and t_full == "FULL", "tiers before, during, and after PERFECT, then Full: %s %s %s %s" % [t_mid, t_perfect, t_late, t_full])
 	check(p1.perfect_cues - cues_before == 1, "PERFECT cue plays once per charge (%d)" % (p1.perfect_cues - cues_before))
 
 	# --- thick wall layers per character ---
 	var thick_point := Vector2(A.gx[2], A.gy[1] + 44.0)
-	for case in [[K.AGILE, 1.5, 3], [K.BALANCED, 0.1, 2], [K.BALANCED, 1.4, 1], [K.BALANCED, 1.55, 1], [K.HEAVY, 0.1, 2], [K.HEAVY, 1.75, 0], [K.HEAVY, 1.95, 1]]:
+	for case in [[K.AGILE, 1.5, 3], [K.BALANCED, 0.1, 2], [K.BALANCED, 1.05, 1], [K.BALANCED, 1.55, 1], [K.HEAVY, 0.1, 2], [K.HEAVY, 1.05, 0], [K.HEAVY, 1.95, 1]]:
 		await fresh(case[0], K.BALANCED)
 		var thick = wall_at(thick_point)
 		place(p1, Vector2(A.gx[2] - 38.0, A.center.y), Vector2.RIGHT)

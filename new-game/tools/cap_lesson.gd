@@ -85,7 +85,8 @@ func _initialize() -> void:
 			m.players[i].facing = Vector2.RIGHT if i == 0 else Vector2.LEFT
 		for p in m.players:
 			p.bot_press(&"charge")
-		var goal: float = 0.05 if mode == "tap" else (1.6 if mode == "full" else m.players[0].perfect_start + 0.15)
+		var p: LobangPlayer = m.players[0]
+		var goal: float = 0.05 if mode == "tap" else (1.6 if mode == "full" else p.perfect_start + p.perfect_window * 0.5)
 		while m.players[0].charge_time < goal:
 			if mode == "tap":
 				await physics_frame
