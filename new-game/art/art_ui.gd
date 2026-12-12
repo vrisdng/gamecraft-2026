@@ -347,6 +347,10 @@ func _input_play(event: InputEvent) -> void:
 		return
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return
+	if tut.active and tut.intro:
+		_handled()
+		tut.end_intro()
+		return
 	if tut.active and tut.finished:
 		_handled()
 		if tut.finish_t > tut.FINISH_HOLD and (event.physical_keycode in [KEY_E, KEY_1, KEY_KP_1, KEY_ENTER, KEY_KP_ENTER, KEY_SPACE, KEY_ESCAPE]):

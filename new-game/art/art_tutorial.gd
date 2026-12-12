@@ -1,14 +1,15 @@
 extends Node
 ## Tutorial (user 12-11: "make a tutorial that teaches people how to play"; picked both an interactive training ground
-## and a cheat sheet). Two players on one keyboard go through eight steps on levels/level_tutorial.gd. Each step
+## and a cheat sheet). Two players on one keyboard go through nine steps on levels/level_tutorial.gd. Each step
 ## names one thing to do; a player's chip ticks when they've done it, and when both have, the next step starts.
 ## TAB skips a step (for one person trying it alone). The last step is a short real match (3 rocket parts).
-## Both play the balanced character (the agile one can't break glass). Step 5 has a training robot in each lane
+## Both play the balanced character (the agile one can't break glass). The STEAL step has a training robot in each lane
 ## that carries a part around (user 12-11: "make a training robot").
 ## Lives under art_ui (ArtUI owns the screens); this node only runs while `active`.
 
 const LEVEL := "res://levels/level_tutorial.gd"
 const LEVEL_OPEN := "res://levels/level_tutorial_open.gd"
+const LEVEL_WALLS := "res://levels/level_tutorial_walls.gd"
 const CENTER := Vector2(768, 448)
 const STEPS := [
 	{"name": "WALK", "title": "WALK TO YOUR GLOWING SPOT", "task": "ON THE SPOT",
@@ -17,8 +18,10 @@ const STEPS := [
 		"keys": [[["E"], "BLUE"], [["1"], "ORANGE"]], "note": "A QUICK TAP = A SHORT LUNGE"},
 	{"name": "PERFECT", "title": "HOLD BANG. LET GO IN THE CYAN FLASH = PERFECT", "task": "PERFECT",
 		"keys": [[["HOLD", "E"], "BLUE"], [["HOLD", "1"], "ORANGE"]], "note": "HOLD TOO LONG = IT BLOWS UP ON YOU"},
-	{"name": "PARTS HOME", "title": "GRAB A PART AND CARRY IT HOME", "task": "HOME",
-		"sub": "EVERY PART YOU BRING HOME BUILDS ONE PIECE OF YOUR ROCKET. CARRYING SLOWS YOU DOWN."},
+	{"name": "WALLS", "title": "BANG EVERY WALL ONCE AND SEE WHAT IT DOES", "task": "WALLS",
+		"sub": "STEEL NEVER BREAKS. A DOOR SWINGS. BANG FLIES OVER LOW WALLS, YOU DON'T. BARRELS GO BOOM. FLASHING SPOTS GROW NEW WALLS."},
+	{"name": "PARTS HOME", "title": "DIG THE PART OUT OF THE WRECKAGE, CARRY IT HOME", "task": "HOME",
+		"sub": "STAND AT THE HEAP, FACE IT AND TAP BANG FAST. EVERY PART YOU BRING HOME BUILDS ONE PIECE OF YOUR ROCKET."},
 	{"name": "STEAL", "title": "HIT THE BOT, GRAB THE PART IT DROPS, CARRY IT HOME", "task": "STOLEN",
 		"sub": "A BANG KNOCKS ITS PART ONTO THE FLOOR. WALK OVER THE PART TO PICK IT UP. IN A MATCH, THIS IS HOW YOU STEAL."},
 	{"name": "MASH", "title": "MASH YOUR BANG KEY! PULL THE BAR YOUR WAY", "task": "WIN THE MASH",
@@ -28,6 +31,25 @@ const STEPS := [
 	{"name": "MATCH", "title": "REAL MATCH! FIRST ROCKET UP WINS", "task": "",
 		"sub": "3 PARTS BUILD A ROCKET. STEAL, DODGE, GET HOME."},
 ]
+const S_PERFECT := 2
+const S_WALLS := 3
+const S_HOME := 4
+const S_STEAL := 5
+const S_MASH := 6
+const S_HAZARDS := 7
+const S_MATCH := 8
+## Wall tour (user 12-11: the training ground didn't show what every wall does). Stations in the order they stand
+## along blue's lane, and the sign each one gets.
+const TOUR := ["steel", "door", "low", "barrel", "crate"]
+const TOUR_SIGN := {"steel": "STEEL: NEVER BREAKS", "door": "DOOR: BANG SWINGS IT", "low": "LOW WALL: BANG GOES OVER",
+	"barrel": "BARREL: BOOM! STAND BACK", "crate": "FLASHING SPOT: A CRATE GROWS"}
+## Where each station's sign sits in blue's lane, between the station and the walkway, on two rows so neighbours
+## don't overlap (orange's lane: turned).
+const TOUR_AT := {"steel": Vector2(364, 316), "door": Vector2(540, 350), "low": Vector2(720, 322), "barrel": Vector2(890, 356),
+	"crate": Vector2(1100, 316)}
+## Goal intro before step 1 (user 12-11: the "learn from Dave the Diver" storyboard, reworked to show the goal: grab
+## parts, bring them home, steal the other side's). Baked frames, any key skips.
+const INTRO := preload("res://art/ui/intro_goal.gd")
 const CLEAR_TIME := 1.8
 const FINISH_HOLD := 1.0
 
@@ -45,11 +67,16 @@ var step_t := 0.0
 var pads: Array = []              ## [world position, team]
 var arrows: Array = []            ## [world position, team or -1]
 var labels: Array = []            ## [world position, text]
-var bots: Array[Dictionary] = []  ## training robots (step 5)
+var bots: Array[Dictionary] = []  ## training robots (STEAL step)
 var walls0 := [0, 0]              ## glass / thick blocks in each lane when the step began
-var mash_wait := -1.0             ## step 6: >= 0 counts down to the scripted head-on clash
-var erupt_wait := -1.0            ## step 7: >= 0 counts down to both pits erupting together
+var mash_wait := -1.0             ## MASH step: >= 0 counts down to the scripted head-on clash
+var erupt_wait := -1.0            ## hazards step: >= 0 counts down to both pits erupting together
+var tour: Array = [{}, {}]        ## wall tour: per player, station -> true once they have tried it
+var tour_crate: Array = [null, null]  ## wall tour: the crate each lane's slot grew last
 var _saved := {}
+var intro := false                ## the goal intro is playing (the match waits)
+var intro_t := 0.0
+var chip_y := 26.0                ## where the players' task chips go (under the instruction panel)
 var _world: Node2D                ## draws pads and robots between the floor and the actors (art pixels)
 var _robot := {}                  ## anim -> grey texture
 var _part_icon: Texture2D
@@ -113,6 +140,10 @@ func start() -> void:
 		loot.queue_free()
 	_attach_world()
 	_begin(0)
+	intro = true
+	intro_t = 0.0
+	m.playing = false
+	ui._banner.name = ""
 
 
 ## Back to how things were before the tutorial (the menu's map, fighters, rocket size, hazards).
@@ -120,6 +151,7 @@ func stop() -> void:
 	if not active:
 		return
 	active = false
+	intro = false
 	bots.clear()
 	pads.clear()
 	arrows.clear()
@@ -185,34 +217,45 @@ func _begin(n: int) -> void:
 				if not blocks.is_empty():
 					var mid: LobangWall = blocks[blocks.size() / 2]
 					arrows.append([Vector2(mid.center().x, players_y(i)), i])
-		3:
+		S_WALLS:
+			_load_ground(LEVEL_WALLS)
+			tour = [{}, {}]
+			tour_crate = [null, null]
+		S_HOME:
+			_load_ground(LEVEL)
 			for i in 2:
-				var at := Vector2(840, 300) if i == 0 else turned(Vector2(840, 300))
-				_drop_part(at, Vector2.ZERO)
+				var at := Vector2(840, 380) if i == 0 else turned(Vector2(840, 380))
+				# User 12-11: the wreckage heaps belong in the tutorial. The part starts buried; taps dig it out. Low in the
+				# lane so the dig prompt over the heap stays clear of the instruction panel.
+				var loot := _drop_part(at, Vector2.ZERO)
+				loot.stuck = LobangLoot.Stuck.RUBBLE
 				arrows.append([at, i])
 				labels.append([m.arena.homes[i].get_center(), "HOME"])
-		4:
+		S_STEAL:
 			for i in 2:
 				var at := Vector2(820, 300) if i == 0 else turned(Vector2(820, 300))
 				bots.append({"team": i, "pos": at, "home": at, "dir": 1.0 if i == 0 else -1.0, "vel": Vector2.ZERO,
 					"stun": 0.0, "part": true, "regrow": 0.0, "hit_t": -9.0})
-		5:
-			_open_ground()
+		S_MASH:
+			_load_ground(LEVEL_OPEN)
 			_set_up_mash()
-		6:
+		S_HAZARDS:
 			_set_hazards(true)
 			m.hazards.reset()
 			m.hazards._next_cargo = 0.8
 			m.hazards._next_erupt = 99.0
 			erupt_wait = 4.0
-		7:
+		S_MATCH:
 			m.set_rocket_parts(3)
 			ui._start_local()
 			_attach_world()
 
 
-func _open_ground() -> void:
-	m.select_level(LEVEL_OPEN)
+## Swaps the training ground's map mid-tutorial: players back at their spawns, no parts lying around.
+func _load_ground(path: String) -> void:
+	if m.arena.level_path == path:
+		return
+	m.select_level(path)
 	for wall in m.arena.walls:
 		if not wall.broken.is_connected(m._on_wall_broken):
 			wall.broken.connect(m._on_wall_broken)
@@ -250,7 +293,7 @@ func players_y(team: int) -> float:
 	return clampf(p.position.y, 232.0, 416.0) if team == 0 else clampf(p.position.y, 480.0, 664.0)
 
 
-## Step 6 (user 12-11): no need to set up a head-on clash themselves. Both stand face to face, a moment later their
+## MASH step (user 12-11): no need to set up a head-on clash themselves. Both stand face to face, a moment later their
 ## charged BANGs meet and the mash starts; it waits for the first key press, then runs its normal time. A win (either
 ## side) passes the step; a draw starts another mash.
 func _set_up_mash() -> void:
@@ -304,6 +347,11 @@ func frame(delta: float) -> bool:
 		_attach_world()
 	if _world != null:
 		_world.queue_redraw()
+	if intro:
+		intro_t += delta
+		if intro_t * 1000.0 >= _intro_length():
+			end_intro()
+		return true
 	if finished:
 		finish_t += delta
 		return true
@@ -316,6 +364,39 @@ func frame(delta: float) -> bool:
 			return true
 		return false
 	return false
+
+
+static func _intro_length() -> float:
+	var total := 0.0
+	for ms in INTRO.MS:
+		total += ms
+	return total
+
+
+## The intro is over (or skipped): the first step starts.
+func end_intro() -> void:
+	if not intro:
+		return
+	intro = false
+	m.playing = true
+	ui._show_banner("bang")
+
+
+func _draw_intro(C: Dictionary) -> void:
+	var tex: Texture2D = ui._img("intro_goal")
+	ui._r(0, 0, 640, 360, Color("#05080c"))
+	if tex != null:
+		var k := 0
+		var acc := 0.0
+		while k < INTRO.MS.size() - 1 and acc + INTRO.MS[k] <= intro_t * 1000.0:
+			acc += INTRO.MS[k]
+			k += 1
+		var src := Rect2((k % INTRO.COLS) * INTRO.W, (k / INTRO.COLS) * INTRO.H, INTRO.W, INTRO.H)
+		## Drawn 2x and centred: the 280x180 frames fill the screen height, their own black bars hold the texts.
+		var dst := Rect2(320 - INTRO.W, maxf(0.0, 180 - INTRO.H), INTRO.W * 2, INTRO.H * 2)
+		ui._c.draw_texture_rect_region(tex, dst, src)
+	if int(ui._clock * 2.0) % 2 == 0:
+		ui._tc("PRESS ANY KEY TO SKIP", 320, 8, C.mut, true, false)
 
 
 func _finish() -> void:
@@ -338,7 +419,7 @@ func _physics_process(delta: float) -> void:
 		mash_wait -= delta
 		if mash_wait < 0.0:
 			_start_mash()
-	if step == 5 and not m.struggle.is_empty() and m.struggle.presses[0] + m.struggle.presses[1] == 0:
+	if step == S_MASH and not m.struggle.is_empty() and m.struggle.presses[0] + m.struggle.presses[1] == 0:
 		# The mash clock only starts with the first press.
 		m.struggle.t = minf(m.struggle.t, 0.0)
 	if erupt_wait >= 0.0:
@@ -361,6 +442,8 @@ func _physics_process(delta: float) -> void:
 					dent = maxi(dent, 3 - w.hp)
 				progress[i] = dent
 				done[i] = dent >= 3 and perfect[i]
+			S_WALLS:
+				_check_tour(i)
 	# Practice never wins the match: keep each rocket one short of the 5-part target.
 	for i in 2:
 		if m.scores[i] >= m.target_score - 1:
@@ -374,18 +457,18 @@ func _on_banked(player: LobangPlayer, count: int) -> void:
 	if not active or finished:
 		return
 	var i := player.player_number - 1
-	if step == 3 or step == 4:
+	if step == S_HOME or step == S_STEAL:
 		progress[i] += count
 		done[i] = true
 
 
 func _on_item(player: LobangPlayer, _kind: int) -> void:
-	if active and step == 6:
+	if active and step == S_HAZARDS:
 		done[player.player_number - 1] = true
 
 
 func _on_struggle_ended(a: LobangPlayer, b: LobangPlayer, won: bool) -> void:
-	if not active or step != 5:
+	if not active or step != S_MASH:
 		return
 	if won:
 		done[a.player_number - 1] = true
@@ -396,7 +479,87 @@ func _on_struggle_ended(a: LobangPlayer, b: LobangPlayer, won: bool) -> void:
 		mash_wait = 1.6
 
 
-## Step 7 (user 12-11): every pit erupts, not just one, so the lava comes down on both sides.
+# ---------------------------------------------------------------- wall tour
+
+static func _in_lane(p: Vector2, team: int) -> bool:
+	return (p.y < CENTER.y) == (team == 0)
+
+
+func _tick(i: int, station: String) -> void:
+	if not tour[i].has(station):
+		tour[i][station] = true
+		ui._play("gold", 1.5, -10.0)
+
+
+## The tour stations a player has tried: the door swung, the glass in the pen broke (only a BANG gets in), the barrel
+## went off, the crate the flashing spot grew got smashed. Steel is checked when a BANG goes off (_on_detonated).
+func _check_tour(i: int) -> void:
+	for door: Dictionary in m.arena.corner_doors:
+		if _in_lane(door.wall.center(), i) and int(door.index) != 0:
+			_tick(i, "door")
+	var pen_glass := false
+	for w: LobangWall in m.arena.walls:
+		if w.kind == LobangWall.Kind.BRICK and w.alive and _in_lane(w.center(), i) and _in_pen(w.center()):
+			pen_glass = true
+	if not pen_glass:
+		_tick(i, "low")
+	var barrel_left := false
+	for b: Vector2 in m.arena.barrels:
+		if _in_lane(b, i):
+			barrel_left = true
+	if not barrel_left:
+		_tick(i, "barrel")
+	for pair: Dictionary in m.arena.slot_pairs:
+		for w: LobangWall in pair.walls:
+			if _in_lane(w.center(), i):
+				tour_crate[i] = w
+	var crate = tour_crate[i]
+	if crate != null and is_instance_valid(crate) and not crate.alive:
+		_tick(i, "crate")
+	progress[i] = tour[i].size()
+	done[i] = tour[i].size() >= TOUR.size()
+
+
+## Whether a BANG strip covers any of `rect` (shape only: match._reaches also wants a clear line, which steel blocks).
+static func _strip_touches(area: Dictionary, rect: Rect2) -> bool:
+	var facing: Vector2 = area.facing
+	var side := facing.orthogonal()
+	for k in 25:
+		var q := rect.position + rect.size * Vector2((k % 5) / 4.0, (k / 5) / 4.0)
+		var local: Vector2 = q - area.point
+		var along := local.dot(facing)
+		if along >= -float(area.back) and along <= float(area.tip) and absf(local.dot(side)) <= float(area.width) * 0.5:
+			return true
+	return false
+
+
+## Inside the low-wall pen (blue's lane, or its turned twin).
+static func _in_pen(p: Vector2) -> bool:
+	var q := p if p.y < CENTER.y else turned(p)
+	return Rect2(660, 216, 120, 88).has_point(q)
+
+
+func _sign_at(key: String, team: int) -> Vector2:
+	return TOUR_AT[key] if team == 0 else turned(TOUR_AT[key])
+
+
+func _draw_tour_signs(C: Dictionary, t: float) -> void:
+	for i in 2:
+		for key: String in TOUR:
+			var a: Vector2 = ui._to_art(_sign_at(key, i))
+			if tour[i].has(key):
+				_tag(a, TOUR_SIGN[key], ui.K, C.ok)
+			else:
+				_tag(a, TOUR_SIGN[key], ui.TEAM[i].L, Color("#05080c", 0.9))
+		# One arrow over the next station they haven't tried, so it's clear where to go.
+		if not done[i]:
+			for key: String in TOUR:
+				if not tour[i].has(key):
+					_arrow(ui._to_art(_sign_at(key, i)), ui.TEAM[i].M, t, 4.0)
+					break
+
+
+## Hazards step (user 12-11): every pit erupts, not just one, so the lava comes down on both sides.
 func _erupt_all() -> void:
 	erupt_wait = -1.0
 	var seen := {}
@@ -415,13 +578,22 @@ func _on_detonated(player: LobangPlayer, power: float, overcharged: bool, was_pe
 	var i := player.player_number - 1
 	if was_perfect:
 		perfect[i] = true
-	if bots.is_empty():
+	if bots.is_empty() and step != S_WALLS:
 		return
 	# Same strip the match uses for a BANG at this moment.
 	var travelled := clampf((player.position - player.lunge_from).dot(facing), 0.0, player.lunge_distance(player.full_charge_time) + player.ram_push * 2.0)
 	var shot := {"player": player, "point": player.position, "power": power, "perfect": was_perfect, "facing": facing, "back": travelled,
 		"planned": player.lunge_planned}
 	var area: Dictionary = m._strip(shot)
+	if step == S_WALLS:
+		# Steel: the BANG's strip reaches the post (it never breaks, and the blast stops there).
+		# (All steel in a level is one wall made of many pieces, so look at the pieces.)
+		for w: LobangWall in m.arena.walls:
+			if w.kind != LobangWall.Kind.STEEL:
+				continue
+			for piece: Rect2 in w.pieces:
+				if _in_lane(piece.get_center(), i) and _strip_touches(area, piece):
+					_tick(i, "steel")
 	for bot in bots:
 		if m._reaches(area, bot.pos, 14.0):
 			_hit_bot(bot, facing, power, was_perfect)
@@ -586,6 +758,9 @@ func draw_ui() -> void:
 		return
 	var C: Dictionary = ui.C
 	var t: float = ui._clock
+	if intro:
+		_draw_intro(C)
+		return
 	if finished:
 		_draw_finish(C, t)
 		return
@@ -607,11 +782,12 @@ func draw_ui() -> void:
 		else:
 			ui._r(dx, 14, 6, 4, C.seg)
 	var s: Dictionary = STEPS[step]
+	# Markers first: the instruction panel sits on top of anything that runs under it.
+	_draw_markers(C, t)
 	_draw_prompt(C, s)
 	if s.task != "":
 		for i in 2:
 			_draw_chip(C, i, s)
-	_draw_markers(C, t)
 	if clear_t >= 0.0:
 		var a := clampf(clear_t / 0.12, 0.0, 1.0) * clampf((CLEAR_TIME - clear_t) / 0.3, 0.0, 1.0)
 		ui._r(0, 150, 640, 46, Color("#05080c", 0.82 * a))
@@ -622,47 +798,98 @@ func draw_ui() -> void:
 		ui._tc(nxt, 320, 182, Color(C.mut, a), false, false)
 
 
+## The step's instruction (user 12-11: "INSTRUCTION is not big and clear enough"): the title in double-size letters
+## (two lines if it doesn't fit), the explanation, keys and warning under it in the big font.
 func _draw_prompt(C: Dictionary, s: Dictionary) -> void:
 	var tag := "STEP %d/%d" % [step + 1, STEPS.size()]
-	var line: String = s.title
 	var sub: String = s.get("sub", "")
 	var note: String = s.get("note", "")
 	var keys: Array = s.get("keys", [])
-	var tw1: float = ui._tw(tag, false) + 8 + ui._tw(line)
-	var kw: float = 0.0 if keys.is_empty() else float(ui._hints(0, 0, keys, false, C.mut, 10, true))
-	var row2: float = float(ui._tw(sub, false)) if sub != "" else kw + (ui._tw(note, false) + 12 if note != "" else 0)
-	var w: float = maxf(tw1, row2) + 24
+	var max_w := 600.0
+	var titles := _split_to_fit(String(s.title), max_w)
+	var title_w := 0.0
+	for line in titles:
+		title_w = maxf(title_w, ui._tw(line, true, 2))
+	var subs: PackedStringArray = ui._wrap(sub, int(max_w), true) if sub != "" else PackedStringArray()
+	var kw: float = 0.0 if keys.is_empty() else float(ui._hints(0, 0, keys, true, C.ink, 12, true))
+	var nw: float = float(ui._tw(note, true)) if note != "" else 0.0
+	var row2 := 0.0
+	for line in subs:
+		row2 = maxf(row2, ui._tw(line, true))
+	if sub == "":
+		row2 = kw + (nw + 14 if note != "" else 0.0)
+	var tag_w: float = ui._tw(tag, false) + 8
+	var w: float = minf(maxf(title_w, row2) + 28, 628)
+	var h: float = 8 + titles.size() * 16 + 4 + (subs.size() * 10 if sub != "" else 13) + 4
 	var px := roundf(320 - w / 2.0)
-	ui._panel(px, 25, w, 27, Color("#0e1624", 0.94), C.line, C.line2, Color(0, 0, 0, 0), -1, true)
-	ui._r(px, 25, w, 1, C.G)
-	var lx := roundf(320 - tw1 / 2.0)
-	ui._r(lx - 3, 28, ui._tw(tag, false) + 6, 11, C.gd)
-	ui._t(tag, lx, 31, C.G, false, false)
-	ui._t(line, lx + ui._tw(tag, false) + 8, 30, C.ink)
-	var rx := roundf(320 - row2 / 2.0)
+	var py := 25.0
+	ui._panel(px, py, w, h, Color("#0b1220", 0.96), C.G, C.line2, Color(0, 0, 0, 0), -1, true)
+	ui._r(px, py, w, 2, C.G)
+	# STEP n/9 sits on the panel's top edge, so the title gets the whole width.
+	ui._r(px + 6, py - 5, tag_w, 10, C.gd)
+	ui._t(tag, px + 10, py - 3, C.G, false, false)
+	var y := py + 8
+	for line in titles:
+		ui._tc(line, 320, y, C.ink, true, true, 2)
+		y += 16
+	y += 4
 	if sub != "":
-		ui._t(sub, rx, 42, C.mut, false, false)
+		for line in subs:
+			ui._tc(line, 320, y, C.txt, true, false)
+			y += 10
 	else:
+		var rx := roundf(320 - row2 / 2.0)
 		if kw > 0:
-			ui._hints(rx, 41, keys, false, C.mut, 10)
+			ui._hints(rx, y - 1, keys, true, C.ink, 12)
 		if note != "":
-			ui._t(note, rx + kw + 12, 42, C.R, false, false)
+			ui._t(note, rx + kw + 14, y + 1, C.R, true, false)
+		y += 13
+	chip_y = y + 6
+
+
+## One line if it fits in `w` at double size, otherwise two, split at the space nearest the middle.
+func _split_to_fit(text: String, w: float) -> PackedStringArray:
+	if ui._tw(text, true, 2) <= w:
+		return PackedStringArray([text])
+	var best := -1
+	for k in text.length():
+		if text[k] == " " and (best < 0 or absi(k - text.length() / 2) < absi(best - text.length() / 2)):
+			best = k
+	if best < 0:
+		return PackedStringArray([text])
+	return PackedStringArray([text.substr(0, best), text.substr(best + 1)])
 
 
 func _chip_text(i: int, s: Dictionary) -> String:
 	match step:
-		2:
+		S_WALLS:
+			return "%s %d/%d" % [s.task, tour[i].size(), TOUR.size()]
+		S_PERFECT:
 			return "PERFECT %s · WALL %d/3" % ["YES" if perfect[i] else "NOT YET", progress[i]]
-		4:
+		S_STEAL:
 			if done[i]:
 				return "STOLEN 1/1"
 			return ["1 HIT THE BOT", "2 PICK UP THE PART", "3 CARRY IT HOME"][_steal_stage(i)]
-		3, 6:
+		S_HOME:
+			if done[i]:
+				return "HOME 1/1"
+			return ["1 TAP BANG TO DIG IT OUT", "2 PICK IT UP", "3 CARRY IT HOME"][_dig_stage(i)]
+		S_HAZARDS:
 			return "%s %d/1" % [s.task, 1 if done[i] else 0]
 	return s.task
 
 
-## Step 5, where a player is: 0 = the bot still has the part, 1 = it's on the floor, 2 = they carry it.
+## PARTS HOME step, where a player is: 0 = their part is still buried, 1 = it's loose, 2 = they carry it.
+func _dig_stage(i: int) -> int:
+	if not m.players[i].inventory.is_empty():
+		return 2
+	for loot: LobangLoot in m.resources.get_children():
+		if not loot.is_queued_for_deletion() and _in_lane(loot.position, i) and loot.stuck != LobangLoot.Stuck.NONE:
+			return 0
+	return 1
+
+
+## STEAL step, where a player is: 0 = the bot still has the part, 1 = it's on the floor, 2 = they carry it.
 func _steal_stage(i: int) -> int:
 	var p: LobangPlayer = m.players[i]
 	if not p.inventory.is_empty():
@@ -683,15 +910,16 @@ func _draw_chip(C: Dictionary, i: int, s: Dictionary) -> void:
 	var label := _chip_text(i, s)
 	var cw: float = ui._tw(label, false) + 26
 	var cx: float = 10.0 if i == 0 else 630.0 - cw
-	ui._r(cx, 26, cw, 13, ui.K)
-	ui._r(cx + 1, 27, cw - 2, 11, Color("#173a26") if ok else Color("#151f2e"))
-	ui._r(cx + 1, 27, 2, 11, tm.M)
-	ui._r(cx + 6, 29, 9, 7, ui.K)
-	ui._r(cx + 7, 30, 7, 5, C.ok if ok else Color("#22304a"))
+	var cy := chip_y
+	ui._r(cx, cy, cw, 13, ui.K)
+	ui._r(cx + 1, cy + 1, cw - 2, 11, Color("#173a26") if ok else Color("#151f2e"))
+	ui._r(cx + 1, cy + 1, 2, 11, tm.M)
+	ui._r(cx + 6, cy + 3, 9, 7, ui.K)
+	ui._r(cx + 7, cy + 4, 7, 5, C.ok if ok else Color("#22304a"))
 	if ok:
 		for p in [[0, 3], [1, 4], [2, 5], [3, 4], [4, 3], [5, 2], [6, 1], [7, 0]]:
-			ui._r(cx + 6 + p[0], 29 + p[1], 1, 2, ui.K)
-	ui._t(label, cx + 19, 30, C.ok if ok else tm.L, false, false)
+			ui._r(cx + 6 + p[0], cy + 3 + p[1], 1, 2, ui.K)
+	ui._t(label, cx + 19, cy + 4, C.ok if ok else tm.L, false, false)
 
 
 func _arrow(a: Vector2, ac: Color, t: float, lift := 24.0) -> void:
@@ -717,7 +945,7 @@ func _draw_markers(C: Dictionary, t: float) -> void:
 	for i in pads.size():
 		if not done[pads[i][1]]:
 			marks.append(pads[i])
-	if step == 4:
+	if step == S_STEAL:
 		for bot in bots:
 			var i: int = bot.team
 			if done[i]:
@@ -735,11 +963,11 @@ func _draw_markers(C: Dictionary, t: float) -> void:
 		var team: int = mk[1]
 		if team >= 0 and done[team]:
 			continue
-		if step == 3 and team >= 0 and not m.players[team].inventory.is_empty():
+		if step == S_HOME and team >= 0 and not m.players[team].inventory.is_empty():
 			continue
 		_arrow(ui._to_art(mk[0]), ui.TEAM[team].M if team >= 0 else C.G, t)
 	# PERFECT step (user 12-11): over each head, whether they've landed a PERFECT yet.
-	if step == 2:
+	if step == S_PERFECT:
 		for i in 2:
 			var p: LobangPlayer = m.players[i]
 			var a: Vector2 = ui._to_art(p.position) + Vector2(0, -34)
@@ -749,13 +977,15 @@ func _draw_markers(C: Dictionary, t: float) -> void:
 				_tag(a, "NO PERFECT YET", ui.TEAM[i].L, Color("#151f2e"))
 	# Homes (user 12-11: home wasn't clear): a pulsing team frame, an arrow and HOME while a part has to go there;
 	# while carrying, a dotted trail from the player to it.
-	if step == 3 or step == 4:
+	if step == S_WALLS:
+		_draw_tour_signs(C, t)
+	if step == S_HOME or step == S_STEAL:
 		for i in 2:
 			if done[i]:
 				continue
 			var p: LobangPlayer = m.players[i]
 			var carrying := not p.inventory.is_empty()
-			if step == 4 and not carrying:
+			if step == S_STEAL and not carrying:
 				continue
 			_draw_home_marker(i, carrying, t)
 			if carrying:

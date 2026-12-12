@@ -93,6 +93,16 @@ func _initialize() -> void:
 	ui._click("tutorial")
 	await frames(3)
 	check(tut.active and ui.screen == ui.Screen.PLAY, "TUTORIAL on the main menu starts the training ground")
+	check(tut.intro and not m.playing, "it opens with the goal intro, the match waiting")
+	await frames(60)
+	await shot("0_intro")
+	check(tut.intro and tut.intro_t > 0.5, "the intro plays on its own")
+	var key := InputEventKey.new()
+	key.pressed = true
+	key.physical_keycode = KEY_SPACE
+	ui._input_play(key)
+	await frames(2)
+	check(not tut.intro and m.playing and tut.step == 0, "any key skips it and step 1 starts")
 	check(m.arena.level_path == tut.LEVEL, "it plays on the training level")
 	check(P[0].kind == LobangCharacters.Kind.BALANCED and P[1].kind == LobangCharacters.Kind.BALANCED, "both play the balanced character")
 	check(not m.cargo_drops and not m.lava_eruptions, "no pods or lava while learning the basics")
@@ -147,13 +157,64 @@ func _initialize() -> void:
 		place(P[1], turned(Vector2(590, 300)), Vector2.LEFT)
 		await frames(50)
 		await bang_both("full")
-	check(await wait_step(3), "the thick walls come down and step 4 (parts home) starts")
+	check(await wait_step(3), "the thick walls come down and step 4 (wall tour) starts")
 
-	# ---- 4 carry a part home
+	# ---- 4 wall tour: one BANG at each station
+	check(m.arena.level_path == tut.LEVEL_WALLS, "the wall tour has its own lanes")
+	check(tut._chip_text(0, tut.STEPS[3]) == "WALLS 0/5", "the chip counts the stations (0/5)")
+	check(m.arena.corner_doors.size() == 2 and m.arena.barrels.size() == 2 and m.arena.slot_pairs.size() == 1, "a door, a barrel and a change slot in each lane")
+	await shot("4_walls")
+	var stations := [["steel", Vector2(364, 350), Vector2.UP, "half"], ["door", Vector2(470, 254), Vector2.RIGHT, "half"],
+		["low", Vector2(720, 380), Vector2.UP, "full"], ["barrel", Vector2(890, 410), Vector2.UP, "half"]]
+	for st in stations:
+		place(P[0], st[1], st[2])
+		place(P[1], turned(st[1]), -st[2])
+		await frames(70)
+		await bang_both(st[3], 0.5)
+		await frames(20)
+		check(tut.tour[0].has(st[0]) and tut.tour[1].has(st[0]), "a BANG at the %s station ticks it for both" % st[0])
+	var grown := false
+	for k in 400:
+		if m.arena.slot_pairs[0].state == "filled":
+			grown = true
+			break
+		await physics_frame
+	check(grown, "the flashing spot grows a crate")
+	place(P[0], Vector2(1100, 350), Vector2.UP)
+	place(P[1], turned(Vector2(1100, 350)), Vector2.DOWN)
+	await frames(70)
+	await shot("4_walls_crate")
+	await bang_both("half", 0.5)
+	await frames(20)
+	check(tut.tour[0].has("crate") and tut.tour[1].has("crate"), "smashing the crate that grew ticks the last station")
+	check(await wait_step(4), "all five stations done: step 5 (parts home) starts")
+	check(m.arena.level_path == tut.LEVEL, "back on the training level for the parts")
+
+	# ---- 5 dig a part out of the wreckage, carry it home
 	var parts: Array = m.resources.get_children()
 	check(parts.size() == 2, "one part is laid out in each lane")
+	check(parts[0].stuck == LobangLoot.Stuck.RUBBLE and parts[1].stuck == LobangLoot.Stuck.RUBBLE, "both parts start buried in wreckage")
+	check(tut._chip_text(0, tut.STEPS[4]) == "1 TAP BANG TO DIG IT OUT", "the chip says to dig it out")
+	place(P[0], tut.arrows[0][0] + Vector2(-30, 0), Vector2.RIGHT)
+	place(P[1], tut.arrows[1][0] + Vector2(30, 0), Vector2.LEFT)
+	await frames(10)
+	await shot("4_dig")
+	var taps := 0
+	for k in 60:
+		if parts[0].stuck == LobangLoot.Stuck.NONE and parts[1].stuck == LobangLoot.Stuck.NONE:
+			break
+		for p in P:
+			p.bot_press(&"charge")
+		await frames(2)
+		for p in P:
+			p.bot_press(&"release")
+		await frames(3)
+		taps += 1
+	check(parts[0].stuck == LobangLoot.Stuck.NONE and parts[1].stuck == LobangLoot.Stuck.NONE, "tapping BANG at the heap digs both parts out (%d taps)" % taps)
+	check(taps >= 8, "it takes a run of taps, not one")
+	check(tut._chip_text(0, tut.STEPS[4]) == "2 PICK IT UP" or not P[0].inventory.is_empty(), "the chip moves on once it's out")
 	for k in 2:
-		P[k].position = tut.arrows[k][0]
+		P[k].position = parts[k].position
 	await frames(10)
 	check(P[0].inventory.size() == 1 and P[1].inventory.size() == 1, "both pick their part up")
 	for k in 2:
@@ -164,7 +225,7 @@ func _initialize() -> void:
 		P[k].position = m.arena.homes[k].get_center()
 	await frames(5)
 	check(m.scores == [1, 1], "carrying it home builds a rocket piece each")
-	check(await wait_step(4), "step 5 (training robot) starts")
+	check(await wait_step(5), "step 6 (training robot) starts")
 
 	# ---- 5 knock the training robot's part loose, take it home
 	check(tut.bots.size() == 2 and tut.bots[0].part and tut.bots[1].part, "a training robot with a part in each lane")
@@ -177,7 +238,7 @@ func _initialize() -> void:
 	await bang_both("full")
 	check(not tut.bots[0].part and not tut.bots[1].part, "a full BANG knocks the part off both robots")
 	check(P[0].inventory.is_empty() and P[1].inventory.is_empty(), "the part lands on the floor first, not straight in the attacker's hands")
-	check(tut._steal_stage(0) == 1 and tut._chip_text(0, tut.STEPS[4]) == "2 PICK UP THE PART", "the chip moves on to PICK UP THE PART")
+	check(tut._steal_stage(0) == 1 and tut._chip_text(0, tut.STEPS[5]) == "2 PICK UP THE PART", "the chip moves on to PICK UP THE PART")
 	check(tut.bots[0].stun > 0.0, "the robot is dizzy after the hit")
 	await frames(12)
 	await shot("5_bot_hit")
@@ -194,7 +255,7 @@ func _initialize() -> void:
 	await frames(5)
 	check(m.scores == [2, 2], "and bank it")
 	check(m.scores[0] < m.target_score, "practice never finishes a rocket")
-	check(await wait_step(5), "step 6 (mash) starts")
+	check(await wait_step(6), "step 7 (mash) starts")
 
 	# ---- 6 the mash starts by itself, waits for the first press, a win passes
 	check(m.arena.level_path == tut.LEVEL_OPEN, "the divider is gone for the mash step")
@@ -219,7 +280,7 @@ func _initialize() -> void:
 	check(tut.done == [true, true], "blue wins the mash: both chips tick")
 	for p in P:
 		p.is_bot = true
-	check(await wait_step(6, 600), "step 7 (hazards) starts")
+	check(await wait_step(7, 600), "step 8 (hazards) starts")
 
 	# ---- 7 cargo pods and lava
 	check(m.cargo_drops and m.lava_eruptions, "pods and lava are on")
@@ -257,7 +318,7 @@ func _initialize() -> void:
 				await frames(4)
 				break
 	check(tut.done == [true, true], "smashing a pod and taking its item ticks each chip")
-	check(await wait_step(7, 300), "step 8 (the real match) starts")
+	check(await wait_step(8, 300), "step 9 (the real match) starts")
 
 	# ---- 8 the real match
 	check(m.target_score == 3 and m.scores == [0, 0], "the final match is a fresh 3-part rocket")
@@ -296,6 +357,9 @@ func _initialize() -> void:
 	var tab := InputEventKey.new()
 	tab.physical_keycode = KEY_TAB
 	tab.pressed = true
+	ui._input(tab)
+	await frames(2)
+	check(not tut.intro and tut.step == 0, "the first key press only skips the intro")
 	ui._input(tab)
 	check(await wait_step(1), "TAB skips a step")
 	ui._open_pause()
