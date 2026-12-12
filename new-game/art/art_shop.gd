@@ -884,11 +884,21 @@ func _draw_domes(ci: CanvasItem) -> void:
 			# The leading edge of the field as it comes down.
 			_r(ci, r.position.x - 2.0, r.end.y - 1.0, r.size.x + 4.0, 2, WHITE)
 			continue
-		# A big padlock in the middle with LOCKED over it and the seconds left under it.
+		# A big padlock in the middle with LOCKED over it and the seconds left under it. On a short, wide
+		# home (the default map's homes sit side by side in the middle) the three go in a row instead, so
+		# nothing spills out of the field.
 		var mid := full.get_center() + Vector2(0.0, roundf(sin(clock * 3.0)))
 		var k := 2.0
+		var word := "LOCKED"
+		var ww: float = skin._text57_w(word)
+		var num := "%d" % ceili(left)
+		var nw: float = skin._text57_w(num, 2)
+		var tall := full.size.y >= 64.0
 		var lx := roundf(mid.x - 4.5 * k)
 		var ly := roundf(mid.y - 5.5 * k)
+		if not tall:
+			var gw := 9.0 * k + 6.0 + maxf(ww, nw)
+			lx = roundf(mid.x - gw * 0.5)
 		_r(ci, lx - 2, ly - 2, 9 * k + 4, 11 * k + 4, Color(FIELD_D, 0.55))
 		for j in LOCK_PIX.size():
 			var line: String = LOCK_PIX[j]
@@ -898,12 +908,15 @@ func _draw_domes(ci: CanvasItem) -> void:
 					continue
 				var col: Color = OUTL if ch == "K" else (WHITE if ch == "W" else FIELD.lerp(WHITE, 0.25 * pulse))
 				_r(ci, lx + i * k, ly + j * k, k, k, col)
-		var word := "LOCKED"
-		var ww: float = skin._text57_w(word)
+		if not tall:
+			var tx := lx + 9.0 * k + 6.0
+			skin._text57(ci, word, tx + 1, ly + 1, OUTL)
+			skin._text57(ci, word, tx, ly, WHITE)
+			skin._text57(ci, num, tx + 1, ly + 10, OUTL, 2)
+			skin._text57(ci, num, tx, ly + 9, WHITE, 2)
+			continue
 		skin._text57(ci, word, roundf(mid.x - ww * 0.5) + 1, ly - 11, OUTL)
 		skin._text57(ci, word, roundf(mid.x - ww * 0.5), ly - 12, WHITE)
-		var num := "%d" % ceili(left)
-		var nw: float = skin._text57_w(num, 2)
 		skin._text57(ci, num, roundf(mid.x - nw * 0.5) + 1, ly + 11 * k + 5, OUTL, 2)
 		skin._text57(ci, num, roundf(mid.x - nw * 0.5), ly + 11 * k + 4, WHITE, 2)
 
