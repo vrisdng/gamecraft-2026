@@ -79,6 +79,9 @@ var kind: int = LobangCharacters.Kind.BALANCED
 var body_radius := 14.0
 var knock_distance := 1.0
 var wall_layers := 1
+## Thick-wall layers a full / PERFECT BANG removes (LobangCharacters).
+var wall_full_layers := 2
+var wall_perfect_layers := 2
 var rams := false
 var hit_force := 1.0
 var hit_reward := 1.0
@@ -185,6 +188,8 @@ func apply_kind(new_kind: int) -> void:
 	carry_factor = data.carry_factor
 	knock_distance = data.knock_distance
 	wall_layers = data.wall_layers
+	wall_full_layers = data.get("wall_full_layers", wall_layers * 2)
+	wall_perfect_layers = data.get("wall_perfect_layers", wall_full_layers)
 	rams = data.get("rams", false)
 	hit_force = data.get("hit_force", 1.0)
 	hit_reward = data.get("hit_reward", 1.0)
@@ -280,6 +285,14 @@ func reset_at(spawn_position: Vector2) -> void:
 	shield_left = 0.0
 	full_ready = false
 	queue_redraw()
+
+
+## How many layers of a thick wall one BANG of this power removes: a tap or medium one wall_layers, a full one
+## wall_full_layers, a PERFECT wall_perfect_layers.
+func wall_damage(power: float, perfect: bool) -> int:
+	if perfect:
+		return wall_perfect_layers
+	return wall_full_layers if power >= 1.0 else wall_layers
 
 
 ## Picking up an item (LobangItem.Kind). Taking one you already have starts its time again.

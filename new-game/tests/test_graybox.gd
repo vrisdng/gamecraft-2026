@@ -286,7 +286,7 @@ func _initialize() -> void:
 
 	# --- thick wall layers per character ---
 	var thick_point := Vector2(A.gx[2], A.gy[1] + 44.0)
-	for case in [[K.AGILE, 1.5, 3], [K.BALANCED, 0.1, 2], [K.BALANCED, 1.4, 1], [K.BALANCED, 1.55, 1], [K.HEAVY, 0.1, 0]]:
+	for case in [[K.AGILE, 1.5, 3], [K.BALANCED, 0.1, 2], [K.BALANCED, 1.4, 1], [K.BALANCED, 1.55, 1], [K.HEAVY, 0.1, 2], [K.HEAVY, 1.75, 0], [K.HEAVY, 1.95, 1]]:
 		await fresh(case[0], K.BALANCED)
 		var thick = wall_at(thick_point)
 		place(p1, Vector2(A.gx[2] - 38.0, A.center.y), Vector2.RIGHT)
@@ -303,6 +303,17 @@ func _initialize() -> void:
 	place(p1, Vector2(A.gx[2] - 38.0, A.center.y), Vector2.RIGHT)
 	await bang("p1", 1.55)
 	check(not thick2.alive, "BALANCED: one tap plus one full BANG breaks a thick wall")
+	# HEAVY (user 12-12): a tap takes 1 layer, a full BANG 2, a PERFECT all 3.
+	await fresh(K.HEAVY, K.BALANCED)
+	var thick3 = wall_at(thick_point)
+	place(p1, Vector2(A.gx[2] - 38.0, A.center.y), Vector2.RIGHT)
+	place(p2, m.spawns[1], Vector2.LEFT)
+	await bang("p1", 1.95)
+	var left_after_one: int = thick3.hp
+	await frames(75)
+	place(p1, Vector2(A.gx[2] - 38.0, A.center.y), Vector2.RIGHT)
+	await bang("p1", 0.1)
+	check(left_after_one == 1 and not thick3.alive, "HEAVY: a full BANG leaves one layer, the next tap breaks it")
 	await frames(5)
 	place(p1, Vector2(A.gx[2] - 53.0, A.center.y), Vector2.RIGHT)
 	await walk("p1_right", 1.0)

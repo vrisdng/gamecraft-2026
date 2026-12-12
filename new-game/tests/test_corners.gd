@@ -339,7 +339,7 @@ func _initialize() -> void:
 		elif kind == K.BALANCED:
 			check(not hw.alive and taps == 3, "middle opens the back wall in 3 taps (%d)" % taps)
 		else:
-			check(not hw.alive and taps == 1, "big opens the back wall in 1 tap (%d)" % taps)
+			check(not hw.alive and taps == 3, "big opens the back wall in 3 taps, one layer a tap (user 12-12) (%d)" % taps)
 			put(p, Vector2(684, 388))
 			press("p1_up", true)
 			await frames(40)
@@ -376,7 +376,7 @@ func _initialize() -> void:
 		elif kind == K.BALANCED:
 			check(not stub.alive and taps == 3, "middle breaks a stub in 3 taps (%d)" % taps)
 		else:
-			check(not stub.alive and taps == 1, "big breaks a stub in 1 tap (%d)" % taps)
+			check(not stub.alive and taps == 3, "big breaks a stub in 3 taps (%d)" % taps)
 			put(p, Vector2(600, 408))
 			press("p1_down", true)
 			await frames(50)

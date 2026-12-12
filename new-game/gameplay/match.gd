@@ -1110,7 +1110,7 @@ func _fire(shot: Dictionary, hit_players := true) -> void:
 		_drop_inventory(opponent, Vector2.ZERO, false, drop, true, player)
 		player.boost_left = 0.7 * player.hit_reward
 	_breaker = player
-	_hit_walls(area, wall_counts(power, perfect), player.wall_layers)
+	_hit_walls(area, 1, player.wall_damage(power, perfect))
 	_hit_switch(area)
 	_trigger_barrels(area)
 	_breaker = null
