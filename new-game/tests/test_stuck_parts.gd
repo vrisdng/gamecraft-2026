@@ -31,6 +31,9 @@ func stuck_part(how: int) -> LobangLoot:
 	m._spawn_gold(0, true)
 	var loot: LobangLoot = m.resources.get_child(0)
 	loot.reveal_left = 0.0
+	# The middle of the zone: open floor all round, so nobody stood beside it gets pushed out of a wall.
+	loot.position = m.arena.spawn_zones[0].get_center()
+	loot.origin = loot.position
 	return loot
 
 
@@ -108,7 +111,7 @@ func _initialize() -> void:
 	events.clear()
 	await tap(p1)
 	check(events.size() == 1 and is_equal_approx(loot.mash, 1.0 / 8.0) and blew[0] == 0 and p1.position.distance_to(at) < 1.0 and p1.cooldown_left == 0.0,
-		"a tap beside it pulls once (1/8 for PUFF): no BANG, no lunge, no cooldown")
+		"a tap beside it pulls once (1/8 for PUFF): no BANG, no lunge, no cooldown (%d %.3f %d %.1f %.2f)" % [events.size(), loot.mash, blew[0], p1.position.distance_to(at), p1.cooldown_left])
 	# Holding charges a BANG as usual and doesn't pull.
 	p1.bot_press(&"charge")
 	await frames(20)

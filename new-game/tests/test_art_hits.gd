@@ -36,6 +36,7 @@ func _initialize() -> void:
 	await _big_hit()
 	await _carry()
 	await _home_props()
+	await _stuck()
 	var player: LobangPlayer = m.players[0]
 	if not player.has_signal("slammed") or player.get("smash_slow_left") == null:
 		check(not skin._staggering(player), "no wall-slam rules in this build: no stagger shown")
@@ -215,6 +216,70 @@ func _carry() -> void:
 	check(skin._anim(p, st)[0] == "carry3", "walking with 3: carry3")
 	p.inventory.clear()
 	p.inventory.append_array(keep)
+
+
+## User 12-11: stuck parts. The sheets are there; a tap shows the pulling pose and fills the cells; the last one
+## shows the word, leaves a hole and flies the part up onto the head.
+func _stuck() -> void:
+	var ok := true
+	for kind: String in ["zip", "puff", "robot"]:
+		for team: String in ["blue", "orange"]:
+			ok = ok and int(skin._sheet("%s_%s_mash" % [kind, team]).get("n", 0)) == 2
+	for part: String in skin.PARTS:
+		ok = ok and not skin._sheet("stucktilt_" + part).is_empty()
+	ok = ok and int(skin._sheet("rubble_pile").get("n", 0)) == 7 and int(skin._sheet("drill_bit").get("n", 0)) == 3
+	ok = ok and not skin._sheet("stuck_back").is_empty() and not skin._sheet("stuck_front").is_empty() and not skin._sheet("stuck_hole").is_empty()
+	check(ok, "stuck-part sheets: mash poses for all three, both teams; tilted parts, rubble 7 frames, drill 3, ground layers")
+	if not m.has_signal("part_mashed"):
+		return
+	m.arena.level_path = "res://levels/level_3_four_corners.gd"
+	m.arena.build()
+	m._on_level_built()
+	m.picks[0] = LobangCharacters.Kind.HEAVY
+	m.picks[1] = LobangCharacters.Kind.AGILE
+	m.bots.assign([false, false])
+	m.start_match()
+	for pl in m.players:
+		pl.is_bot = true
+		pl.bot_move = Vector2.ZERO
+	await frames(3)
+	for loot in m.resources.get_children():
+		m.resources.remove_child(loot)
+		loot.free()
+	m.stuck_chance = 1.0
+	m.rubble_share = 0.0
+	m._spawn_gold(0, true)
+	var loot: LobangLoot = m.resources.get_child(0)
+	loot.reveal_left = 0.0
+	loot.position = m.arena.spawn_zones[0].get_center()
+	var p: LobangPlayer = m.players[0]
+	p.reset_at(loot.position - Vector2(p.body_radius + 16.0, 0))
+	p.facing = Vector2.RIGHT
+	_park(m.players[1], Vector2(1300, 700))
+	var st: Dictionary = skin._state[0]
+	p.bot_press(&"charge")
+	await frames(2)
+	check(skin._mash_tapping(p), "while the tap is down next to it, no charge bar or aim strip")
+	p.bot_press(&"release")
+	await frames(1)
+	check(skin._anim(p, st)[0] == "mash" and st.get("mash_loot") == loot and loot.mash > 0.0, "a tap: the robot's drilling pose, aimed at that part")
+	for i in 5:
+		await frames(6)
+		p.bot_press(&"charge")
+		await frames(2)
+		p.bot_press(&"release")
+	await frames(2)
+	var word := false
+	for w: Dictionary in skin._stuck_words:
+		word = word or w.word == "CRACK!"
+	check(word and skin._stuck_holes.size() == 1 and p.inventory.has(loot) and _clock_since(st, "pull_t") < 0.2,
+		"6 taps: CRACK!, a hole in the ground, and the part flies up onto the robot's head")
+	m.stuck_chance = 0.33
+	m.rubble_share = 0.5
+
+
+func _clock_since(st: Dictionary, key: String) -> float:
+	return skin._clock - float(st.get(key, -9.0))
 
 
 ## v3.8 (user 12-11): props on each home deck that nobody bumps into, knocked over by a BANG, back next match;

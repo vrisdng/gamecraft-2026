@@ -173,6 +173,8 @@ func setup(game: Node2D) -> void:
 		m.struggle_ended.connect(_on_struggle_ended)
 	if m.has_signal("player_hit"):
 		m.player_hit.connect(_on_hit_landed)
+	if m.has_signal("part_mashed"):
+		m.part_mashed.connect(_on_part_mashed)
 	if m.get("hazards") != null:
 		var hz = m.hazards
 		hz.rumbled.connect(func(_pit: Rect2) -> void: _play("rumble", 1.0, -4.0))
@@ -266,6 +268,10 @@ func _watch_events(delta: float) -> void:
 		_gets.clear()
 		_shatters.clear()
 		_streaks.clear()
+		_mash_fx.clear()
+		_stuck_bits.clear()
+		_stuck_words.clear()
+		_stuck_holes.clear()
 	_just_broken = _just_broken.filter(func(b: Dictionary) -> bool: return _clock - b.t < 0.3)
 	var alive := {}
 	for wall in arena.walls:
@@ -347,6 +353,9 @@ func _watch_events(delta: float) -> void:
 	_shatters = _shatters.filter(func(g: Dictionary) -> bool: return _clock - g.t < SHATTER_LIFE)
 	_streaks = _streaks.filter(func(g: Dictionary) -> bool: return _clock - g.t < STREAK_LIFE)
 	_sparks = _sparks.filter(func(f: Dictionary) -> bool: return _clock - f.t < SPARK_LIFE)
+	_stuck_bits = _stuck_bits.filter(func(f: Dictionary) -> bool: return _clock - f.t < f.life)
+	_stuck_words = _stuck_words.filter(func(f: Dictionary) -> bool: return _clock - f.t < WORD_LIFE)
+	_stuck_holes = _stuck_holes.filter(func(f: Dictionary) -> bool: return _clock - f.t < HOLE_LIFE)
 	for fall in _falls:
 		fall.t += delta
 	_falls = _falls.filter(func(f: Dictionary) -> bool: return f.t < 0.6)
@@ -491,7 +500,7 @@ func _aim_width(player: LobangPlayer) -> float:
 
 
 func _aim_shows(i: int) -> bool:
-	return m.players[i].charging and not m.ui.overlay.visible
+	return m.players[i].charging and not m.ui.overlay.visible and not _mash_tapping(m.players[i])
 
 
 ## Player i's aim strip this frame, in art px: where it starts (o, a pixel centre) and points (d), how far the body,
@@ -1699,6 +1708,10 @@ func _anim(player: LobangPlayer, st: Dictionary) -> Array:
 		return ["burst", int((1.0 - player.lunge_left / maxf(player.lunge_duration, 0.01)) * 3.99)]
 	if _staggering(player):
 		return ["hurt", int(t * 7.0) % 4]
+	var since_mash: float = t - st.get("mash_t", -9.0)
+	if since_mash < MASH_LOOK and _has_anim(player, "mash") and (not player.charging or player.charge_time < player.mash_tap):
+		# Stuck parts (user 12-11): the pulling pose, the hit frame just after each tap.
+		return ["mash", 1 if since_mash < MASH_HIT else 0]
 	if player.charging:
 		if player.in_perfect():
 			return ["ready", int(t * 10.0) % 2]
@@ -1900,6 +1913,8 @@ func _draw_player(ci: CanvasItem, i: int) -> void:
 	else:
 		_frame(ci, name, anim[1], top, flip, tint)
 	st.sprite = {"name": name, "index": anim[1], "top": top, "flip": flip, "key": player.position.y + player.body_radius}
+	if anim[0] == "mash":
+		_draw_mash_tool(ci, st, kind, top, flip, anim[1])
 	if about_to_misfire:
 		var left := clampf((player.overcharge_time - player.charge_time) / maxf(player.overcharge_time * 0.1, 0.01), 0.0, 1.0)
 		var rr := player.body_radius * 0.5 + 3.0 + 9.0 * left
@@ -1946,6 +1961,8 @@ func _draw_player(ci: CanvasItem, i: int) -> void:
 			if psychic and load >= 3:
 				sway += roundf((_hash01(int(_clock * 12.0), g + 7) - 0.5) * 2.0)
 			var at := Vector2(p.x - 8 + (2 if g % 2 else -1) + sway, head - 17 - g * CARRY_STEP + bob + lift)
+			if g == gold_count - 1:
+				at = _pull_flight(st, at)
 			var f := int(fmod(_clock * 4.0 + g, 4.0)) if g == gold_count - 1 else 0
 			held.append([_part_name(carried, g), f, at])
 			stack_top = at.y + 3
@@ -2126,6 +2143,9 @@ func _draw_gold(ci: CanvasItem, loot: LobangLoot) -> void:
 	if loot.reveal_left > 0.0:
 		# Appearing: a shrinking ring of gold pixels.
 		_ring(ci, p, 4.0 + 5.0 * loot.reveal_left, Color(COL.G, 0.5 + 0.5 * absf(sin(loot.reveal_left * 22.0))), 0.0, TAU, 2)
+		return
+	if int(loot.get("stuck") if loot.get("stuck") != null else 0) != 0:
+		_draw_stuck(ci, loot)
 		return
 	var part := _part_name(loot)
 	var big := not _sheet(part).is_empty()
@@ -2344,6 +2364,7 @@ func _draw_actors() -> void:
 		if loot.carrier == null and not loot.is_queued_for_deletion() and loot.reveal_left > 0.0:
 			_draw_gold(ci, loot)
 	_draw_home_floor(ci)
+	_draw_stuck_holes(ci)
 	# Everything that stands up, back to front by its bottom edge.
 	var list: Array = []
 	_list_home_props(ci, list)
@@ -2523,6 +2544,7 @@ func _draw_top() -> void:
 		Cement.draw_splash_blobs(ci, sp.rect, _clock - sp.t, sp.seed)
 	for spark in _sparks:
 		_frame(ci, "fx_spark", int((_clock - spark.t) / SPARK_LIFE * 1.99), spark.at - Vector2(5, 5))
+	_draw_stuck_top(ci)
 	# Blasts: a pixel ring (fan or full circle) and the pixel word.
 	for blast in m.effects.get_children():
 		var progress := clampf(blast.age / LobangBang.DURATION, 0.0, 1.0)
@@ -2563,9 +2585,10 @@ func _draw_top() -> void:
 	for player: LobangPlayer in m.players:
 		var kind: String = SPRITE[player.kind]
 		var p := (player.position * 0.5).round()
-		if not m.ui.overlay.visible and not player.charging:
+		var pulling: bool = _clock - float(_state[player.player_number - 1].get("mash_t", -9.0)) < MASH_LOOK
+		if not m.ui.overlay.visible and not player.charging and not pulling:
 			player.draw_facing_arrow(ci, player.position * 0.5, 0.5)
-		if player.charging:
+		if player.charging and not _mash_tapping(player):
 			_draw_chargebar(ci, player, Vector2(p.x - 22, p.y - CENTER_ROW[kind] - 6))
 		if player.full_ready:
 			_crackle(ci, player)
@@ -3076,3 +3099,255 @@ func _draw_home_sign(ci: CanvasItem, extra: Dictionary) -> void:
 	if s.is_empty():
 		return
 	_frame(ci, name, int(_clock * 8.0) % 8, (extra.sign as Vector2) - Vector2(int(s.w) / 2, int(s.h) - 1))
+
+
+# ---------------------------------------------------------------- stuck parts (user 12-11)
+
+## Stuck parts (user 12-11; sprites and look from the stuck-parts thread: stuck_{back,front,hole}, rubble_pile,
+## drill_bit, {zip,puff,robot}_*_mash, and stucktilt_* = each part upside down leaning 22 degrees, baked by the
+## art team's pixel/stuck/bake_stuck_tilt.py). A part sits nose-first in the ground or under a heap of wreckage. Each tap: the
+## tapper's pulling pose (ZIP lifts by telekinesis, PUFF butts it, the robot drills), the part wobbles (rows shifted,
+## not rotated, so the pixels stay clean) and rises, dirt or a chunk flies, and a row of cells over it fills. Out: a
+## word, a ring, it hangs a moment and flies up onto the head; a hole stays in the ground a while.
+const MASH_LOOK := 0.35
+const MASH_HIT := 0.09
+const MASH_RISE := 6.0
+const PULL_HOLD := 0.08
+const PULL_FLY := 0.2
+const WORD_LIFE := 0.7
+const HOLE_LIFE := 4.0
+const STUCK_GOLD := Color("#ffd45d")
+const STUCK_GREY := Color("#6b7280")
+const STUCK_DIRT := [Color("#3a2d45"), Color("#4b3b58"), Color("#55456a")]
+const STUCK_PLATE := [Color("#8d9cad"), Color("#5f6b79"), Color("#d5dde6"), Color("#3d3049")]
+## Where the cracks run out from the hole (degrees, length), one more per quarter of the way out.
+const STUCK_CRACKS := [[175.0, 14.0], [205.0, 17.0], [320.0, 16.0], [25.0, 18.0]]
+var _mash_fx := {}
+var _stuck_bits: Array[Dictionary] = []
+var _stuck_words: Array[Dictionary] = []
+var _stuck_holes: Array[Dictionary] = []
+
+
+## A tap on BANG right now pulls at a stuck part (so no charge bar or aim strip for it).
+func _mash_tapping(player: LobangPlayer) -> bool:
+	return player.charging and player.charge_time < player.mash_tap and m.has_method("mash_target") and m.mash_target(player) != null
+
+
+func _on_part_mashed(player: LobangPlayer, loot: LobangLoot, freed: bool) -> void:
+	var i := player.player_number - 1
+	var st: Dictionary = _state[i]
+	st.mash_t = _clock
+	st.mash_loot = loot
+	var id := loot.get_instance_id()
+	var fx: Dictionary = _mash_fx.get(id, {"chunks": 0, "sign": 1.0, "kind": 1})
+	if int(loot.stuck) != 0:
+		fx.kind = int(loot.stuck)
+	fx.t = _clock
+	fx.by = i
+	fx.sign = -float(fx.sign)
+	_mash_fx[id] = fx
+	var kind: String = SPRITE[player.kind]
+	var p := (loot.position * 0.5).round()
+	var away: float = signf(loot.position.x - player.position.x) if absf(loot.position.x - player.position.x) > 1.0 else 1.0
+	if int(fx.kind) == 1:
+		for k in 3 + randi() % 3:
+			_stuck_bits.append({"at": p + Vector2(randf_range(-4.0, 4.0), 3.0), "v": Vector2(randf_range(-28.0, 28.0) + away * 12.0, randf_range(-60.0, -30.0)),
+					"t": _clock, "life": randf_range(0.3, 0.45), "c": STUCK_DIRT[randi() % STUCK_DIRT.size()], "s": 1.0})
+		_play("bonk", randf_range(1.4, 1.7) if kind != "heavyA" else randf_range(1.9, 2.2), -13.0)
+	else:
+		var chunks := 6 if freed else clampi(int(loot.mash * 6.0 + 0.0001), 0, 6)
+		for k in chunks - int(fx.chunks):
+			var c: Color = STUCK_PLATE[randi() % 2] if randi() % 2 == 0 else STUCK_DIRT[1]
+			_stuck_bits.append({"at": p + Vector2(randf_range(-6.0, 6.0), randf_range(-10.0, -4.0)), "v": Vector2(away * randf_range(30.0, 60.0), randf_range(-70.0, -40.0)),
+					"t": _clock, "life": 0.5, "c": c, "s": 2.0})
+			_puffs.append({"at": p + Vector2(away * 6.0, 4.0), "t": _clock, "flip": away < 0.0})
+		if chunks > int(fx.chunks):
+			_play("crumble", randf_range(1.2, 1.5), -9.0)
+		else:
+			_play("bonk", randf_range(1.2, 1.5), -14.0)
+		fx.chunks = chunks
+	if not freed:
+		return
+	var word := "FREE!"
+	var wc: Color = COL.W
+	if int(fx.kind) == 1:
+		match kind:
+			"agile":
+				word = "WHOOP!"
+				wc = PSY_CYAN
+			"heavyA":
+				word = "CRACK!"
+				wc = STUCK_GOLD
+			_:
+				word = "POP!"
+		_stuck_holes.append({"at": p, "t": _clock})
+		for k in 6:
+			_stuck_bits.append({"at": p + Vector2(randf_range(-6.0, 6.0), 3.0), "v": Vector2(randf_range(-45.0, 45.0), randf_range(-80.0, -40.0)),
+					"t": _clock, "life": 0.5, "c": STUCK_DIRT[randi() % STUCK_DIRT.size()], "s": 1.0})
+	_stuck_words.append({"at": p + Vector2(0, -18), "t": _clock, "word": word, "c": wc, "ring": p + Vector2(0, 4)})
+	_play("item_pop", 1.0, -6.0)
+	if loot.carrier == player:
+		st.pull_t = _clock
+		st.pull_from = p + Vector2(0, -6)
+
+
+## Where the part just pulled out is on its way up to the head: it hangs a moment where it came out, then flies up.
+func _pull_flight(st: Dictionary, at: Vector2) -> Vector2:
+	var e: float = _clock - float(st.get("pull_t", -9.0))
+	if e >= PULL_HOLD + PULL_FLY:
+		return at
+	var from: Vector2 = (st.pull_from as Vector2) - Vector2(8, 13)
+	if e < PULL_HOLD:
+		return from
+	var u := (e - PULL_HOLD) / PULL_FLY
+	return (from.lerp(at, u) + Vector2(0, -sin(u * PI) * 8.0)).round()
+
+
+func _draw_stuck(ci: CanvasItem, loot: LobangLoot) -> void:
+	var p := (loot.position * 0.5).round()
+	var id := loot.get_instance_id()
+	var fx: Dictionary = _mash_fx.get(id, {"chunks": 0, "sign": 1.0})
+	fx.kind = int(loot.stuck)
+	_mash_fx[id] = fx
+	var since: float = _clock - float(fx.get("t", -9.0))
+	var pressed := since < MASH_HIT + 0.03
+	var by: int = int(fx.get("by", -1))
+	var by_kind: String = SPRITE[m.players[by].kind] if by >= 0 else ""
+	var part := _part_name(loot)
+	var glint := int(_clock * 2.5 + float(id % 7)) % 5 == 0
+	if int(loot.stuck) == 1:
+		var gy := p.y + 4.0
+		_frame(ci, "stuck_back", 0, Vector2(p.x - 20, gy - 8))
+		for k in mini(int(loot.mash * 4.0), STUCK_CRACKS.size()):
+			var a := deg_to_rad(float(STUCK_CRACKS[k][0]))
+			var dir := Vector2(cos(a), sin(a) * 0.5)
+			_line(ci, (Vector2(p.x, gy) + dir * 5.0).round(), (Vector2(p.x, gy) + dir * float(STUCK_CRACKS[k][1])).round(), K)
+		var tilt := "stucktilt_" + part.trim_prefix("debris_")
+		var s := _sheet(tilt)
+		var sink := roundf(loot.mash * MASH_RISE)
+		if not s.is_empty():
+			var ground := 24 + int(sink)
+			var lean := (3.0 + float(loot.mash_taps) * 0.5) * float(fx.sign) if pressed else 0.0
+			var o := Vector2(p.x - 24, gy - 24 - sink)
+			if by_kind == "agile" and since < MASH_LOOK:
+				# ZIP's telekinesis has hold of it: a cyan outline, like the parts it carries.
+				var white := _white(tilt)
+				for off in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]:
+					for r in range(8, mini(ground + 1, 48)):
+						var sh := roundf(-lean / 5.0 * float(ground - r) / 8.0)
+						ci.draw_texture_rect_region(white, Rect2(o.x + sh + off.x, o.y + r + off.y, 48, 1), Rect2(0, r, 48, 1), Color(PSY_CYAN, 0.8 if pressed else 0.5))
+			for r in range(8, mini(ground + 1, 48)):
+				var sh := roundf(-lean / 5.0 * float(ground - r) / 8.0)
+				ci.draw_texture_rect_region(s.tex, Rect2(o.x + sh, o.y + r, 48, 1), Rect2(0, r, 48, 1))
+		_frame(ci, "stuck_front", 0, Vector2(p.x - 20, gy - 8))
+		if glint:
+			_r(ci, p.x + 5, gy - 17 - sink, 1, 3, COL.W)
+			_r(ci, p.x + 4, gy - 16 - sink, 3, 1, COL.W)
+	else:
+		_ellipse(ci, p.x + 0.5, p.y + 6.5, 6, 1.5, Color(0, 0, 0, 0.3))
+		_frame(ci, part, 0, p - Vector2(8, 13))
+		var chunks := clampi(int(loot.mash * 6.0 + 0.0001), 0, 6)
+		var shake := float(fx.sign) if pressed else 0.0
+		_frame(ci, "rubble_pile", chunks, Vector2(p.x - 18 + shake, p.y - 16))
+		if glint:
+			_r(ci, p.x + 6, p.y - 12, 1, 1, COL.W)
+	if pressed and by_kind == "mid":
+		# PUFF butts it: three white strike lines on the side it came from.
+		var side := -1.0 if m.players[by].position.x < loot.position.x else 1.0
+		for k in 3:
+			var y0 := p.y - 9.0 + k * 4.0
+			_r(ci, p.x + side * (7.0 + (k % 2)), y0, side * 3.0 if side > 0 else 3.0, 1, COL.W)
+	if pressed and by_kind == "heavyA" and int(loot.stuck) == 1:
+		for k in 3:
+			var q := Vector2(p.x + randf_range(-4.0, 4.0), p.y + randf_range(-6.0, 2.0)).round()
+			_r(ci, q.x, q.y, 1, 1, STUCK_GOLD if k % 2 == 0 else COL.W)
+
+
+## The pulling pose's own effect, on top of the sprite: ZIP's telekinetic beam from the antenna to the part, the
+## robot's drill bit on its claw.
+func _draw_mash_tool(ci: CanvasItem, st: Dictionary, kind: String, top: Vector2, flip: bool, frame: int) -> void:
+	var loot = st.get("mash_loot")
+	if loot == null or not is_instance_valid(loot) or int(loot.stuck) == 0:
+		return
+	var hit := frame == 1
+	var sink := roundf(float(loot.mash) * MASH_RISE)
+	var target: Vector2 = ((loot.position as Vector2) * 0.5).round() + Vector2(0, -6.0 - sink)
+	match kind:
+		"agile":
+			var tip := top + (Vector2(14, 9) if flip else Vector2(17, 9))
+			var d := target - tip
+			if d.length() < 2.0:
+				return
+			var n := d.orthogonal().normalized()
+			var w := 2.5 if hit else 1.5
+			_fill_dither(ci, PackedVector2Array([tip, target + n * w, target - n * w]), PSY_CYAN, 0.75 if hit else 0.4, tip, d.normalized(), d.length())
+			var wob := Vector2(0, roundf(sin(_clock * 40.0)))
+			_line(ci, tip.round(), (target + wob).round(), Color(COL.W, 0.85 if hit else 0.35))
+			for k in 2:
+				var q := (target + Vector2(_hash01(int(_clock * 10.0), k) * 10.0 - 5.0, -_hash01(int(_clock * 10.0), k + 5) * 8.0)).round()
+				_r(ci, q.x, q.y, 1, 1, Color(PSY_CYAN if k == 0 else COL.W, 0.9))
+		"heavyA":
+			var claw := top + (Vector2(1, 17) if flip else Vector2(30, 17))
+			var at := claw + (Vector2(-11, -6) if flip else Vector2(0, -6))
+			var spin := 30.0 if _clock - float(st.get("mash_t", -9.0)) < 0.15 else 12.0
+			_frame(ci, "drill_bit", int(_clock * spin) % 3, at, flip)
+			if hit:
+				var tipx := at.x + (0.0 if flip else 12.0)
+				for k in 3:
+					_r(ci, tipx + randf_range(-2.0, 2.0), at.y + 6.0 + randf_range(-3.0, 3.0), 1, 1, STUCK_GOLD if k != 1 else COL.W)
+
+
+## The holes left where parts came out of the ground, fading away.
+func _draw_stuck_holes(ci: CanvasItem) -> void:
+	for hole in _stuck_holes:
+		var e: float = _clock - float(hole.t)
+		var fade := clampf((HOLE_LIFE - e) / 1.0, 0.0, 1.0)
+		var at: Vector2 = hole.at
+		_frame(ci, "stuck_hole", 0, Vector2(at.x - 20, at.y - 4), false, Color(1, 1, 1, fade))
+
+
+## Over everything: the progress cells over each stuck part (when someone is near or it has been tapped), dirt and
+## chunks in the air, the words and rings of a part coming out.
+func _draw_stuck_top(ci: CanvasItem) -> void:
+	for loot: LobangLoot in m.resources.get_children():
+		if int(loot.get("stuck") if loot.get("stuck") != null else 0) == 0 or loot.carrier != null or loot.is_queued_for_deletion() or loot.reveal_left > 0.0:
+			continue
+		var nearest: LobangPlayer = null
+		for player: LobangPlayer in m.players:
+			if player.position.distance_to(loot.position) < player.body_radius + float(m.mash_reach) + 30.0:
+				if nearest == null or player.position.distance_to(loot.position) < nearest.position.distance_to(loot.position):
+					nearest = player
+		if loot.mash <= 0.0 and nearest == null:
+			continue
+		var tapper: LobangPlayer = loot.mash_by if loot.mash_by != null else nearest
+		var n := clampi(roundi(m._taps_needed(tapper, loot)), 1, 20)
+		var filled := clampi(roundi(loot.mash * n), 0, n)
+		var fx: Dictionary = _mash_fx.get(loot.get_instance_id(), {})
+		var since: float = _clock - float(fx.get("t", -9.0))
+		var decaying := loot.mash > 0.0 and loot.mash_idle >= float(m.mash_decay_wait) * 0.8
+		var team: Color = TEAMS[tapper.player_number - 1].L if tapper != null else COL.W
+		var p := (loot.position * 0.5).round()
+		var lift := roundf(loot.mash * MASH_RISE) if int(loot.stuck) == 1 else 0.0
+		var w := n * 4 - 1
+		var x0 := p.x - floorf(w * 0.5)
+		var y0 := p.y - (26.0 + lift if int(loot.stuck) == 1 else 22.0)
+		_r(ci, x0 - 1, y0 - 1, w + 2, 4, K)
+		for k in n:
+			var c := Color("#1c2433")
+			if k < filled:
+				c = STUCK_GREY if decaying else (STUCK_GOLD if k >= n - 2 else team)
+				if k == filled - 1 and since < 0.08:
+					c = COL.W
+			_r(ci, x0 + k * 4, y0, 3, 2, c)
+	for b in _stuck_bits:
+		var e: float = _clock - float(b.t)
+		var q: Vector2 = (b.at as Vector2) + (b.v as Vector2) * e + Vector2(0, 160.0 * e * e)
+		var fade := 1.0 - clampf(e / float(b.life), 0.0, 1.0)
+		_r(ci, q.x, q.y, float(b.s), maxf(1.0, float(b.s) - 1.0), Color(b.c, minf(1.0, fade * 2.0)))
+	for wd in _stuck_words:
+		var u: float = (_clock - float(wd.t)) / WORD_LIFE
+		var at: Vector2 = wd.at
+		var text: String = wd.word
+		_text(ci, text, at.x - _text_w(text) / 2.0, at.y - 8.0 * u, Color(wd.c, 1.0 - u * u))
+		if u < 0.5:
+			_ring(ci, wd.ring, 3.0 + 16.0 * u, Color(COL.W, 1.0 - u * 2.0))
