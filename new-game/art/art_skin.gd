@@ -3184,6 +3184,12 @@ const PULL_HOLD := 0.08
 const PULL_FLY := 0.2
 const WORD_LIFE := 0.7
 const HOLE_LIFE := 4.0
+## v3.10 (user 12-11: "the key to press over a buried part isn't obvious enough"): how near (world px past the reach)
+## a player gets before the big key prompt shows over a stuck part.
+const MASH_PROMPT_NEAR := 60.0
+## The key prompt's height over the progress cells (words + keycap), art px.
+const MASH_PROMPT_H := 36.0
+var _font57: Texture2D
 ## The robot's drill (drill_bit_16x14_3f, baked by pixel/stuck/bake_drill.py): its chuck's left column, top row
 ## (sprite px 0,3) goes on the claw's front edge, which is at robot mash px (29,16) on frame 0 and (31,17) on the hit
 ## frame. DRILL_TIP is the bit's point in the drill sprite.
@@ -3318,13 +3324,23 @@ func _draw_stuck(ci: CanvasItem, loot: LobangLoot) -> void:
 			_r(ci, p.x + 5, gy - 17 - sink, 1, 3, COL.W)
 			_r(ci, p.x + 4, gy - 16 - sink, 3, 1, COL.W)
 	else:
-		_ellipse(ci, p.x + 0.5, p.y + 6.5, 6, 1.5, Color(0, 0, 0, 0.3))
-		_frame(ci, part, 0, p - Vector2(8, 13))
 		var chunks := clampi(int(loot.mash * 6.0 + 0.0001), 0, 6)
 		var shake := float(fx.sign) if pressed else 0.0
-		_frame(ci, "rubble_pile", chunks, Vector2(p.x - 18 + shake, p.y - 16))
-		if glint:
-			_r(ci, p.x + 6, p.y - 12, 1, 1, COL.W)
+		if _sheet("rubble_heap").is_empty():
+			_ellipse(ci, p.x + 0.5, p.y + 6.5, 6, 1.5, Color(0, 0, 0, 0.3))
+			_frame(ci, part, 0, p - Vector2(8, 13))
+			_frame(ci, "rubble_pile", chunks, Vector2(p.x - 18 + shake, p.y - 16))
+			if glint:
+				_r(ci, p.x + 6, p.y - 12, 1, 1, COL.W)
+		else:
+			# v3.10 (user 12-11: "make the rubble more obvious"): a bigger heap of hull plates, a hazard beam and a
+			# pipe on a scorched mound, the part's top peeking out, and a gold dashed ring on the ground round it.
+			_draw_heap_ring(ci, p, chunks)
+			_frame(ci, part, 0, p - Vector2(8, 13))
+			_frame(ci, "rubble_heap", chunks, Vector2(p.x - 24 + shake, p.y - 24))
+			if glint or pressed:
+				_r(ci, p.x + 5, p.y - 16, 1, 3, COL.W)
+				_r(ci, p.x + 4, p.y - 15, 3, 1, COL.W)
 	if pressed and by_kind == "mid":
 		# PUFF butts it: three white strike lines on the side it came from.
 		var side := -1.0 if m.players[by].position.x < loot.position.x else 1.0
@@ -3372,6 +3388,78 @@ func _draw_mash_tool(ci: CanvasItem, st: Dictionary, kind: String, top: Vector2,
 					_r(ci, roundf(tip.x + randf_range(-2.0, 2.0)), roundf(tip.y + randf_range(-2.0, 1.0)), 1, 1, STUCK_GOLD if k != 1 else COL.W)
 
 
+## A gold dashed ring on the ground round a wreckage heap, turning slowly and breathing, so a buried part stands out
+## from across the map. It shrinks as the heap is cleared.
+func _draw_heap_ring(ci: CanvasItem, p: Vector2, chunks: int) -> void:
+	var rx := 26.0 - float(chunks)
+	var ry := 9.0 - float(chunks) * 0.4
+	var a := 0.4 + 0.25 * sin(_clock * 4.0)
+	var n := 56
+	var turn := int(_clock * 10.0)
+	for k in n:
+		if ((k + turn) / 4) % 2 == 1:
+			continue
+		var t := TAU * float(k) / float(n)
+		_r(ci, roundf(p.x + cos(t) * rx), roundf(p.y + 6.0 + sin(t) * ry), 1, 1, Color(STUCK_GOLD, a))
+
+
+## The UI's 5x7 font, `k` times its size, in art px. Returns the width.
+func _text57(ci: CanvasItem, text: String, x: float, y: float, c: Color, k := 1) -> int:
+	if _font57 == null:
+		_font57 = load("res://art/ui/font57.png")
+	var cx := roundf(x)
+	for ch in text.to_upper():
+		var g: Vector2i = LobangUIFont.F57.get(ch, LobangUIFont.F57[" "])
+		ci.draw_texture_rect_region(_font57, Rect2(cx, roundf(y), g.y * k, 7 * k), Rect2(g.x, 0, g.y, 7), c)
+		cx += (g.y + 1) * k
+	return int(cx - roundf(x)) - k
+
+
+static func _text57_w(text: String, k := 1) -> int:
+	var w := -1
+	for ch in text.to_upper():
+		w += LobangUIFont.F57.get(ch, LobangUIFont.F57[" "]).y + 1
+	return maxi(0, w) * k
+
+
+## Over a stuck part, for the nearest (human) player: a big keycap with their BANG key that bobs while they can tap
+## and goes down white on each tap, with what to do under it (TAP FAST! / FACE IT / GET CLOSER). `bottom` is the top
+## of the progress cells, or with `below` (a part near the top edge) the bottom of the cells, and it all hangs under.
+func _draw_mash_prompt(ci: CanvasItem, loot: LobangLoot, who: LobangPlayer, cx: float, bottom: float, since: float, below := false) -> void:
+	var can: bool = m.mash_target(who) == loot
+	var in_reach := who.position.distance_to(loot.position) <= who.body_radius + float(m.mash_reach)
+	var tc: Dictionary = TEAMS[who.player_number - 1]
+	var key := "CLICK" if who.mouse_controls else ("E" if who.player_number == 1 else "ENTER")
+	var hit: bool = since < 0.1 and loot.mash_by == who
+	var say := "TAP FAST!" if can else ("FACE IT" if in_reach else "GET CLOSER")
+	var sw := _text57_w(say)
+	var ty := bottom + 2.0 if below else bottom - 9.0
+	_text57(ci, say, cx - floorf(sw * 0.5) + 1, ty + 1, K)
+	_text57(ci, say, cx - floorf(sw * 0.5), ty, STUCK_GOLD if can else Color(COL.W, 0.75))
+	var kw := float(_text57_w(key, 2) + 8)
+	var kh := 18.0
+	var bob := roundf(sin(_clock * 9.0)) if can and not hit else 0.0
+	var kx := cx - floorf(kw * 0.5)
+	var ky := (ty + 12.0 if below else ty - 4.0 - kh - 2.0) + bob
+	var down := 2.0 if hit else 0.0
+	var fade := 1.0 if can else 0.6
+	if can:
+		_r(ci, kx - 3, ky - 3 + down, kw + 6, kh + 8 - down, Color(tc.L, 0.95 if hit else 0.45 + 0.2 * sin(_clock * 9.0)))
+	_r(ci, kx - 1, ky - 1 + down, kw + 2, kh + 4 - down, Color(K, fade))
+	_r(ci, kx, ky + kh - 1, kw, 2, Color("#18212e", fade))
+	_r(ci, kx, ky + down, kw, kh - 1, Color(COL.W) if hit else Color("#33435a", fade))
+	if not hit:
+		_r(ci, kx, ky, kw, 1, Color("#4a5d78", fade))
+		_r(ci, kx, ky + kh - 2, kw, 1, Color("#232f40", fade))
+	_text57(ci, key, kx + 4, ky + down + 2, tc.D if hit else Color(COL.W, fade), 2)
+	if hit:
+		for sx in [-1.0, 1.0]:
+			for sy in [-1.0, 1.0]:
+				var c0 := Vector2(cx + sx * (kw * 0.5 + 4.0), ky + kh * 0.5 + sy * (kh * 0.5 + 3.0))
+				_r(ci, roundf(c0.x), roundf(c0.y), 1, 1, tc.L)
+				_r(ci, roundf(c0.x + sx), roundf(c0.y + sy), 1, 1, tc.L)
+
+
 ## The holes left where parts came out of the ground, fading away.
 func _draw_stuck_holes(ci: CanvasItem) -> void:
 	for hole in _stuck_holes:
@@ -3389,7 +3477,7 @@ func _draw_stuck_top(ci: CanvasItem) -> void:
 			continue
 		var nearest: LobangPlayer = null
 		for player: LobangPlayer in m.players:
-			if player.position.distance_to(loot.position) < player.body_radius + float(m.mash_reach) + 30.0:
+			if player.position.distance_to(loot.position) < player.body_radius + float(m.mash_reach) + MASH_PROMPT_NEAR:
 				if nearest == null or player.position.distance_to(loot.position) < nearest.position.distance_to(loot.position):
 					nearest = player
 		if loot.mash <= 0.0 and nearest == null:
@@ -3405,15 +3493,23 @@ func _draw_stuck_top(ci: CanvasItem) -> void:
 		var lift := roundf(loot.mash * MASH_RISE) if int(loot.stuck) == 1 else 0.0
 		var w := n * 4 - 1
 		var x0 := p.x - floorf(w * 0.5)
-		var y0 := p.y - (26.0 + lift if int(loot.stuck) == 1 else 22.0)
-		_r(ci, x0 - 1, y0 - 1, w + 2, 4, K)
+		var y0 := p.y - (30.0 + lift if int(loot.stuck) == 1 else 30.0)
+		# Too near the top edge for the key prompt over it: cells, words and key go under the part instead.
+		var below := nearest != null and not nearest.is_bot and y0 - MASH_PROMPT_H < _a(arena.floor_rect).position.y + 2.0
+		if below:
+			y0 = p.y + 12.0
+		_r(ci, x0 - 1, y0 - 1, w + 2, 6, K)
 		for k in n:
 			var c := Color("#1c2433")
 			if k < filled:
 				c = STUCK_GREY if decaying else (STUCK_GOLD if k >= n - 2 else team)
 				if k == filled - 1 and since < 0.08:
 					c = COL.W
-			_r(ci, x0 + k * 4, y0, 3, 2, c)
+			_r(ci, x0 + k * 4, y0, 3, 4, c)
+			if k < filled and c != COL.W:
+				_r(ci, x0 + k * 4, y0, 3, 1, c.lightened(0.4))
+		if nearest != null and not nearest.is_bot:
+			_draw_mash_prompt(ci, loot, nearest, p.x, y0 + 6.0 if below else y0 - 2.0, since, below)
 	for b in _stuck_bits:
 		var e: float = _clock - float(b.t)
 		var q: Vector2 = (b.at as Vector2) + (b.v as Vector2) * e + Vector2(0, 160.0 * e * e)
