@@ -129,7 +129,7 @@ func _initialize() -> void:
 	var slower: bool = H.move_speed < B.move_speed
 	for n in [1, 2, 3]:
 		slower = slower and H.carry_speed * pow(H.carry_factor, n - 1) < B.carry_speed * pow(B.carry_factor, n - 1)
-	check(slower and H.move_speed == 170.0 and H.carry_speed == 110.0, "Heavy 170 empty, 110 carrying: slower than Balanced empty and with 1, 2 or 3 gold")
+	check(slower and H.move_speed == 150.0 and H.carry_speed == 100.0, "Heavy 150 empty, 100 carrying (user 12-11: slower): slower than Balanced empty and with 1, 2 or 3 gold")
 
 	# 1d. Gold never comes to rest on a low wall (a match stalled at 4:4 with the last gold on a hatch a Heavy couldn't reach).
 	var dt := 1.0 / 60.0
