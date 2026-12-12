@@ -3104,7 +3104,7 @@ func _draw_home_sign(ci: CanvasItem, extra: Dictionary) -> void:
 # ---------------------------------------------------------------- stuck parts (user 12-11)
 
 ## Stuck parts (user 12-11; sprites and look from the stuck-parts thread: stuck_{back,front,hole}, rubble_pile,
-## drill_bit, {zip,puff,robot}_*_mash, and stucktilt_* = each part upside down leaning 22 degrees, baked by the
+## drill_bit (bake_drill.py), {zip,puff,robot}_*_mash, and stucktilt_* = each part upside down leaning 22 degrees, baked by the
 ## art team's pixel/stuck/bake_stuck_tilt.py). A part sits nose-first in the ground or under a heap of wreckage. Each tap: the
 ## tapper's pulling pose (ZIP lifts by telekinesis, PUFF butts it, the robot drills), the part wobbles (rows shifted,
 ## not rotated, so the pixels stay clean) and rises, dirt or a chunk flies, and a row of cells over it fills. Out: a
@@ -3116,6 +3116,12 @@ const PULL_HOLD := 0.08
 const PULL_FLY := 0.2
 const WORD_LIFE := 0.7
 const HOLE_LIFE := 4.0
+## The robot's drill (drill_bit_16x14_3f, baked by pixel/stuck/bake_drill.py): its chuck's left column, top row
+## (sprite px 0,3) goes on the claw's front edge, which is at robot mash px (29,16) on frame 0 and (31,17) on the hit
+## frame. DRILL_TIP is the bit's point in the drill sprite.
+const DRILL_AT := [Vector2(29, 16), Vector2(31, 17)]
+const DRILL_W := 16.0
+const DRILL_TIP := Vector2(14, 11)
 const STUCK_GOLD := Color("#ffd45d")
 const STUCK_GREY := Color("#6b7280")
 const STUCK_DIRT := [Color("#3a2d45"), Color("#4b3b58"), Color("#55456a")]
@@ -3287,14 +3293,15 @@ func _draw_mash_tool(ci: CanvasItem, st: Dictionary, kind: String, top: Vector2,
 				var q := (target + Vector2(_hash01(int(_clock * 10.0), k) * 10.0 - 5.0, -_hash01(int(_clock * 10.0), k + 5) * 8.0)).round()
 				_r(ci, q.x, q.y, 1, 1, Color(PSY_CYAN if k == 0 else COL.W, 0.9))
 		"heavyA":
-			var claw := top + (Vector2(1, 17) if flip else Vector2(30, 17))
-			var at := claw + (Vector2(-11, -6) if flip else Vector2(0, -6))
+			# The chuck sits on the claw's front edge and moves with the claw on the hit frame.
+			var edge: Vector2 = DRILL_AT[1 if hit else 0]
+			var at := top + Vector2((31.0 - edge.x) - (DRILL_W - 1.0) if flip else edge.x, edge.y - 3.0)
 			var spin := 30.0 if _clock - float(st.get("mash_t", -9.0)) < 0.15 else 12.0
 			_frame(ci, "drill_bit", int(_clock * spin) % 3, at, flip)
 			if hit:
-				var tipx := at.x + (0.0 if flip else 12.0)
+				var tip := at + Vector2(DRILL_W - 1.0 - DRILL_TIP.x if flip else DRILL_TIP.x, DRILL_TIP.y)
 				for k in 3:
-					_r(ci, tipx + randf_range(-2.0, 2.0), at.y + 6.0 + randf_range(-3.0, 3.0), 1, 1, STUCK_GOLD if k != 1 else COL.W)
+					_r(ci, roundf(tip.x + randf_range(-2.0, 2.0)), roundf(tip.y + randf_range(-2.0, 1.0)), 1, 1, STUCK_GOLD if k != 1 else COL.W)
 
 
 ## The holes left where parts came out of the ground, fading away.

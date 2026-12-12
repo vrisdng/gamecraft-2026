@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://c4y1u02f04m82"
-path="res://.godot/imported/drill_bit_12x12_3f.png-014887bd599c7dabfa281419566b2863.ctex"
+uid="uid://ce43f656xcjw7"
+path="res://.godot/imported/drill_bit_16x14_3f.png-6d2e1b2970a26b0cdbd472f1a160c7d1.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://art/img/drill_bit_12x12_3f.png"
-dest_files=["res://.godot/imported/drill_bit_12x12_3f.png-014887bd599c7dabfa281419566b2863.ctex"]
+source_file="res://art/img/drill_bit_16x14_3f.png"
+dest_files=["res://.godot/imported/drill_bit_16x14_3f.png-6d2e1b2970a26b0cdbd472f1a160c7d1.ctex"]
 
 [params]
 
