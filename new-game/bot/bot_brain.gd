@@ -55,6 +55,7 @@ var _in_reach := 0.0
 var _hold_target := -1.0
 var _charging_for := ""
 var _stuck_time := 0.0
+var _mash_left := 0.0
 var _last_pos := Vector2.ZERO
 var _sidestep_left := 0.0
 var _sidestep := Vector2.ZERO
@@ -103,6 +104,7 @@ func think(delta: float) -> void:
 		_think()
 	var move := _steer(delta)
 	move = _fight(delta, move)
+	move = _mash(delta, move)
 	_press_move(move)
 	queue_redraw()
 
@@ -126,7 +128,7 @@ func _think() -> void:
 		var reach: float = (LobangLoot.REACH - 2.0) if "REACH" in LobangLoot else 26.0
 		if (route.points[route.points.size() - 1] as Vector2).distance_to(aim) > reach:
 			continue
-		var t: float = route.cost / my_speed + maxf(0.0, loot.reveal_left - route.cost / my_speed)
+		var t: float = route.cost / my_speed + maxf(0.0, loot.reveal_left - route.cost / my_speed) + _mash_time(loot)
 		var t_opp: float = opponent.position.distance_to(loot.position) * 1.2 / maxf(opponent.current_speed(), 1.0)
 		# Prefer gold we reach first; gold the opponent will clearly grab first costs extra.
 		var score := t + (1.5 if t_opp + 0.3 < t and opponent.inventory.size() < limit else 0.0)
@@ -486,6 +488,28 @@ func _clear_line(from: Vector2, to: Vector2) -> bool:
 # ---------------------------------------------------------------- keys
 
 var _tap_release_next := false
+
+## Stuck parts (user 12-11): the time it takes to tap one out (what is left of it, at a bot's tapping rate).
+func _mash_time(loot: Node) -> float:
+	if int(loot.get("stuck") if loot.get("stuck") != null else 0) == 0:
+		return 0.0
+	var need: float = float(player.mash_needed) * (m.rubble_mash if int(loot.stuck) == 2 else 1.0)
+	return need * (1.0 - float(loot.mash)) / 7.5
+
+
+## At a stuck part it is after: stand still and tap BANG at a person's rate (match.bot_mash presses a second).
+func _mash(delta: float, move: Vector2) -> Vector2:
+	_mash_left -= delta
+	if target_loot == null or not is_instance_valid(target_loot) or not m.has_method("mash_target"):
+		return move
+	if int(target_loot.get("stuck") if target_loot.get("stuck") != null else 0) == 0 or m.mash_target(player) != target_loot:
+		return move
+	if _mash_left <= 0.0 and not player.charging and player.cooldown_left == 0.0:
+		_tap()
+		var rate: Vector2 = m.bot_mash if "bot_mash" in m else Vector2(6.0, 9.5)
+		_mash_left = 1.0 / _rng.randf_range(rate.x, rate.y)
+	return Vector2.ZERO
+
 
 func _tap() -> void:
 	if player.charging or player.cooldown_left > 0.0:

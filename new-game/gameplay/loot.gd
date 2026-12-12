@@ -22,6 +22,17 @@ var origin := Vector2.ZERO
 ## Which of arena.spawn_zones it appeared in (the refill it triggers goes to a random other zone).
 var zone := 0
 var refill_triggered := false
+## Stuck parts (user 12-11): stuck nose-first in the ground or under a heap of wreckage. A stuck part can't be picked
+## up and doesn't move; tapping BANG next to it pulls at it (LobangMatch: mash_target, _on_mashed).
+enum Stuck { NONE, GROUND, RUBBLE }
+var stuck := Stuck.NONE
+## How far out it is, 0..1: each tap adds 1 / (the tapper's mash_needed, times rubble_mash under rubble). It belongs
+## to the part, not to whoever taps, so anyone can finish it off; unpressed it slips back a step at a time.
+var mash := 0.0
+## The last one who tapped it, seconds since then, and taps so far (the art counts chunks and flashes by it).
+var mash_by: LobangPlayer
+var mash_idle := 0.0
+var mash_taps := 0
 
 
 ## How close a player's centre has to be to pick it up.
@@ -34,7 +45,7 @@ const WRECK := [Vector2(-11, -4), Vector2(-4, -11), Vector2(3, -8), Vector2(8, -
 
 
 func can_pick_up(player: LobangPlayer) -> bool:
-	return reveal_left <= 0.0 and lock_for(player) <= 0.0 and player.position.distance_squared_to(position) <= REACH * REACH
+	return stuck == Stuck.NONE and reveal_left <= 0.0 and lock_for(player) <= 0.0 and player.position.distance_squared_to(position) <= REACH * REACH
 
 
 func lock_for(player: LobangPlayer) -> float:

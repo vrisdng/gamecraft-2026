@@ -18,6 +18,8 @@ signal gold_banked(player: LobangPlayer, count: int)
 signal gold_knocked_loose(player: LobangPlayer, count: int)
 ## A lost part (in lava, or stuck in a bank) came back: `from` is where it was lost, loot.position where it is now.
 signal gold_respawned(loot: LobangLoot, from: Vector2)
+## Someone tapped BANG at a stuck part (user 12-11); freed: that tap got it out.
+signal part_mashed(player: LobangPlayer, loot: LobangLoot, freed: bool)
 ## A player took an item off the floor (kind is LobangItem.Kind).
 signal item_picked(player: LobangPlayer, kind: int)
 ## A BANG or ram landed on `victim`. strong: it knocks them away or stuns them (not a tap that only stops a charge).
@@ -54,6 +56,19 @@ signal struggle_ended(attacker: LobangPlayer, victim: LobangPlayer, attacker_won
 ## than the one it first appeared in (user 12-11), not back where it started (on a one-zone map: somewhere else in
 ## that zone). False: back at its starting spot.
 @export var lava_respawn_elsewhere := true
+## Stuck parts (user 12-11, drawn by the stuck-parts thread): after the opening drop, a part appears stuck with
+## stuck_chance, rubble_share of those under a heap of wreckage, the rest nose-first in the ground. Tap BANG (let go
+## within player.mash_tap) standing within mash_reach of one (past your own edge) and facing it to pull at it: no
+## lunge, no cooldown. Taps needed: the character's mash_needed (ZIP 10, PUFF 8, robot 6), times rubble_mash under
+## rubble. Progress stays with the part (whoever lands the last tap gets it); unpressed for mash_decay_wait it slips
+## back a step every mash_decay_step. Out of the ground it goes straight into the last tapper's hands (if they have
+## room); out of the rubble it is an ordinary loose part.
+@export_range(0.0, 1.0) var stuck_chance := 0.33
+@export_range(0.0, 1.0) var rubble_share := 0.5
+@export var rubble_mash := 1.5
+@export var mash_reach := 22.0
+@export var mash_decay_wait := 1.0
+@export var mash_decay_step := 0.5
 @export var clash_struggles := true
 @export var clash_gap := 18.0
 ## The struggle going on, or empty: attacker, victim, area, power, perfect, force, t (from -struggle_intro), tug
@@ -172,6 +187,8 @@ func _ready() -> void:
 	ui.show_start()
 	for player in players:
 		player.pit_check = arena.pit_at
+		player.mash_target = mash_target
+		player.mashed.connect(_on_mashed)
 		player.other_player = players[1 - players.find(player)]
 		player.detonated.connect(_on_detonated)
 		player.rammed.connect(_on_rammed)
@@ -326,7 +343,7 @@ func _physics_process(delta: float) -> void:
 
 	while refill_requests > 0 and issued < total_gold:
 		var zone_index := _refill_zones[0] if not _refill_zones.is_empty() else opening_zone
-		if not _spawn_gold(zone_index):
+		if not _spawn_gold(zone_index, true):
 			break
 		refill_requests -= 1
 		if not _refill_zones.is_empty():
@@ -499,7 +516,8 @@ func _set_up_bots(enabled := true) -> void:
 			_brains.append(brain)
 
 
-func _spawn_gold(zone_index := 0) -> bool:
+## may_stick: it may appear stuck (stuck_chance); the opening drop never does.
+func _spawn_gold(zone_index := 0, may_stick := false) -> bool:
 	var final := issued == total_gold - 1
 	zone_index = posmod(zone_index, arena.spawn_zones.size())
 	var point := _free_spot_in_zone(zone_index)
@@ -510,6 +528,8 @@ func _spawn_gold(zone_index := 0) -> bool:
 	loot.origin = point
 	loot.zone = zone_index
 	loot.final_gold = final
+	if may_stick and randf() < stuck_chance:
+		loot.stuck = LobangLoot.Stuck.RUBBLE if randf() < rubble_share else LobangLoot.Stuck.GROUND
 	resources.add_child(loot)
 	issued += 1
 	if final:
@@ -541,6 +561,10 @@ func _step_loot(delta: float) -> void:
 			continue
 		loot.reveal_left = maxf(0.0, loot.reveal_left - delta)
 		loot.tick_locks(delta)
+		if loot.stuck != LobangLoot.Stuck.NONE:
+			_step_stuck(loot, delta)
+			loot.queue_redraw()
+			continue
 		if loot.carrier != null:
 			loot.position = loot.carrier.position
 		else:
@@ -563,6 +587,88 @@ func _step_loot(delta: float) -> void:
 				_mark_moved(loot)
 				gold_picked.emit(closest, loot)
 		loot.queue_redraw()
+
+
+## A stuck part doesn't move, and its progress slips back while nobody taps. One that a wall has grown over comes
+## unstuck (it would be out of reach for good), and the usual rules push it out.
+func _step_stuck(loot: LobangLoot, delta: float) -> void:
+	loot.velocity = Vector2.ZERO
+	for wall: Rect2 in arena.solid_rects():
+		if wall.grow(10).has_point(loot.position):
+			loot.stuck = LobangLoot.Stuck.NONE
+			loot.mash = 0.0
+			return
+	if loot.mash <= 0.0:
+		return
+	loot.mash_idle += delta
+	if loot.mash_idle >= mash_decay_wait:
+		loot.mash_idle -= mash_decay_step
+		loot.mash = maxf(0.0, loot.mash - 1.0 / _taps_needed(loot.mash_by, loot))
+		if loot.mash < 0.001:
+			loot.mash = 0.0
+
+
+## Taps `player` needs for the whole of `loot` (its kind's mash_needed, more under rubble).
+func _taps_needed(player: LobangPlayer, loot: LobangLoot) -> float:
+	var need := float(player.mash_needed) if player != null else 8.0
+	return need * (rubble_mash if loot.stuck == LobangLoot.Stuck.RUBBLE else 1.0)
+
+
+## The stuck part `player` would pull at with a tap now: the nearest one within mash_reach of their edge that they
+## face (or are standing on), or null. Not from inside a bank, while stunned or during a struggle.
+func mash_target(player: LobangPlayer) -> LobangLoot:
+	if not playing or not struggle.is_empty() or player.stun_left > 0.0 or _in_any_bank(player):
+		return null
+	var best: LobangLoot = null
+	var best_d := INF
+	for loot: LobangLoot in resources.get_children():
+		if loot.stuck == LobangLoot.Stuck.NONE or loot.carrier != null or loot.reveal_left > 0.0 or loot.is_queued_for_deletion():
+			continue
+		var to := loot.position - player.position
+		var d := to.length()
+		if d > player.body_radius + mash_reach:
+			continue
+		if d > player.body_radius + 4.0 and player.facing.dot(to / d) < 0.3:
+			continue
+		if d < best_d:
+			best_d = d
+			best = loot
+	return best
+
+
+func _on_mashed(player: LobangPlayer, part: Node) -> void:
+	var loot := part as LobangLoot
+	if loot == null or loot.stuck == LobangLoot.Stuck.NONE or not playing:
+		return
+	loot.mash = minf(1.0, loot.mash + 1.0 / _taps_needed(player, loot))
+	loot.mash_by = player
+	loot.mash_idle = 0.0
+	loot.mash_taps += 1
+	var freed := loot.mash >= 0.999
+	if freed:
+		_free_part(loot, player)
+	part_mashed.emit(player, loot, freed)
+
+
+## The last tap: out of the ground it goes straight to `player` (when they have room); out of the rubble (or when
+## their hands are full) it is an ordinary loose part again, sliding out to their feet.
+func _free_part(loot: LobangLoot, player: LobangPlayer) -> void:
+	var was := loot.stuck
+	loot.stuck = LobangLoot.Stuck.NONE
+	loot.mash = 0.0
+	loot.reveal_left = 0.0
+	loot.velocity = Vector2.ZERO
+	if was == LobangLoot.Stuck.GROUND and player.inventory.size() < carry_limit and not _in_any_bank(player):
+		loot.carrier = player
+		player.inventory.append(loot)
+		loot.hide()
+		_mark_moved(loot)
+		gold_picked.emit(player, loot)
+	else:
+		# It slides out to the tapper's feet (a big one taps from further off than it can pick up from).
+		var gap := loot.position.distance_to(player.position) - LobangLoot.REACH * 0.6
+		if gap > 0.0:
+			loot.velocity = loot.position.direction_to(player.position) * sqrt(780.0 * gap)
 
 
 ## MAGNET item: loose gold within reach (and in plain view) slides toward the player. Not while they stand in a bank.

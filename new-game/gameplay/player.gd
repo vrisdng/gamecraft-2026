@@ -12,6 +12,8 @@ signal rammed(player: LobangPlayer, wall: LobangWall)
 signal rammed_player(player: LobangPlayer, other: LobangPlayer)
 ## The shield item took a hit for this player (and is used up).
 signal shield_blocked(player: LobangPlayer)
+## A BANG tap next to a stuck part (user 12-11): released within mash_tap, so no BANG; the match pulls at `part`.
+signal mashed(player: LobangPlayer, part: Node)
 
 @export_range(1, 2) var player_number := 1
 @export var team_color := Color("#61bfff")
@@ -94,6 +96,12 @@ var lunge_planned := 0.0
 var strip_dir := Vector2.ZERO
 ## Set by the match (arena.pit_at). A lunge stops at a pit's edge instead of carrying you in.
 var pit_check: Callable
+## Set by the match: the stuck part this player would pull at with a tap right now, or null.
+var mash_target: Callable
+## A BANG released within this many seconds next to a stuck part pulls at it instead (no lunge, no cooldown).
+@export var mash_tap := 0.15
+## Taps it takes this character to pull a part out of the ground (characters.gd).
+var mash_needed := 8
 ## Set by the match. Players don't collide through physics (the match keeps them apart), so a ram checks distance.
 var other_player: LobangPlayer
 
@@ -186,6 +194,7 @@ func apply_kind(new_kind: int) -> void:
 	perfect_start = full_charge_time - perfect_length
 	dash_full = data.get("dash_full", 150.0)
 	bang_width = data.get("bang_width", 56.0)
+	mash_needed = data.get("mash_needed", 8)
 	var circle := CircleShape2D.new()
 	circle.radius = body_radius
 	$CollisionShape2D.shape = circle
@@ -394,7 +403,11 @@ func step(delta: float) -> void:
 			&"release":
 				_charge_held = false
 				if charging:
-					if stun_left == 0.0:
+					var part: Node = mash_target.call(self) if charge_time < mash_tap and stun_left == 0.0 and mash_target.is_valid() else null
+					if part != null:
+						interrupt_charge()
+						mashed.emit(self, part)
+					elif stun_left == 0.0:
 						if command.aim.is_finite():
 							_face_aim(command.aim)
 						_release()
