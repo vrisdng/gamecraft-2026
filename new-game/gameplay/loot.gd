@@ -16,6 +16,11 @@ var lock_left: float:
 			locks[blocked_player.player_number - 1] = value
 var carrier: LobangPlayer
 var velocity := Vector2.ZERO
+## A magnet is pulling it (MAG item or the robot's MAGNET, user 12-12): it flies, so lava doesn't take it, and if
+## the pull stops over lava it keeps coming to fly_to until it is over floor (fly_over: seconds over lava so far).
+var fly_to: LobangPlayer
+var fly_left := 0.0
+var fly_over := 0.0
 var final_gold := false
 var reveal_left := 1.0
 var origin := Vector2.ZERO

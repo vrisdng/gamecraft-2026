@@ -1870,6 +1870,9 @@ func _draw_player(ci: CanvasItem, i: int) -> void:
 	var p := (player.position * 0.5).round()
 	var foot: float = p.y + (26 - CENTER_ROW[kind])
 	_ellipse(ci, p.x + 0.5, foot + 0.5, SpaceCast.shadow(kind), 1.6, Color(0, 0, 0, 0.35))
+	# A jetpack hop (SHOP mode): the body goes up off its shadow.
+	if _shop_art != null:
+		p.y -= _shop_art.lift(player)
 	var anim: Array = _anim(player, st)
 	var name := "%s_%s_%s" % [SpaceCast.sheet(kind), team, anim[0]]
 	var flip := player.facing.x < -0.1
@@ -2156,6 +2159,9 @@ func _draw_gold(ci: CanvasItem, loot: LobangLoot) -> void:
 	var part := _part_name(loot)
 	var big := not _sheet(part).is_empty()
 	_ellipse(ci, p.x + 0.5, p.y + (6.5 if big else 4.5), 6 if big else 4, 1.5 if big else 1.2, Color(0, 0, 0, 0.3))
+	# Pulled by a magnet (SHOP mode, user 12-12): it flies a little off the floor, over lava too.
+	if loot.get("fly_to") != null:
+		p.y -= 6.0
 	# Locked (gameplay v9: a knocked-off part waits a moment before some players may take it): it blinks, and a ring
 	# per player who can't take it yet runs down in their team colour, from the top, clockwise.
 	var locks = loot.get("locks")

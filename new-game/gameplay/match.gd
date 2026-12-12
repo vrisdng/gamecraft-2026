@@ -586,10 +586,13 @@ func _step_loot(delta: float) -> void:
 			continue
 		if loot.carrier != null:
 			loot.position = loot.carrier.position
+			loot.fly_to = null
 		else:
 			_magnet_pull(loot, delta)
 			_move_loot(loot, delta)
-			if arena.pit_at(loot.position):
+			if loot.fly_to != null:
+				_fly_loot(loot, delta)
+			elif arena.pit_at(loot.position):
 				_recover_loot(loot, lava_respawn_elsewhere)
 		if not loot.refill_triggered and loot.position.distance_to(loot.origin) > 22.0:
 			_mark_moved(loot)
@@ -700,7 +703,28 @@ func _magnet_pull(loot: LobangLoot, delta: float) -> void:
 		if loot.position.distance_to(player.position) > player.magnet_radius or not _clear_line(loot.position, player.position):
 			continue
 		loot.velocity = loot.velocity.move_toward(loot.position.direction_to(player.position) * magnet_pull, 1500.0 * delta)
+		loot.fly_to = player
+		loot.fly_left = 0.2
 		return
+
+
+## A part a magnet pulled flies over lava (user 12-12): over a pit it keeps coming to whoever pulled it, and only
+## after 3 s stuck over lava (a wall in the way) does it fall in.
+func _fly_loot(loot: LobangLoot, delta: float) -> void:
+	loot.fly_left = maxf(0.0, loot.fly_left - delta)
+	if arena.pit_at(loot.position):
+		loot.fly_over += delta
+		if is_instance_valid(loot.fly_to) and loot.fly_over < 3.0:
+			var pull := loot.position.direction_to(loot.fly_to.position) * maxf(magnet_pull, 300.0)
+			loot.velocity = loot.velocity.move_toward(pull, 2400.0 * delta)
+			return
+		loot.fly_to = null
+		loot.fly_over = 0.0
+		_recover_loot(loot, lava_respawn_elsewhere)
+		return
+	if loot.fly_left <= 0.0:
+		loot.fly_to = null
+		loot.fly_over = 0.0
 
 
 ## A broken crate drops an item where it stood.
@@ -917,6 +941,8 @@ func _recover_loot(loot: LobangLoot, elsewhere := false) -> void:
 			loot.origin = spot
 	loot.position = point
 	loot.velocity = Vector2.ZERO
+	loot.fly_to = null
+	loot.fly_over = 0.0
 	loot.reveal_left = 1.0
 	gold_respawned.emit(loot, lost_at)
 

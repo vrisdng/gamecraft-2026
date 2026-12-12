@@ -50,6 +50,13 @@ func buy(player: LobangPlayer, n: int) -> void:
 	await frames(2)
 
 
+## How many shop art effects of this kind are showing.
+func skin_fx(kind: String) -> int:
+	var skin = m.get_node("World/ArtSkin")
+	var shop_art = skin._shop_art
+	return (shop_art._fx as Array).filter(func(fx: Dictionary) -> bool: return fx.kind == kind).size()
+
+
 func give(player: LobangPlayer, n: int) -> void:
 	for k in n:
 		var loot := m.LOOT.instantiate() as LobangLoot
@@ -217,21 +224,37 @@ func _initialize() -> void:
 	await frames(2)
 	check(not shop.casting(p1) and shop.gear_of(p1) == "" and p1.inventory.is_empty(), "a full BANG breaks the trade: parts drop, nothing bought")
 
-	# ---- Jetpack: over a pit without falling, three crossings.
+	# ---- Jetpack (user 12-12): R hops; a hop that would land in lava carries on to the far side; three hops.
 	await fresh(LobangCharacters.Kind.BALANCED, LobangCharacters.Kind.AGILE)
 	await buy(p1, 2)
-	check(shop.gear_of(p1) == "jetpack" and p1.flying, "JETPACK on after 2.4 s (%s, cast %s, %d parts, stun %.2f)" % [shop.gear_of(p1), shop.ps[0].cast, p1.inventory.size(), p1.stun_left])
+	check(shop.gear_of(p1) == "jetpack" and not p1.flying and shop.ps[0].uses == LobangShop.JET_USES, "JETPACK on after 2.4 s, nothing happens until R")
 	var pit: Rect2 = m.arena.pits[0] if not m.arena.pits.is_empty() else Rect2()
 	if pit.size != Vector2.ZERO:
-		p1.position = pit.get_center()
-		await frames(5)
-		check(m.arena.pit_at(p1.position) and p1.position.distance_to(pit.get_center()) < 20.0 and shop.gear_of(p1) == "jetpack", "standing over lava with the jetpack: no fall")
-		check(shop.ps[0].uses == LobangShop.JET_USES - 1, "going over a pit uses a crossing")
-		p1.position = pit.position - Vector2(40, 40)
-		await frames(3)
-		shop.ps[0].left = 0.0
-		await frames(3)
-		check(shop.gear_of(p1) == "" and not p1.flying, "out of time off the lava: the jetpack is gone")
+		var spawn_at: Vector2 = m.spawns[0]
+		p1.position = Vector2(pit.get_center().x, pit.position.y - p1.body_radius - 8.0)
+		p1.facing = Vector2.DOWN
+		await frames(2)
+		await press(KEY_R)
+		check(p1.flying and p1.hop_left > 0.0 and shop.ps[0].uses == LobangShop.JET_USES - 1, "R: a hop, one use gone")
+		await press(KEY_R)
+		check(shop.ps[0].uses == LobangShop.JET_USES - 1, "R again mid-hop does nothing")
+		var crossed := false
+		for i in 90:
+			await physics_frame
+			if p1.hop_left <= 0.0:
+				break
+		crossed = p1.position.y > pit.end.y and not m.arena.pit_at(p1.position) and p1.position.distance_to(spawn_at) > 40.0
+		check(crossed and not p1.flying and shop.gear_of(p1) == "jetpack", "over the lava and down on the far side, no fall (y %.0f, pit ends %.0f)" % [p1.position.y, pit.end.y])
+	shop.ps[0].uses = 1
+	p1.position = open_spot()
+	p1.facing = Vector2.RIGHT
+	await press(KEY_R)
+	for i in 60:
+		await physics_frame
+		if p1.hop_left <= 0.0:
+			break
+	await frames(2)
+	check(shop.gear_of(p1) == "" and not p1.flying, "after the last hop the jetpack is gone")
 
 	# ---- Mech: dents in front, wrecked from behind; the claw starts the close-up.
 	await fresh(LobangCharacters.Kind.BALANCED, LobangCharacters.Kind.HEAVY)
@@ -258,6 +281,8 @@ func _initialize() -> void:
 	p1.bot_press(&"charge")
 	await frames(2)
 	check(shop.cg_on() and shop.cg.name == "mech", "BANG in the mech throws the claw: it catches P2 and the close-up starts")
+	check(shop.clock - float(shop.ps[0].claw_t) < LobangShop.CLAW_SHOW, "the claw is drawn on the shop's clock (user 12-12: E showed nothing)")
+	check(ui.shop_cg._key == "mech_robot_blue", "the close-up shows the real victim: a robot, by a blue pilot (%s)" % ui.shop_cg._key)
 	var frozen_at := p2.position
 	await frames(60)
 	check(p2.position == frozen_at, "the match waits while the close-up plays")
@@ -312,8 +337,19 @@ func _initialize() -> void:
 	p1.facing = Vector2.RIGHT
 	await press(KEY_R)
 	check(shop.bombs.size() == 1 and shop.gear_of(p1) == "", "BOMB: R throws it")
+	var cams := [0]
+	var on_hit := func(_a: LobangPlayer, v: LobangPlayer, _p: float, perfect: bool, _s: bool) -> void:
+		if v == p2 and perfect:
+			cams[0] += 1
+	m.player_hit.connect(on_hit)
+	var booms := [0]
+	shop.bomb_blew.connect(func(_at: Vector2) -> void: booms[0] += 1)
 	await frames(int((LobangShop.BOMB_FLIGHT + LobangShop.BOMB_FUSE) * 60) + 5)
+	m.player_hit.disconnect(on_hit)
+	Engine.time_scale = 1.0
 	check(shop.bombs.is_empty() and p2.inventory.is_empty() and p2.stun_left > 0.0, "it goes off a second after landing: P2 thrown, parts dropped")
+	check(booms[0] == 1 and cams[0] == 1, "the blast plays the explosion and the PERFECT hit camera on P2")
+	check(skin_fx("explo") > 0, "the art draws an explosion")
 	await fresh(LobangCharacters.Kind.HEAVY, LobangCharacters.Kind.BALANCED)
 	await buy(p1, 2)
 	var loose := m.LOOT.instantiate() as LobangLoot
@@ -328,15 +364,76 @@ func _initialize() -> void:
 	await frames(90)
 	check(p1.inventory.size() >= 2, "MAGNET: pulls in the loose part and one off P2's back (%d carried)" % p1.inventory.size())
 	check(p2.inventory.size() == 1, "P2 lost one part to the magnet")
+	if not m.arena.pits.is_empty():
+		var lava: Rect2 = m.arena.pits[0]
+		await fresh(LobangCharacters.Kind.HEAVY, LobangCharacters.Kind.BALANCED)
+		await buy(p1, 2)
+		p1.position = Vector2(lava.get_center().x, lava.position.y - p1.body_radius - 10.0)
+		p2.position = open_spot()
+		var across := m.LOOT.instantiate() as LobangLoot
+		across.position = Vector2(lava.get_center().x, lava.end.y + 30.0)
+		across.origin = across.position
+		across.reveal_left = 0.0
+		across.refill_triggered = true
+		m.resources.add_child(across)
+		await frames(2)
+		await press(KEY_R)
+		await frames(90)
+		check(p1.inventory.has(across), "MAGNET: a part across the lava flies over it to the robot, it doesn't fall in")
+		# The MAG item's magnet too.
+		await fresh(LobangCharacters.Kind.BALANCED, LobangCharacters.Kind.HEAVY)
+		p1.position = Vector2(lava.get_center().x, lava.position.y - p1.body_radius - 10.0)
+		p2.position = open_spot()
+		var across2 := m.LOOT.instantiate() as LobangLoot
+		across2.position = Vector2(lava.get_center().x, lava.end.y + 30.0)
+		across2.origin = across2.position
+		across2.reveal_left = 0.0
+		across2.refill_triggered = true
+		m.resources.add_child(across2)
+		p1.magnet_left = 4.0
+		p1.magnet_radius = maxf(p1.magnet_radius, 160.0)
+		await frames(150)
+		check(p1.inventory.has(across2), "the MAG item pulls a part over lava too")
 	await fresh(LobangCharacters.Kind.HEAVY, LobangCharacters.Kind.BALANCED)
 	await buy(p1, 3)
 	await press(KEY_R)
 	check(shop.cg_on() and shop.cg.name == "orbital", "ORBITAL STRIKE: R plays the close-up")
+	check(ui.shop_cg._key == "orbital_puff_blue", "the orbital close-up shows the real victim, a PUFF in orange (%s)" % ui.shop_cg._key)
 	await frames(int(shop.cg.total * 60) + 3)
 	var landed := [0]
 	shop.strike_landed.connect(func(_at: Vector2) -> void: landed[0] += 1)
-	await frames(int((LobangShop.STRIKES * LobangShop.STRIKE_GAP + 1.0) * 60))
-	check(landed[0] >= LobangShop.STRIKES - 1 and shop.strikes.is_empty(), "then %d beams come down one after another (%d counted after the first)" % [LobangShop.STRIKES, landed[0]])
+	# P2 runs round in a big circle; the rings follow, lock, and the last one lands on them wherever they are.
+	var ring_on_p2 := false
+	var lock_held := true
+	var jumped := false
+	var centre: Vector2 = p2.position
+	var stunned_by_last := false
+	var total := LobangShop.STRIKE_WARN + (LobangShop.STRIKES - 1) * LobangShop.STRIKE_GAP + 0.7
+	for f in int(total * 60):
+		await physics_frame
+		if p2.stun_left <= 0.0 and not jumped:
+			p2.position = centre + Vector2.from_angle(f / 60.0 * 2.2) * 110.0
+		for st in shop.strikes:
+			if not st.final and st.locked and st.t < 0.0:
+				if not st.has("_seen"):
+					st["_seen"] = st.at
+				elif st._seen != st.at:
+					lock_held = false
+			if st.final and st.t < 0.0 and st.t > -0.1:
+				if not jumped:
+					ring_on_p2 = (st.at as Vector2).distance_to(p2.position) < 30.0
+					give(p2, 2)
+					p2.stun_left = 0.0
+					p2.position = centre + Vector2(260, 0)
+					jumped = true
+		if shop.strikes.is_empty():
+			break
+	stunned_by_last = p2.stun_left > LobangShop.STRIKE_FINAL_STUN - 0.6 and p2.inventory.is_empty()
+	Engine.time_scale = 1.0
+	check(landed[0] == LobangShop.STRIKES, "%d beams come down (%d counted)" % [LobangShop.STRIKES, landed[0]])
+	check(ring_on_p2, "the rings follow P2")
+	check(lock_held, "a locked ring stays where it locked (P2 can run out from under it)")
+	check(stunned_by_last, "the last beam follows P2 even when they jump away: every part drops, stunned %.1f s" % p2.stun_left)
 
 	# ---- Falling in a pit loses the gear.
 	await fresh(LobangCharacters.Kind.AGILE, LobangCharacters.Kind.BALANCED)

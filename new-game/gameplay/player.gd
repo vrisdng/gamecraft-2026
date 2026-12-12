@@ -154,8 +154,13 @@ var bot_move := Vector2.ZERO
 ## homing missile hit them, they limp at hurt_speed. hit_stun_bonus / drop_all: the POWER CORE (every hit stuns at
 ## least this long and knocks every part loose). bang_override: while set, pressing BANG calls it instead of charging
 ## (the mech's claw). absorb: while set, try_block() asks it first (the mech takes hits on its armour).
+## hop_left / hop_velocity / hop_time: a jetpack hop under way (the shop sets them; the player moves at hop_velocity
+## instead of walking until hop_left runs out, flying over lava).
 var hold := false
 var flying := false
+var hop_left := 0.0
+var hop_time := 0.0
+var hop_velocity := Vector2.ZERO
 var speed_scale := 1.0
 var reverse_left := 0.0
 var hurt_left := 0.0
@@ -298,6 +303,7 @@ func reset_at(spawn_position: Vector2) -> void:
 	_charge_held = false
 	_was_perfect = false
 	hold = false
+	hop_left = 0.0
 	flying = false
 	reverse_left = 0.0
 	hurt_left = 0.0
@@ -503,6 +509,9 @@ func step(delta: float) -> void:
 			lunge_left = 0.0
 		else:
 			velocity += lunge_velocity * share
+	elif hop_left > 0.0:
+		hop_left = maxf(0.0, hop_left - delta)
+		velocity += hop_velocity
 	elif stun_left == 0.0:
 		velocity += movement * speed
 	move_and_slide()

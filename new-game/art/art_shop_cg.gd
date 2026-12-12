@@ -5,16 +5,23 @@ extends Node
 ## the opening film. The match stands still while one plays (gameplay/shop.gd keeps the time: cg.t from 0 to
 ## cg.total); first the black bars slide in over the game for LobangShop.CG_BARS, then the film, then the bars
 ## slide away again. ArtUI calls draw() over the play screen.
+## Each close-up has a sheet per victim and caster team (user 12-12: the CG has to show the real opponent):
+## art/shop/cg_<name>_<victim>_<caster team>.png, victim zip / puff / robot, team blue / orange (the orbital one has a
+## single robot sheet: the robot isn't team coloured). The .gd (timing) is shared.
 
 const DATA := {"mech": preload("res://art/shop/cg_mech.gd"), "remote": preload("res://art/shop/cg_remote.gd"),
 	"orbital": preload("res://art/shop/cg_orbital.gd")}
 const SHEET := "res://art/shop/cg_%s.png"
+const VICTIM := {LobangCharacters.Kind.AGILE: "zip", LobangCharacters.Kind.BALANCED: "puff", LobangCharacters.Kind.HEAVY: "robot"}
+## Which close-up each crew's 3-part item plays.
+const OF_KIND := {LobangCharacters.Kind.BALANCED: "mech", LobangCharacters.Kind.AGILE: "remote", LobangCharacters.Kind.HEAVY: "orbital"}
 const SND := "res://art/snd/"
 ## The letterbox in the film frames is 12 of 180 rows: the bars over the game slide in to the same height.
 const BAR := 24.0
 
 var ui: CanvasLayer
 var _tex := {}
+var _key := ""
 var _starts := {}
 var _length := {}
 var _shown := -1
@@ -47,18 +54,41 @@ func setup(art_ui: CanvasLayer) -> void:
 	shop.cg_started.connect(_on_started)
 
 
-## Load the three sheets now (a SHOP match is starting), so the first close-up doesn't stop to load.
+## Load the sheets this match can play now (a SHOP match is starting), so the first close-up doesn't stop to load:
+## each player's crew item with the other player as the victim.
 func warm() -> void:
-	for name in DATA:
-		if not _tex.has(name):
-			_tex[name] = load(SHEET % name)
+	var players: Array = ui.m.players
+	for i in players.size():
+		var owner: LobangPlayer = players[i]
+		var key := sheet_key(OF_KIND[owner.kind], owner, players[1 - i])
+		if not _tex.has(key):
+			_tex[key] = load(SHEET % key)
+
+
+## The sheet for close-up `name` cast by `owner` on `victim`: the most specific one there is.
+func sheet_key(name: String, owner: LobangPlayer, victim: LobangPlayer) -> String:
+	var keys: Array[String] = []
+	if owner != null and victim != null:
+		var v: String = VICTIM[victim.kind]
+		keys.append("%s_%s_%s" % [name, v, "blue" if owner.player_number == 1 else "orange"])
+		keys.append("%s_%s" % [name, v])
+	keys.append(name)
+	for key in keys:
+		if ResourceLoader.exists(SHEET % key):
+			return key
+	return name
 
 
 func _on_started(cg: Dictionary) -> void:
 	_cg_id += 1
 	_shown = -1
-	if not _tex.has(cg.name):
-		_tex[cg.name] = load(SHEET % cg.name)
+	var owner: LobangPlayer = cg.get("owner")
+	var victim: LobangPlayer = cg.get("victim")
+	if victim == null and owner != null:
+		victim = ui.m.players[2 - owner.player_number]
+	_key = sheet_key(cg.name, owner, victim)
+	if not _tex.has(_key):
+		_tex[_key] = load(SHEET % _key)
 	_sound("perfect_go", 0.8, -8.0)
 
 
@@ -99,7 +129,7 @@ func draw() -> void:
 			_sound("bang_l", 0.9 + 0.1 * (at % 3), -5.0)
 		_shown = at
 	ui._r(0, 0, 640, 360, Color("#05080c"))
-	var tex: Texture2D = _tex.get(name)
+	var tex: Texture2D = _tex.get(_key)
 	if tex != null:
 		var data = DATA[name]
 		var src := Rect2((at % data.COLS) * data.W, (at / data.COLS) * data.H, data.W, data.H)

@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://ukg8s0joak36"
-path="res://.godot/imported/cg_mech.png-67f78d5bb8055c75b6fc22d6e99c75f6.ctex"
+uid="uid://c170g6mmkkgpu"
+path="res://.godot/imported/cg_orbital_puff_orange.png-7ae3f3464ca3bb93536072499c2dcca4.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://art/shop/cg_mech.png"
-dest_files=["res://.godot/imported/cg_mech.png-67f78d5bb8055c75b6fc22d6e99c75f6.ctex"]
+source_file="res://art/shop/cg_orbital_puff_orange.png"
+dest_files=["res://.godot/imported/cg_orbital_puff_orange.png-7ae3f3464ca3bb93536072499c2dcca4.ctex"]
 
 [params]
 

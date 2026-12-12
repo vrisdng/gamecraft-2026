@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://chnnfm8usvd7n"
-path="res://.godot/imported/cg_remote.png-8e9e5e2e4cba0c70da6411cff4e87bab.ctex"
+uid="uid://bnbf8b7on12yn"
+path="res://.godot/imported/cg_remote_robot_blue.png-1fe1da02ff6c10989a81a4ccdbbe2ee5.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://art/shop/cg_remote.png"
-dest_files=["res://.godot/imported/cg_remote.png-8e9e5e2e4cba0c70da6411cff4e87bab.ctex"]
+source_file="res://art/shop/cg_remote_robot_blue.png"
+dest_files=["res://.godot/imported/cg_remote_robot_blue.png-1fe1da02ff6c10989a81a4ccdbbe2ee5.ctex"]
 
 [params]
 

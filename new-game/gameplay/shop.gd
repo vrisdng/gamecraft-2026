@@ -10,7 +10,8 @@ extends Node2D
 ##
 ## PUFF (BALANCED): HOMING MISSILE (1): two shots, MISSILE_GAP apart; flies at the other player, who can knock it out
 ##   of the air with a BANG while it is inside the ring round them; a hit throws them, every part drops and they limp
-##   for HURT_TIME. JETPACK (2): carries you over lava pits (JET_USES crossings or JET_TIME seconds); lost if you fall.
+##   for HURT_TIME. JETPACK (2): the item key hops you JET_HOP px the way you are going (or facing), over lava;
+##   JET_USES hops, a hop that would end over lava carries on to the far side; lost if you fall.
 ##   EXO MECH (3): you ride a slow mech; BANG throws the claw (a wide strip, about the robot's BANG): it grabs the other
 ##   player, the close-up plays, they go round the planet and land face down next to you, stunned MECH_DAZE. Hits in
 ##   front dent the armour (MECH_HP; full BANG 2, PERFECT 3, medium 1), a hit in the back or an orbital strike wrecks
@@ -20,9 +21,11 @@ extends Node2D
 ##   nothing can be delivered there and its owner bounces off. REMOTE (3): a signal flies at the other player; when it
 ##   lands the close-up plays, then every part they carry drops and their controls are reversed for REVERSE_TIME.
 ## ROBOT (HEAVY): BOMB (1): thrown ahead, goes off BOMB_FUSE after it lands, like a barrel. MAGNET (2, one go): pulls
-##   every loose part in MAGNET_REACH to you and one off the other player's back if they are close. ORBITAL STRIKE (3):
-##   the close-up plays, then STRIKES beams of light come down round the map one after another (a red ring a second
-##   before each); anyone under one is thrown and drops everything, the robot too.
+##   every loose part in MAGNET_REACH to you and one off the other player's back if they are close; pulled parts fly
+##   over lava. ORBITAL STRIKE (3): the close-up plays, then STRIKES beams come down one after another, each on the
+##   other player: its red ring follows them and locks STRIKE_LOCK before the beam, so someone who keeps running can
+##   just get out from under it; the last one follows them to the end and always lands (bigger, everything drops,
+##   STRIKE_FINAL_STUN). Anyone under a beam is thrown and drops everything, the robot too.
 ##
 ## The match calls setup(), reset(), step() (not during a struggle or a close-up), on_item_key(), takes_input(),
 ## on_bang() (every BANG that goes off), on_fell(), domed(); while cg_on() it calls step_cg() instead of playing.
@@ -58,7 +61,7 @@ const GEAR := {
 const NAMES := {"missile": "HOMING MISSILE", "jetpack": "JETPACK", "mech": "EXO MECH", "core": "POWER CORE",
 	"dome": "ENERGY DOME", "remote": "REMOTE", "bomb": "BOMB", "magnet": "MAGNET", "orbital": "ORBITAL STRIKE"}
 ## Gear that the item key fires off (the rest works by itself while it lasts).
-const ACTIVE := ["missile", "mech", "dome", "remote", "bomb", "magnet", "orbital"]
+const ACTIVE := ["missile", "jetpack", "mech", "dome", "remote", "bomb", "magnet", "orbital"]
 const CAST := [1.5, 2.4, 3.6]
 const PART_RETURN := 5.0
 ## Close-ups (baked from the opening-film thread's storyboards, art/shop/cg_*.gd): their length in seconds, plus
@@ -75,8 +78,11 @@ const MISSILE_RING := 44.0
 const MISSILE_KNOCK := 520.0
 const MISSILE_STUN := 0.6
 const HURT_TIME := 10.0
-const JET_TIME := 8.0
 const JET_USES := 3
+const JET_HOP := 170.0
+const JET_HOP_TIME := 0.5
+## A hop that would come down over lava goes on (at the same speed) for up to this long to reach the far side.
+const JET_HOP_EXTRA := 0.5
 const MECH_HP := 6
 const MECH_SPEED := 0.7
 const CLAW_REACH := 170.0
@@ -94,7 +100,8 @@ const DOME_PUSH := 380.0
 const REMOTE_SPEED := 420.0
 const REMOTE_LIFE := 3.0
 const REVERSE_TIME := 2.0
-const BOMB_THROW := 130.0
+## Further than the blast reaches, so a robot that stands still after the throw is safe.
+const BOMB_THROW := 190.0
 const BOMB_FLIGHT := 0.45
 const BOMB_FUSE := 1.0
 const BOMB_RADIUS := 136.0
@@ -102,12 +109,16 @@ const MAGNET_REACH := 230.0
 const MAGNET_STEAL := 200.0
 const MAGNET_TIME := 1.6
 const MAGNET_PULL := 460.0
-const STRIKES := 11
-const STRIKE_GAP := 0.65
+const STRIKES := 12
+const STRIKE_GAP := 0.85
 const STRIKE_WARN := 1.0
+## The ring stops following the other player this long before the beam lands (they can run out from under it).
+const STRIKE_LOCK := 0.6
 const STRIKE_RADIUS := 70.0
 const STRIKE_KNOCK := 480.0
 const STRIKE_STUN := 0.6
+const STRIKE_FINAL_RADIUS := 90.0
+const STRIKE_FINAL_STUN := 2.0
 
 var m: Node2D
 var active := false
@@ -362,21 +373,18 @@ func _step_player(i: int, delta: float) -> void:
 		"missile":
 			st.cool = maxf(0.0, st.cool - delta)
 		"jetpack":
-			# Each pit you go over uses a crossing; the time or the last crossing running out over a pit still carries
-			# you to its far side. Walking into a pit with nothing left is a fall like any other.
-			st.left = maxf(0.0, st.left - delta)
-			var over: bool = m.arena.pit_at(player.position)
-			if over and not st.over:
-				st.crossing = st.uses > 0 and st.left > 0.0
-				if st.crossing:
-					st.uses -= 1
-			st.over = over
-			if not over:
-				st.crossing = false
-			var ready: bool = st.left > 0.0 and st.uses > 0
-			player.flying = ready or (over and st.crossing)
-			if not ready and not over:
-				_lose_gear(player)
+			# A hop that would come down over lava carries on (up to JET_HOP_EXTRA more) until it is over floor. The
+			# player steps before the shop, so look one frame ahead.
+			if player.hop_left > 0.0 and player.hop_left <= delta * 1.5 and st.left < JET_HOP_EXTRA:
+				if m.arena.pit_at(player.position + player.hop_velocity * player.hop_left):
+					var more := minf(delta, JET_HOP_EXTRA - float(st.left))
+					player.hop_left += more
+					st.left += more
+			player.flying = player.hop_left > 0.0
+			if player.hop_left <= 0.0:
+				st.left = 0.0
+				if st.uses <= 0:
+					_lose_gear(player)
 		"core":
 			st.left = maxf(0.0, st.left - delta)
 			if st.left <= 0.0:
@@ -408,10 +416,8 @@ func _finish_cast(player: LobangPlayer, tier: int) -> void:
 			st.ammo = MISSILE_SHOTS
 			st.cool = 0.0
 		"jetpack":
-			st.left = JET_TIME
 			st.uses = JET_USES
-			st.over = false
-			player.flying = true
+			st.left = 0.0
 		"mech":
 			st.hp = MECH_HP
 			player.speed_scale = MECH_SPEED
@@ -438,6 +444,7 @@ func _restore(player: LobangPlayer) -> void:
 	player.drop_all = false
 	player.flying = false
 	player.hold = false
+	player.hop_left = 0.0
 
 
 func _lose_gear(player: LobangPlayer) -> void:
@@ -473,6 +480,24 @@ func use_gear(player: LobangPlayer) -> void:
 		gear_denied.emit(player)
 		return
 	match gear:
+		"jetpack":
+			if player.hop_left > 0.0 or st.uses <= 0:
+				st.deny_t = clock
+				gear_denied.emit(player)
+				return
+			var dir: Vector2 = player.bot_move if player.is_bot else player.keyboard_move()
+			if player.reverse_left > 0.0:
+				dir = -dir
+			if dir.length() < 0.2:
+				dir = player.facing if player.facing != Vector2.ZERO else Vector2.RIGHT
+			dir = dir.normalized()
+			player.facing = dir
+			player.hop_time = JET_HOP_TIME
+			player.hop_left = JET_HOP_TIME
+			player.hop_velocity = dir * JET_HOP / JET_HOP_TIME
+			player.flying = true
+			st.uses -= 1
+			st.left = 0.0  # the extra time used to reach the far side of a pit
 		"missile":
 			if st.cool > 0.0:
 				st.deny_t = clock
@@ -610,10 +635,20 @@ func _step_bombs(delta: float) -> void:
 			bomb.landed = true
 		if bomb.t >= BOMB_FLIGHT + BOMB_FUSE:
 			bombs.erase(bomb)
+			var before: Array[float] = []
+			for player: LobangPlayer in m.players:
+				before.append(player.stun_left)
 			m._breaker = bomb.owner
 			m._environment_blast(bomb.to, BOMB_RADIUS)
 			m._breaker = null
 			bomb_blew.emit(bomb.to)
+			# Whoever it threw gets the PERFECT-style hit camera (user 12-12: "zoom in, the impact").
+			var owner_i := _i(bomb.owner)
+			for k in [1 - owner_i, owner_i]:
+				var victim: LobangPlayer = m.players[k]
+				if victim.stun_left > before[k] + 0.01:
+					m.player_hit.emit(bomb.owner, victim, 1.0, true, true)
+					break
 
 
 func bomb_pos(bomb: Dictionary) -> Vector2:
@@ -633,6 +668,8 @@ func _magnet_step(player: LobangPlayer, delta: float) -> void:
 			continue
 		loot.lock_player(_i(player), 0.0)
 		loot.velocity = loot.velocity.move_toward(loot.position.direction_to(player.position) * MAGNET_PULL, 2400.0 * delta)
+		loot.fly_to = player
+		loot.fly_left = 0.2
 
 
 func _steal(player: LobangPlayer, rival: LobangPlayer) -> void:
@@ -731,26 +768,20 @@ func _step_domes() -> void:
 
 ## t counts up to the moment the beam lands (0); its spot is picked STRIKE_WARN before, when the red ring appears.
 ## The close-up already showed the first beam coming down: it lands the moment the game is back.
+## The first ring shows up as the game comes back and its beam lands STRIKE_WARN later.
 func _start_strikes(owner: LobangPlayer) -> void:
 	for k in STRIKES:
-		var strike := {"at": Vector2.INF, "t": -STRIKE_GAP * k, "owner": owner}
+		var final := k == STRIKES - 1
+		var strike := {"at": Vector2.INF, "t": -STRIKE_WARN - STRIKE_GAP * k, "owner": owner, "final": final,
+			"radius": STRIKE_FINAL_RADIUS if final else STRIKE_RADIUS, "locked": false}
 		if strike.t >= -STRIKE_WARN:
 			strike.at = _strike_spot(owner)
 		strikes.append(strike)
 
 
+## Every ring goes on the other player (user 12-12: "the beams follow the opponent").
 func _strike_spot(owner: LobangPlayer) -> Vector2:
-	var rival: LobangPlayer = m.players[1 - _i(owner)]
-	var floor_rect: Rect2 = m.arena.floor_rect.grow(-STRIKE_RADIUS * 0.5)
-	var roll := randf()
-	var spot := Vector2(randf_range(floor_rect.position.x, floor_rect.end.x), randf_range(floor_rect.position.y, floor_rect.end.y))
-	if roll < 0.45:
-		spot = rival.position + Vector2.from_angle(randf() * TAU) * randf_range(0.0, 90.0)
-	elif roll < 0.6:
-		var loose: Array = m.resources.get_children().filter(func(l: LobangLoot) -> bool: return l.carrier == null and not l.is_queued_for_deletion())
-		if not loose.is_empty():
-			spot = (loose[randi() % loose.size()] as LobangLoot).position + Vector2.from_angle(randf() * TAU) * randf_range(0.0, 40.0)
-	return Vector2(clampf(spot.x, floor_rect.position.x, floor_rect.end.x), clampf(spot.y, floor_rect.position.y, floor_rect.end.y))
+	return m.players[1 - _i(owner)].position
 
 
 func _step_strikes(delta: float) -> void:
@@ -758,33 +789,47 @@ func _step_strikes(delta: float) -> void:
 		strike.t += delta
 		if (strike.at as Vector2) == Vector2.INF and strike.t >= -STRIKE_WARN:
 			strike.at = _strike_spot(strike.owner)
+		if (strike.at as Vector2) != Vector2.INF and strike.t < 0.0:
+			# The ring follows the other player (a little behind), then locks STRIKE_LOCK before the beam; the last
+			# one never locks.
+			if strike.final or strike.t < -STRIKE_LOCK:
+				var target: Vector2 = _strike_spot(strike.owner)
+				strike.at = target if strike.final and strike.t > -0.15 else (strike.at as Vector2).lerp(target, 1.0 - exp(-10.0 * delta))
+			else:
+				strike.locked = true
 		if not strike.has("done") and strike.t >= 0.0:
 			strike.done = true
-			_strike(strike.at, strike.owner)
+			if strike.final:
+				strike.at = _strike_spot(strike.owner)
+			_strike(strike.at, strike.owner, strike.final)
 		if strike.t >= 0.6:
 			strikes.erase(strike)
 
 
-func _strike(point: Vector2, owner: LobangPlayer) -> void:
-	var area: Dictionary = m._round(point, STRIKE_RADIUS)
-	m._visual_blast(point, STRIKE_RADIUS, Color("#ff5a4f"), "")
+## A beam lands. The last one (final) is bigger, ignores the shield and the home base, and stuns for longer.
+func _strike(point: Vector2, owner: LobangPlayer, final := false) -> void:
+	var radius := STRIKE_FINAL_RADIUS if final else STRIKE_RADIUS
+	var area: Dictionary = m._round(point, radius)
+	m._visual_blast(point, radius, Color("#ffcd53") if final else Color("#ff5a4f"), "")
 	m._launch_loose(area, 380.0)
 	for player: LobangPlayer in m.players:
-		if player.position.distance_to(point) > STRIKE_RADIUS + player.body_radius * 0.5:
+		if player.position.distance_to(point) > radius + player.body_radius * 0.5:
 			continue
-		if m.banks[_i(player)].contains_player(player):
+		if not final and m.banks[_i(player)].contains_player(player):
 			continue
 		if in_mech(player):
 			wreck(player)
 			continue
-		if player.try_block():
+		if not final and player.try_block():
 			continue
 		var dir := point.direction_to(player.position)
 		if dir == Vector2.ZERO:
 			dir = Vector2.from_angle(randf() * TAU)
-		player.receive_bang(dir * STRIKE_KNOCK, STRIKE_STUN, true)
+		player.receive_bang(dir * STRIKE_KNOCK, STRIKE_FINAL_STUN if final else STRIKE_STUN, true)
 		m._drop_inventory(player, Vector2.ZERO, false, 0, true, owner if player != owner else null)
 		m.player_hurt.emit(player, "strike")
+		if final and player != owner:
+			m.player_hit.emit(owner, player, 1.0, true, true)
 	for wall: LobangWall in m._walls_in_blast(area):
 		if wall.kind != LobangWall.Kind.SWING:
 			wall.shatter(point)
@@ -902,6 +947,14 @@ func _bot_think(i: int, delta: float) -> void:
 			start_cast(player, tier)
 		return
 	match st.gear:
+		"jetpack":
+			var mv: Vector2 = player.bot_move
+			if mv.length() > 0.3:
+				var ahead: Vector2 = player.position + mv.normalized() * 60.0
+				if m.arena.pit_at(ahead) and not m.arena.pit_at(player.position):
+					use_gear(player)
+				elif not player.inventory.is_empty() and randf() < 0.08:
+					use_gear(player)
 		"missile":
 			if st.cool <= 0.0 and m._clear_line(player.position, rival.position) or (st.cool <= 0.0 and randf() < 0.2):
 				use_gear(player)

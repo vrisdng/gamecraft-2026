@@ -46,7 +46,13 @@ func _init(art_skin: Node2D) -> void:
 	shop.missile_knocked.connect(func(mi: Dictionary) -> void:
 		_fx.append({"kind": "spark", "at": mi.pos, "t": skin._clock})
 		skin._play("clash", 1.3, -6.0))
-	shop.missile_hit.connect(func(_mi: Dictionary, _v: LobangPlayer) -> void: skin._play("bang_l", 1.1, -4.0))
+	shop.missile_hit.connect(func(_mi: Dictionary, v: LobangPlayer) -> void:
+		_fx.append({"kind": "explo", "at": v.position, "t": skin._clock, "size": 1.0, "seed": randi() % 97})
+		skin._play("bang_l", 1.1, -4.0))
+	shop.bomb_blew.connect(func(at: Vector2) -> void:
+		_fx.append({"kind": "explo", "at": at, "t": skin._clock, "size": 2.0, "seed": randi() % 97})
+		_fx.append({"kind": "scorch", "at": at, "t": skin._clock})
+		skin._play("bang_l", 0.75, -2.0))
 	shop.claw_thrown.connect(func(_p: LobangPlayer, _c: bool) -> void: skin._play("bang_s", 0.7, -8.0))
 	shop.mech_dented.connect(func(p: LobangPlayer, dmg: int) -> void:
 		_fx.append({"kind": "dent", "who": p, "dmg": dmg, "t": skin._clock})
@@ -63,6 +69,7 @@ func _init(art_skin: Node2D) -> void:
 		skin._play("perfect_in", 0.6, -8.0))
 	shop.strike_landed.connect(func(at: Vector2) -> void:
 		_fx.append({"kind": "beam", "at": at, "t": skin._clock})
+		_fx.append({"kind": "explo", "at": at, "t": skin._clock, "size": 1.3, "seed": randi() % 97})
 		skin._play("bang_l", 0.8, -5.0))
 	shop.dome_bounced.connect(func(_p: LobangPlayer) -> void: skin._play("shield_break", 1.6, -10.0))
 	shop.gear_used.connect(func(p: LobangPlayer, gear: String) -> void:
@@ -115,13 +122,23 @@ func _head(i: int) -> Vector2:
 	if st.has("over"):
 		return st.over
 	var player: LobangPlayer = m.players[i]
-	return _p(player.position) - Vector2(0, 24)
+	return _p(player.position) - Vector2(0, 24 + lift(player))
+
+
+## How high a jetpack hop has them off the ground (art px): an arc over the hop, the extra time over lava held high.
+func lift(player: LobangPlayer) -> float:
+	if player.hop_left <= 0.0 or player.hop_time <= 0.0:
+		return 0.0
+	var u := clampf(1.0 - player.hop_left / player.hop_time, 0.0, 1.0)
+	return roundf(JET_LIFT * sin(u * PI)) if player.hop_left < player.hop_time else JET_LIFT
+
+const JET_LIFT := 16.0
 
 
 func _feet(player: LobangPlayer) -> Vector2:
 	var kind: String = skin.SPRITE[player.kind]
 	var p := _p(player.position)
-	return Vector2(p.x, p.y + (26 - skin.CENTER_ROW[kind]))
+	return Vector2(p.x, p.y + (26 - skin.CENTER_ROW[kind]) - lift(player))
 
 
 # ================================================================ floor
@@ -137,19 +154,32 @@ func draw_floor(ci: CanvasItem) -> void:
 			var blink := shop.domes[b] > 2.0 or int(clock * 8.0) % 2 == 0
 			if blink:
 				_dash_rect(ci, r.grow(3), Color(CYAN, 0.8), int(clock * 12.0))
-	# Orbital strike warnings: a red ring that closes in, a cross in the middle.
+	# Orbital strike warnings: a red ring that closes in, a cross in the middle. It follows the other player, then
+	# locks (solid, brighter, a lock tick round it); the last one is gold, bigger and never locks.
 	for strike in shop.strikes:
 		if (strike.at as Vector2) == Vector2.INF or strike.t >= 0.0:
 			continue
 		var p := _p(strike.at)
 		var u := clampf(1.0 + strike.t / LobangShop.STRIKE_WARN, 0.0, 1.0)
-		var rr := LobangShop.STRIKE_RADIUS * 0.5
-		var col := RED if int(clock * 10.0) % 2 == 0 else RED_L
-		skin._ring(ci, p, rr, Color(col, 0.9))
+		var rr: float = float(strike.get("radius", LobangShop.STRIKE_RADIUS)) * 0.5
+		var final: bool = strike.get("final", false)
+		var locked: bool = strike.get("locked", false)
+		var blink := int(clock * (16.0 if locked or final else 10.0)) % 2 == 0
+		var col := (GOLD if blink else ORANGE) if final else (RED if blink else RED_L)
+		skin._ring(ci, p, rr, Color(col, 0.95 if locked or final else 0.7))
+		if locked or final:
+			skin._ring(ci, p, rr - 1.0, Color(col, 0.95))
 		skin._ring(ci, p, rr * (1.0 - 0.7 * u) + 1.0, Color(col, 0.6), 0.0, TAU, 3)
-		skin._ellipse(ci, p.x, p.y, rr, rr * 0.9, Color(RED, 0.12 + 0.12 * u))
+		skin._ellipse(ci, p.x, p.y, rr, rr * 0.9, Color(col, 0.10 + (0.2 if locked else 0.12) * u))
 		_r(ci, p.x - 3, p.y, 7, 1, col)
 		_r(ci, p.x, p.y - 3, 1, 7, col)
+		if locked:
+			for k in 4:
+				var a := k * PI / 2.0 + PI / 4.0
+				var q := p + Vector2(cos(a), sin(a)) * (rr + 3.0)
+				_r(ci, q.x - 1, q.y - 1, 3, 3, col)
+		if final:
+			skin._text57(ci, "LOCKED ON", p.x - 22, p.y - rr - 10, col)
 	# A bomb about to go: its blast ring on the floor.
 	for bomb in shop.bombs:
 		if bomb.landed:
@@ -158,11 +188,12 @@ func draw_floor(ci: CanvasItem) -> void:
 			skin._ring(ci, p, LobangShop.BOMB_RADIUS * 0.5, Color(RED, 0.25 + 0.5 * fuse), 0.0, TAU, 4)
 	# Scorch where a beam came down; the hole a mech's victim was dropped into.
 	for fx in _fx:
-		if fx.kind == "beam":
+		if fx.kind == "beam" or fx.kind == "scorch":
 			var age: float = clock - fx.t
 			if age < 5.0:
 				var p := _p(fx.at)
-				skin._ellipse(ci, p.x, p.y, 14.0, 8.0, Color(0.05, 0.03, 0.04, 0.5 * (1.0 - age / 5.0)))
+				var big := 2.0 if fx.kind == "scorch" else 1.0
+				skin._ellipse(ci, p.x, p.y, 14.0 * big, 8.0 * big, Color(0.05, 0.03, 0.04, 0.5 * (1.0 - age / 5.0)))
 	for i in 2:
 		var st: Dictionary = shop.ps[i]
 		if st.face_down > 0.0:
@@ -317,7 +348,7 @@ func draws_player(ci: CanvasItem, i: int) -> bool:
 	var walking := player.velocity.length() > 10.0
 	var step := int(clock * 6.0) % 2 if walking else 0
 	# Claw arm (far side): out along the facing while the claw flies.
-	var claw_age: float = clock - st.claw_t
+	var claw_age: float = shop.clock - float(st.claw_t)  # shop time, not the skin clock
 	var reach := 0.0
 	if claw_age < LobangShop.CLAW_SHOW:
 		var u := claw_age / LobangShop.CLAW_SHOW
@@ -464,7 +495,7 @@ func _draw_menu(ci: CanvasItem, i: int) -> void:
 				var cx := x + w - 8.0 - (cost - 1 - c) * 6.0
 				_box(ci, cx, ry + 2, cx + 4, ry + 6, (GOLD if not sel else Color("#fff0b0")) if can else STEEL_DD)
 	skin._text57(ci, hint, x + 4, y + h - 10, Color("#93a4b8"))
-	if not can_afford(player, st.sel) and int(clock_ms() / 120) % 2 == 0 and skin._clock - st.deny_t < 0.6:
+	if not can_afford(player, st.sel) and int(clock_ms() / 120) % 2 == 0 and shop.clock - float(st.deny_t) < 0.6:
 		skin._text57(ci, "NOT ENOUGH PARTS", x + 4, y + h + 3, RED_L)
 
 
@@ -642,21 +673,25 @@ func _draw_gear(ci: CanvasItem, i: int) -> void:
 				skin._line(ci, c + Vector2(-3, 3), c + Vector2(3, -3), RED)
 				skin._ring(ci, c, 7.0, Color(WHITE, 0.8), -PI / 2.0, TAU * hot)
 		"jetpack":
+			# Two tanks on the back; while hopping, long flames and a shadow left on the ground. Pips: hops left.
 			var y := f.y
-			var over: bool = player.flying and m.arena.pit_at(player.position)
+			var hopping := player.hop_left > 0.0
 			for k in [0.0, 3.0]:
 				_sb(ci, f.x, -s, 10 - k, y - 17, 8 - k, y - 10, STEEL)
 				_px(ci, f.x - s * (9 - k), y - 16, RED)
-				if over or player.velocity.length() > 10.0:
-					var nlen := 2 + int(clock / 0.08) % 3 + (4 if over else 0)
+				if hopping or player.velocity.length() > 10.0:
+					var nlen := 2 + int(clock / 0.06) % 3 + (6 if hopping else 0)
 					_r(ci, f.x - s * (9 - k), y - 9, 1, nlen, GOLD)
-					_px(ci, f.x - s * (9 - k), y - 9 + nlen, ORANGE)
-			if over:
-				skin._ellipse(ci, f.x, f.y + 8, 7.0, 2.0, Color(0, 0, 0, 0.3))
-			var left := clampf(st.left / LobangShop.JET_TIME, 0.0, 1.0)
+					_r(ci, f.x - s * (9 - k), y - 9 + nlen, 1, 2 if hopping else 1, ORANGE)
+			if hopping:
+				var g := _feet(player).y + lift(player)
+				var sh := 7.0 - lift(player) * 0.2
+				skin._ellipse(ci, f.x, g, sh, 2.0, Color(0, 0, 0, 0.35))
+				for k in 3:
+					var py := g - 1.0 - fmod(clock * 30.0 + k * 3.0, 8.0)
+					skin._ellipse(ci, f.x - s * (6 + k * 2), py, 2.0, 1.2, Color(0.75, 0.72, 0.8, 0.35))
 			for k in LobangShop.JET_USES:
 				_box(ci, f.x - 8 + k * 6, f.y + 4, f.x - 5 + k * 6, f.y + 6, GOLD if k < int(st.uses) else STEEL_DD)
-			_r(ci, f.x - 8, f.y + 8, roundf(17 * left), 1, CYAN)
 		"core":
 			# A crackling cyan aura and a countdown under the feet.
 			var left := clampf(st.left / LobangShop.CORE_TIME, 0.0, 1.0)
@@ -806,11 +841,13 @@ func _draw_orbital(ci: CanvasItem) -> void:
 			continue
 		var p := _p(strike.at)
 		var u: float = strike.t / 0.6
-		var w := lerpf(9.0, 0.0, u)
+		var final: bool = strike.get("final", false)
+		var w := lerpf(14.0 if final else 9.0, 0.0, u)
 		var top := view.position.y + 8.0
-		_r(ci, p.x - w, top, w * 2 + 1, p.y - top, Color(RED_L, 0.55 * (1.0 - u)))
+		var rr: float = float(strike.get("radius", LobangShop.STRIKE_RADIUS)) * 0.5
+		_r(ci, p.x - w, top, w * 2 + 1, p.y - top, Color(GOLD if final else RED_L, 0.55 * (1.0 - u)))
 		_r(ci, p.x - w * 0.4, top, w * 0.8 + 1, p.y - top, Color(WHITE, 0.9 * (1.0 - u)))
-		skin._ellipse(ci, p.x, p.y, LobangShop.STRIKE_RADIUS * 0.5 * (0.6 + u), LobangShop.STRIKE_RADIUS * 0.4 * (0.6 + u), Color(1.0, 0.8, 0.6, 0.5 * (1.0 - u)))
+		skin._ellipse(ci, p.x, p.y, rr * (0.6 + u), rr * 0.8 * (0.6 + u), Color(1.0, 0.8, 0.6, 0.5 * (1.0 - u)))
 
 
 func _draw_fx(ci: CanvasItem) -> void:
@@ -818,6 +855,9 @@ func _draw_fx(ci: CanvasItem) -> void:
 	for fx in _fx:
 		var age: float = clock - fx.t
 		match fx.kind:
+			"explo":
+				if age < 1.4:
+					_draw_explo(ci, fx, age)
 			"got":
 				if age < 1.4:
 					var who: LobangPlayer = fx.who
@@ -863,3 +903,94 @@ func _draw_fx(ci: CanvasItem) -> void:
 						var rr := fmod(LobangShop.MAGNET_REACH * 0.5 * (1.0 - age * 1.5 - k * 0.3), LobangShop.MAGNET_REACH * 0.5)
 						if rr > 4.0:
 							skin._ring(ci, p, rr, Color(RED_L, 0.35), 0.0, TAU, 4)
+
+
+
+# ================================================================ explosion
+
+const FIRE := [Color("#5a1410"), Color("#e8541e"), Color("#ff9759"), Color("#ffcd53"), Color("#f5f8ff")]
+const SMOKE := [Color8(40, 34, 52), Color8(70, 64, 86), Color8(104, 98, 122)]
+const FIRE_K := Color("#1a0d10")
+
+
+## A missile hit, a bomb or a beam going off (the missile-hit mockup's explosion, dave_study/tools/missile_hit.py):
+## a white flash, a fireball that blooms for 0.16 s, breaks into smoke that rises and thins, bits thrown out, and a
+## shock ring along the ground. size scales it (missile 1, beam 1.3, bomb 2). It runs on the skin clock, so it blooms
+## in slow motion under the hit camera.
+func _draw_explo(ci: CanvasItem, fx: Dictionary, g: float) -> void:
+	var sc: float = fx.size
+	var p := _p(fx.at)
+	var bx := p.x
+	var by := p.y - 8.0 * sc
+	var gy := p.y + 3.0
+	var seed: int = fx.seed
+	if g < 0.035:
+		skin._ellipse(ci, bx, by, 11.0 * sc, 10.0 * sc, Color(WHITE, 0.7))
+	if g < 0.5:
+		var wv := (8.0 + g * 150.0) * sc * 0.7
+		var rc := WHITE if g < 0.16 else STEEL
+		var n := int(wv * 3.0) + 16
+		for k in n:
+			var a := TAU * k / n
+			_px(ci, bx + cos(a) * wv, gy + sin(a) * wv * 0.3, Color(rc, 1.0 - g / 0.5))
+	if g < 0.16:
+		var k := g / 0.16
+		_fireball(ci, bx, by - k * 5.0 * sc, (6.0 + 14.0 * (1.0 - pow(1.0 - k, 3.0))) * sc, seed + int(k * 3.0), 5 if k < 0.7 else 4)
+	elif g < 0.4:
+		var k := (g - 0.16) / 0.24
+		var puffs := [[-9, -6, 9], [7, -10, 10], [0, -20, 8], [-12, -22, 5], [12, -26, 5]]
+		for i in puffs.size():
+			var q: Array = puffs[i]
+			var rr: float = q[2] * (1.0 - 0.5 * k) * sc
+			_smoke(ci, bx + q[0] * sc * (1.0 + k * 0.3), by + (q[1] - k * (10 + i * 3)) * sc, rr, 0 if i < 2 else 1)
+		_fireball(ci, bx, by - (8.0 + k * 6.0) * sc, (10.0 * (1.0 - k) + 2.0) * sc, seed + 7, 4)
+	else:
+		var k := clampf((g - 0.4) / 0.9, 0.0, 1.0)
+		var puffs := [[-10, -16, 6], [8, -22, 7], [0, -34, 5], [-13, -38, 3], [13, -44, 3]]
+		for i in puffs.size():
+			var q: Array = puffs[i]
+			var rr: float = q[2] * (1.0 - k) * sc
+			if rr >= 1.0:
+				_smoke(ci, bx + q[0] * 1.3 * sc, by + (q[1] - k * (14 + i * 4)) * sc, rr, 1 if i < 3 else 2)
+	if g < 0.7:
+		_sparks(ci, bx, by, clampf(g / 0.6, 0.0, 1.0), seed + 4, 12 + int(sc * 4.0), 46.0 * sc)
+
+
+func _fireball(ci: CanvasItem, x: float, y: float, r: float, seed: int, layers: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed
+	var lobes: Array = []
+	for k in 7:
+		lobes.append([rng.randf_range(-0.4, 0.4) * r, rng.randf_range(-0.4, 0.4) * r, rng.randf_range(0.5, 0.75) * r])
+	lobes.append([0.0, 0.0, r * 0.8])
+	for q in lobes:
+		skin._ellipse(ci, x + q[0], y + q[1], q[2] + 1.0, q[2] + 1.0, FIRE_K)
+	var steps := [1.0, 0.84, 0.64, 0.42, 0.22]
+	for layer in mini(layers, 5):
+		for q in lobes:
+			var rr: float = q[2] * steps[layer]
+			if rr >= 0.8:
+				skin._ellipse(ci, x + q[0], y + q[1], rr, rr, FIRE[layer])
+
+
+func _smoke(ci: CanvasItem, x: float, y: float, r: float, shade: int) -> void:
+	skin._ellipse(ci, x, y, r, r, SMOKE[shade])
+	if r >= 2.0:
+		skin._ellipse(ci, x - 0.5, y - 1.0, r - 1.5, r - 1.0, SMOKE[mini(2, shade + 1)])
+
+
+## Bits thrown out of the blast, k = 0..1: they fly out, then drop.
+func _sparks(ci: CanvasItem, x: float, y: float, k: float, seed: int, n: int, far: float) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed
+	var cols := [GOLD, WHITE, FIRE[2], FIRE[1]]
+	for i in n:
+		var a := rng.randf_range(-PI, 0.25)
+		var sp := rng.randf_range(0.5, 1.0) * far
+		var c: Color = cols[rng.randi() % cols.size()]
+		var px := x + cos(a) * sp * k
+		var py := y + sin(a) * sp * k + 26.0 * k * k
+		if i % 3 == 0:
+			_r(ci, roundf(px), roundf(py), 2, 2, FIRE_K if i % 2 else SMOKE[1])
+		else:
+			skin._line(ci, Vector2(px, py).round(), Vector2(px - cos(a) * 3.0, py - sin(a) * 3.0).round(), c)

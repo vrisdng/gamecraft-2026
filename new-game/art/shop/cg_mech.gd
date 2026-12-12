@@ -1,5 +1,5 @@
 ## Baked from the mech close-up storyboard GIF (opening-film thread, lobang/dave_study). Frames are W x H
-## cells, COLS a row, on art/shop/cg_mech.png. MS = how long each frame stays (ms). FLASH = frames that flash.
+## cells, COLS a row, on art/shop/cg_mech_<victim>_<caster team>.png. MS = how long each frame stays (ms). FLASH = frames that flash.
 const W := 280
 const H := 180
 const COLS := 10

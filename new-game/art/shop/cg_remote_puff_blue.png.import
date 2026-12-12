@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://djc7636xwg1ce"
-path="res://.godot/imported/cg_orbital.png-5565502be6245ff7a181f37f256be30e.ctex"
+uid="uid://fpwbshfmlr46"
+path="res://.godot/imported/cg_remote_puff_blue.png-6b4168c0023ad125815e441ed5b3af07.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://art/shop/cg_orbital.png"
-dest_files=["res://.godot/imported/cg_orbital.png-5565502be6245ff7a181f37f256be30e.ctex"]
+source_file="res://art/shop/cg_remote_puff_blue.png"
+dest_files=["res://.godot/imported/cg_remote_puff_blue.png-6b4168c0023ad125815e441ed5b3af07.ctex"]
 
 [params]
 
