@@ -53,7 +53,7 @@ const TIPS := [
 ]
 const INTENTS := {"GET GOLD": "PARTS", "MORE GOLD": "MORE PARTS", "HOME": "CARRY HOME", "WAIT": "WAITING", "GET ITEM": "AN ITEM", "BREAK CRATE": "A CARGO POD", "IDLE": "THINKING"}
 
-enum Screen { MAIN, LOBBY, ONLINE, PLAY, PAUSE, RESULTS, SETTINGS, HOWTO }
+enum Screen { MAIN, LOBBY, ONLINE, PLAY, PAUSE, RESULTS, SETTINGS, HOWTO, INTRO }
 
 var m: Node2D
 var skin: Node2D
@@ -108,7 +108,14 @@ var _back_to := Screen.MAIN
 var _page := 0
 ## The training ground (art/art_tutorial.gd), reached from the main menu.
 var tut: Node
-var _cfg := {"music": 0.6, "sfx": 0.8, "full": false, "shake": 0, "cards": true}
+## The opening film (art/art_intro.gd): plays when the game opens, REPLAY INTRO on the main menu plays it again.
+var film: Node
+## What follows the film when the game opens (user 12-12: "the tutorial follows the opening film"): "first" = the
+## tutorial the first time the game is opened on this machine and the main menu from then on, "always" = the
+## tutorial every time, "never" = always the main menu. A replay from the menu always returns to the menu.
+const INTRO_THEN_TUTORIAL := "first"
+var _intro_at_launch := false
+var _cfg := {"music": 0.6, "sfx": 0.8, "full": false, "shake": 0, "cards": true, "tut_seen": false}
 
 
 func setup(game: Node2D) -> void:
@@ -152,6 +159,11 @@ func setup(game: Node2D) -> void:
 	tut.name = "Tutorial"
 	add_child(tut)
 	tut.setup(self)
+	film = preload("res://art/art_intro.gd").new()
+	film.name = "Intro"
+	add_child(film)
+	film.setup(self)
+	film.finished.connect(_on_intro_finished)
 	screen = Screen.MAIN
 
 
@@ -172,7 +184,10 @@ func _process(delta: float) -> void:
 	var old_button = online.menu.get("online_button") if online.menu != null else null
 	if old_button != null and online.socket == null and old_button.visible:
 		old_button.visible = false
+	film.fade(delta / maxf(0.01, Engine.time_scale))
 	match screen:
+		Screen.INTRO:
+			film.frame(delta / maxf(0.01, Engine.time_scale))
 		Screen.LOBBY:
 			_step_countdown(delta)
 		Screen.ONLINE:
@@ -286,6 +301,13 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F11:
 		_set_full(DisplayServer.window_get_mode() != DisplayServer.WINDOW_MODE_FULLSCREEN)
 		_handled()
+		return
+	if screen == Screen.INTRO:
+		# The film takes every key and click: any of them skips it.
+		if event is InputEventKey or event is InputEventMouseButton:
+			_handled()
+			if event.pressed and not event.is_echo():
+				film.skip()
 		return
 	if screen == Screen.PLAY:
 		_input_play(event)
@@ -428,7 +450,8 @@ func _click(id: String) -> void:
 	match screen:
 		Screen.MAIN:
 			match id:
-				"tutorial": tut.start()
+				"tutorial": _start_tutorial()
+				"intro": play_intro()
 				"local": _enter_lobby([false, false], "local")
 				"bot": _enter_lobby([false, true], "bot")
 				"botbot": _enter_lobby([true, true], "botbot")
@@ -492,6 +515,30 @@ func _click(id: String) -> void:
 			match id:
 				"back": _go(_back_to)
 				"page": _page = (_page + 1) % _howto_pages()
+
+
+## The opening film. at_launch: the game has just been opened (art_main.gd), so what follows is INTRO_THEN_TUTORIAL's
+## business; from the menu it simply comes back to the menu.
+func play_intro(at_launch := false) -> void:
+	_intro_at_launch = at_launch
+	_go(Screen.INTRO)
+	film.play()
+
+
+func _on_intro_finished(_skipped: bool) -> void:
+	var to_tutorial: bool = _intro_at_launch and (INTRO_THEN_TUTORIAL == "always" or (INTRO_THEN_TUTORIAL == "first" and not _cfg.tut_seen))
+	_intro_at_launch = false
+	_go(Screen.MAIN)
+	if to_tutorial:
+		_start_tutorial()
+
+
+func _start_tutorial() -> void:
+	# Tests run headless with the player's own settings file: they must not use up the first-time tutorial.
+	if not _cfg.tut_seen and DisplayServer.get_name() != "headless":
+		_cfg.tut_seen = true
+		_save_settings()
+	tut.start()
 
 
 func _open_page(to: Screen) -> void:
@@ -1000,6 +1047,9 @@ func _draw_ui() -> void:
 		Screen.RESULTS: _draw_results()
 		Screen.SETTINGS: _draw_settings()
 		Screen.HOWTO: _draw_howto()
+		Screen.INTRO: film.draw()
+	if film.veil > 0.0:
+		_r(0, 0, 640, 360, Color("#05080c", film.veil))
 
 
 # ---------------------------------------------------------------- pieces
@@ -1303,11 +1353,13 @@ func _draw_main() -> void:
 		var md: Array = modes[i]
 		var icon: String = "icon_local" if md[0] == "tutorial" else "icon_" + md[0]
 		_button(md[0], 36, 122 + i * 25, 226, 22, md[1], {"align": "left", "icon": icon, "sub": md[2], "on": md[3]})
-	var small := ["howto", "settings"] if OS.has_feature("web") else ["howto", "settings", "quit"]
-	var labels := {"howto": "HOW TO PLAY", "settings": "SETTINGS", "quit": "QUIT"}
-	var sw := floorf((226 - 4 * (small.size() - 1)) / small.size())
+	# Small buttons, two a row; one left over takes the whole row.
+	var small := ["howto", "settings", "intro"] if OS.has_feature("web") else ["howto", "settings", "intro", "quit"]
+	var labels := {"howto": "HOW TO PLAY", "settings": "SETTINGS", "intro": "REPLAY INTRO", "quit": "QUIT"}
 	for i in small.size():
-		_button(small[i], 36 + i * (sw + 4), 248, sw, 20, labels[small[i]], {"big": false, "color": C.txt if not _focused(small[i]) else C.G})
+		var alone: bool = i % 2 == 0 and i == small.size() - 1
+		var sw := 226.0 if alone else 111.0
+		_button(small[i], 36 + (i % 2) * 115, 248 + (i / 2) * 23, sw, 20, labels[small[i]], {"big": false, "color": C.txt if not _focused(small[i]) else C.G})
 	if not _focus.has(Screen.MAIN):
 		_focus[Screen.MAIN] = "local"
 	# Right: the stage you play first.

@@ -19,3 +19,6 @@ func _ready() -> void:
 	ui.name = "ArtUI"
 	add_child(ui)
 	ui.setup(game)
+	# The opening film plays when the game itself is opened, not when a test or a tool loads this scene.
+	if get_tree().current_scene == self:
+		ui.play_intro(true)
