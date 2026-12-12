@@ -22,6 +22,8 @@ const STEPS := [
 		"keys": [[["@p1_bang"], "BLUE"], [["@p2_bang"], "ORANGE"]], "note": "HOLD TOO LONG = IT BLOWS UP ON YOU"},
 	{"name": "WALLS", "title": "YOUR TURN: BANG EVERY WALL AND SEE WHAT IT DOES", "task": "WALLS", "demo": "walls",
 		"sub": "FOLLOW THE ARROW: ONE BANG AT EACH SIGN. THE AIRDROP COMES DOWN BY ITSELF: WATCH FOR ITS SHADOW."},
+	{"name": "CREWS", "title": "YOUR TURN: STEP ON A PAD TO SWITCH, BANG ONCE AS EACH", "task": "CREWS", "demo": "crews",
+		"sub": "ZIP IS FAST WITH A LONG LUNGE. PUFF IS GOOD AT EVERYTHING. THE ROBOT IS SLOW BUT HITS HARDEST."},
 	{"name": "STEAL", "title": "HIT THE BOT, GRAB THE PART IT DROPS, CARRY IT HOME", "task": "STOLEN",
 		"sub": "A BANG KNOCKS ITS PART ONTO THE FLOOR. WALK OVER THE PART TO PICK IT UP. IN A MATCH, THIS IS HOW YOU STEAL."},
 	{"name": "MASH", "title": "MASH YOUR BANG KEY! PULL THE BAR YOUR WAY", "task": "WIN THE MASH",
@@ -36,10 +38,11 @@ const S_PARTS := 0
 const S_DIG := 1
 const S_BANG := 2
 const S_WALLS := 3
-const S_STEAL := 4
-const S_MASH := 5
-const S_HAZARDS := 6
-const S_MATCH := 7
+const S_CREWS := 4               ## user 12-11: a lesson on the three characters
+const S_STEAL := 5
+const S_MASH := 6
+const S_HAZARDS := 7
+const S_MATCH := 8
 ## Wall tour (user 12-11: the training ground didn't show what every wall does). Stations in the order they stand
 ## along blue's lane, and the sign each one gets.
 const TOUR := ["glass", "thick", "steel", "door", "low", "barrel", "crate"]
@@ -207,6 +210,9 @@ static func turned(p: Vector2) -> Vector2:
 
 func _begin(n: int) -> void:
 	_split_off()
+	for i in 2:
+		if m.players[i].kind != LobangCharacters.Kind.BALANCED:
+			_kind(i, LobangCharacters.Kind.BALANCED)
 	step = n
 	step_t = 0.0
 	clear_t = -1.0
@@ -448,6 +454,10 @@ func _physics_process(delta: float) -> void:
 				done[i] = tiers[i].size() >= 3
 			S_WALLS:
 				_check_tour(i)
+			S_CREWS:
+				if not demo_on:
+					_step_crew_pads(i)
+				done[i] = crews[i].size() >= 3
 	# Practice never wins the match: keep each rocket one short of the 5-part target.
 	for i in 2:
 		if m.scores[i] >= m.target_score - 1:
@@ -598,6 +608,8 @@ func _on_detonated(player: LobangPlayer, power: float, overcharged: bool, was_pe
 		perfect[i] = true
 	if step == S_BANG and not demo_on:
 		last_tier[i] = "MISSED"
+	if step == S_CREWS and not demo_on:
+		crews[i][player.kind] = true
 	if bots.is_empty() and step != S_WALLS:
 		return
 	# Same strip the match uses for a BANG at this moment.
@@ -694,7 +706,10 @@ func _draw_world() -> void:
 		return
 	var t: float = ui._clock
 	for i in pads.size():
-		_draw_pad((pads[i][0] / 2.0).round(), pads[i][1], done[pads[i][1]], t)
+		var ok: bool = done[pads[i][1]]
+		if step == S_CREWS:
+			ok = crews[pads[i][1]].has(CREW_PADS[i % CREW_PADS.size()][0])
+		_draw_pad((pads[i][0] / 2.0).round(), pads[i][1], ok, t)
 	for bot in bots:
 		_draw_bot(bot, t)
 
@@ -910,6 +925,11 @@ func _chip_text(i: int, s: Dictionary) -> String:
 			if done[i]:
 				return "STOLEN 1/1"
 			return ["1 HIT THE BOT", "2 PICK UP THE PART", "3 CARRY IT HOME"][_steal_stage(i)]
+		S_CREWS:
+			var parts := []
+			for k in CREW_PADS:
+				parts.append("%s %d/1" % [k[1], 1 if crews[i].has(k[0]) else 0])
+			return "  ".join(parts)
 		S_PARTS:
 			if done[i]:
 				return "HOME 1/1"
@@ -1310,6 +1330,42 @@ func _demo_script(which: String) -> Array:
 					goals[0] = demo_part.position if is_instance_valid(demo_part) else heap,
 					"at": [[1.6, func(): goals[0] = home]]},
 			]
+		"crews":
+			var K := LobangCharacters.Kind
+			var D: Dictionary = LobangCharacters.DATA
+			return [
+				{"cap": "LESSON 5: THE THREE CREWS", "sub": "PICK ONE BEFORE A MATCH. EACH PLAYS ITS OWN WAY", "dur": 3.5, "go": func():
+					_clear_parts()
+					_kind(0, K.AGILE)
+					_put(0, Vector2(330, DEMO_Y), Vector2.RIGHT)
+					_put(1, Vector2(900, DEMO_Y), Vector2.LEFT)
+					goals[0] = Vector2(520, DEMO_Y)
+					_cam_goal = Vector2(690, DEMO_Y)
+					_cam_focus = _cam_goal},
+				{"cap": "ZIP: THE FASTEST, AND THE SMALLEST", "sub": "QUICK TO CHARGE, THE LONGEST LUNGE. TOO LIGHT TO BREAK WALLS",
+					"keys": [[["HOLD", "@p1_bang"], ""]], "dur": 6.0, "result": "LONG REACH!", "go": func(): _marks(500, 320, true, true),
+					"at": [[1.4, 0, &"charge"], [1.4 + float(D[K.AGILE].charge_time) + 0.1, 0, &"release"]]},
+				{"cap": "PUFF: GOOD AT EVERYTHING", "sub": "NORMAL SPEED AND REACH. BREAKS GLASS AND 2 LAYERS OF A THICK WALL",
+					"keys": [[["HOLD", "@p1_bang"], ""]], "dur": 6.0, "result": "THROWN!", "go": func():
+						_kind(0, K.BALANCED)
+						_marks(520, 240, true, true),
+					"at": [[1.4, 0, &"charge"], [1.4 + float(D[K.BALANCED].charge_time) + 0.1, 0, &"release"]]},
+				{"cap": "ROBOT: SLOW, BUT HITS THE HARDEST", "sub": "THROWS PEOPLE FURTHEST AND RAMS THROUGH GLASS. SLOW TO CHARGE",
+					"keys": [[["HOLD", "@p1_bang"], ""]], "dur": 7.0, "result": "THROWN FAR!", "go": func():
+						_kind(0, K.HEAVY)
+						_marks(560, 190, true, true),
+					"at": [[1.4, 0, &"charge"], [1.4 + float(D[K.HEAVY].charge_time) + 0.1, 0, &"release"]]},
+				{"cap": "AND THE ROBOT IS TOUGH", "sub": "A TAP OR A HALF BANG KNOCKS ONLY ONE PART OFF IT", "dur": 5.5,
+					"result": "ONLY 1 PART FELL", "who": 0, "go": func():
+						_marks(600, 80, false, false)
+						face = [Vector2.RIGHT, Vector2.LEFT]
+						for n in 2:
+							var loot := _drop_part(m.players[0].position, Vector2.ZERO)
+							loot.carrier = m.players[0]
+							m.players[0].inventory.append(loot)
+							loot.hide(),
+					"at": [[1.2, 1, &"charge"], [1.28, 1, &"release"]]},
+			]
 		"walls":
 			var K := LobangCharacters.Kind
 			var bal: Dictionary = LobangCharacters.DATA[K.BALANCED]
@@ -1579,6 +1635,19 @@ func _draw_result(C: Dictionary, beat: Dictionary) -> void:
 ## dummy in front.
 func _practice(which: String) -> void:
 	match which:
+		"crews":
+			_load_ground(LEVEL_SPLIT)
+			_clear_parts()
+			bots.clear()
+			crews = [{}, {}]
+			pads.clear()
+			for i in 2:
+				for k in CREW_PADS.size():
+					var at := Vector2(470 + k * 90, 330)
+					pads.append([at if i == 0 else turned(at) + Vector2(0, 50), i])
+				var me := Vector2(420, 400)
+				_put(i, me if i == 0 else turned(me) + Vector2(0, 50), Vector2.RIGHT if i == 0 else Vector2.LEFT)
+			_split_on()
 		"walls":
 			_load_ground(LEVEL_WALLS, true)
 			tour = [{}, {}]
@@ -1690,6 +1759,8 @@ func _split_look(i: int) -> Vector2:
 			return p.position.lerp(bot.home, 0.5)
 	if step in [S_PARTS, S_DIG]:
 		return p.position.lerp(m.arena.homes[i].get_center(), 0.3)
+	if step == S_CREWS and pads.size() == 6:
+		return (pads[i * 3 + 1][0] as Vector2).lerp(p.position, 0.25) + Vector2(0, 30 if i == 0 else -30)
 	if step == S_WALLS:
 		# The stations are up the lane from the walkway (orange's: down).
 		return p.position + Vector2(0, -20 if i == 0 else 100)
@@ -1721,6 +1792,19 @@ func _view_art(i: int, world: Vector2) -> Vector2:
 ## Split-screen markers: an arrow over each half's dummy until that player is done, what the last hit was over the
 ## dummy, and BLEW UP / MISSED over the player.
 func _draw_split_marks(C: Dictionary, t: float) -> void:
+	if step == S_CREWS:
+		for k in pads.size():
+			var i: int = pads[k][1]
+			var a := _view_art(i, pads[k][0])
+			if not a.is_finite():
+				continue
+			var crew: Array = CREW_PADS[k % CREW_PADS.size()]
+			var name: String = crew[1]
+			var got: bool = crews[i].has(crew[0])
+			var w: float = ui._tw(name, true) + 10
+			ui._r(a.x - w / 2.0, a.y + 14, w, 13, ui.K)
+			ui._tc(name, a.x, a.y + 17, C.ok if got else ui.TEAM[i].L, true, false)
+		return
 	if step == S_WALLS:
 		for i in 2:
 			var next := ""
@@ -1874,3 +1958,18 @@ func _step_drops(delta: float) -> void:
 		if drop_wait[i] <= 0.0:
 			drop_wait[i] = -1.0
 			drop_pod(i)
+
+
+## Crews lesson pads (practice): stand on one to become that crew. [kind, name]
+const CREW_PADS := [[LobangCharacters.Kind.AGILE, "ZIP"], [LobangCharacters.Kind.BALANCED, "PUFF"], [LobangCharacters.Kind.HEAVY, "ROBOT"]]
+var crews: Array = [{}, {}]       ## crews lesson: the kinds each player has BANGed as
+
+
+func _step_crew_pads(i: int) -> void:
+	var p: LobangPlayer = m.players[i]
+	for k in CREW_PADS.size():
+		var pad: Array = pads[i * CREW_PADS.size() + k]
+		var kind: int = CREW_PADS[k][0]
+		if p.position.distance_to(pad[0]) < 20.0 and p.kind != kind and not p.charging and p.lunge_left <= 0.0:
+			_kind(i, kind)
+			ui._play("gold", 1.8, -12.0)

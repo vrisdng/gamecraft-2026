@@ -259,7 +259,38 @@ func _initialize() -> void:
 	await bang_both("half", 0.5)
 	await frames(20)
 	check(tut.tour[0].has("crate") and tut.tour[1].has("crate"), "smashing the airdrop crate ticks the last station")
-	check(await wait_step(4), "all seven stations done: the training robot step starts")
+	check(await wait_step(4), "all seven stations done: lesson 5 (the crews) starts")
+
+	# ---- lesson 5 (the three crews): the demo, then BANG once as each on the pads
+	check(tut.demo_on and tut.demo_name == "crews", "lesson 5 opens with its demo")
+	var seen := {}
+	var robot_drops_one := false
+	for k in 6000:
+		if not tut.demo_on:
+			break
+		seen[P[0].kind] = true
+		if tut.demo_i == tut.demo_beats.size() - 1 and P[0].inventory.size() == 1:
+			robot_drops_one = true
+		if k == 200:
+			await shot("5_crews_demo")
+		await physics_frame
+	check(seen.size() == 3, "the demo shows all three crews")
+	check(robot_drops_one, "a tap knocks only one of the robot's two parts off")
+	check(tut.split != null and tut.pads.size() == 6, "practice: split screen, three pads each")
+	check(P[0].kind == LobangCharacters.Kind.BALANCED, "practice starts as PUFF")
+	for p in P:
+		p.is_bot = true
+		p.bot_move = Vector2.ZERO
+	for c in 3:
+		for k in 2:
+			var pad: Vector2 = tut.pads[k * 3 + c][0]
+			place(P[k], pad, Vector2.RIGHT if k == 0 else Vector2.LEFT)
+		await frames(6)
+		check(P[0].kind == tut.CREW_PADS[c][0] and P[1].kind == tut.CREW_PADS[c][0], "standing on the %s pad makes you %s" % [tut.CREW_PADS[c][1], tut.CREW_PADS[c][1]])
+		await bang_both("tap")
+	await shot("5_crews_practice")
+	check(await wait_step(5), "a BANG as each crew: the training robot step starts")
+	check(P[0].kind == LobangCharacters.Kind.BALANCED and P[1].kind == LobangCharacters.Kind.BALANCED, "everyone is PUFF again after the lesson")
 
 	# ---- 5 knock the training robot's part loose, take it home
 	check(tut.bots.size() == 2 and tut.bots[0].part and tut.bots[1].part, "a training robot with a part in each lane")
@@ -274,7 +305,7 @@ func _initialize() -> void:
 	await bang_both("full")
 	check(not tut.bots[0].part and not tut.bots[1].part, "a full BANG knocks the part off both robots")
 	check(P[0].inventory.is_empty() and P[1].inventory.is_empty(), "the part lands on the floor first, not straight in the attacker's hands")
-	check(tut._steal_stage(0) == 1 and tut._chip_text(0, tut.STEPS[5]) == "2 PICK UP THE PART", "the chip moves on to PICK UP THE PART")
+	check(tut._steal_stage(0) == 1 and tut._chip_text(0, tut.STEPS[6]) == "2 PICK UP THE PART", "the chip moves on to PICK UP THE PART")
 	check(tut.bots[0].stun > 0.0, "the robot is dizzy after the hit")
 	await frames(12)
 	await shot("5_bot_hit")
@@ -291,7 +322,7 @@ func _initialize() -> void:
 	await frames(5)
 	check(m.scores[0] == banked0[0] + 1 and m.scores[1] == banked0[1] + 1, "and bank it")
 	check(m.scores[0] < m.target_score, "practice never finishes a rocket")
-	check(await wait_step(5), "the mash step starts")
+	check(await wait_step(6), "the mash step starts")
 
 	# ---- 6 the mash starts by itself, waits for the first press, a win passes
 	check(m.arena.level_path == tut.LEVEL_OPEN, "the divider is gone for the mash step")
@@ -316,7 +347,7 @@ func _initialize() -> void:
 	check(tut.done == [true, true], "blue wins the mash: both chips tick")
 	for p in P:
 		p.is_bot = true
-	check(await wait_step(6, 600), "the hazards step starts")
+	check(await wait_step(7, 600), "the hazards step starts")
 
 	# ---- 7 cargo pods and lava
 	check(m.cargo_drops and m.lava_eruptions, "pods and lava are on")
@@ -354,7 +385,7 @@ func _initialize() -> void:
 				await frames(4)
 				break
 	check(tut.done == [true, true], "smashing a pod and taking its item ticks each chip")
-	check(await wait_step(7, 300), "the real match starts")
+	check(await wait_step(8, 300), "the real match starts")
 
 	# ---- 8 the real match
 	check(m.target_score == 3 and m.scores == [0, 0], "the final match is a fresh 3-part rocket")
