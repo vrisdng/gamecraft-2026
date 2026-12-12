@@ -2,6 +2,7 @@ class_name LobangArtUI
 extends CanvasLayer
 
 const FONT := preload("res://art/ui/ui_font.gd")
+const CHEAT_FRAMES := preload("res://art/ui/cheat_frames.gd")
 const SpaceCast := preload("res://art/art_cast.gd")
 ## Pixel-art menus and HUD for the art version (art/). Every screen is drawn in art pixels (640 x 360, shown at 2x)
 ## with the 5x7 / 3x5 pixel fonts in art/ui/. It drives the match only through what the graybox already exposes:
@@ -2066,7 +2067,7 @@ func _draw_settings() -> void:
 ## Page 3 of HOW TO PLAY (12-11, with the tutorial): the cheat sheet for what the first two pages don't cover yet:
 ## stealing, the two kinds of mash, the four items. Drawn live (fighters from the game's sheets). Off until the
 ## person has seen it (their rule: art is shown before it goes in).
-const CHEAT_SHEET := false
+const CHEAT_SHEET := true
 const ITEM_SHEETS := [["item_shoes", "SHOES", "6 S OF EXTRA SPEED."], ["item_magnet", "MAGNET", "PULLS LOOSE PARTS TO YOU FOR 5 S."],
 	["item_full", "FULL", "YOUR NEXT BANG IS FULLY CHARGED AT ONCE."], ["item_shield", "SHIELD", "BLOCKS THE NEXT HIT (UP TO 10 S)."]]
 
@@ -2101,22 +2102,22 @@ func _draw_cheat_sheet() -> void:
 	_r(0, 0, 640, 360, C.bg)
 	_header("HOW TO PLAY", "PAGE 3 / 3")
 	var cards := [
-		["1 · STEAL", "BANG SOMEONE WHO CARRIES PARTS: THEY FLY LOOSE. LOOSE PARTS BLINK FOR A MOMENT: THE ONE WHO WAS HIT CAN'T GRAB THEM BACK YET."],
-		["2 · EDGE MASH", "ONLY YOU ATTACK. YOUR CHARGED BANG JUST BRUSHES THEM WITH ITS STRIPED EDGE: MASH YOUR BANG KEY! WIN = A HUGE HIT. LOSE = THEY DODGE."],
-		["3 · HEAD-ON MASH", "YOU BOTH ATTACK. TWO CHARGED BANGS SLAM INTO EACH OTHER FACE TO FACE: MASH! THE WINNER'S BANG LANDS. A TIE BOUNCES YOU APART."],
+		["1 · BANG", "HIT SOMEONE CARRYING PARTS: THE PARTS FLY OFF. THE ONE YOU HIT CAN'T GRAB THEM FOR 1 S."],
+		["2 · EDGE MASH", "ONLY YOU ATTACK. YOUR STRIPED EDGE BRUSHES THEM: MASH BANG! WIN = BIG HIT. LOSE = THEY DODGE."],
+		["3 · HEAD-ON MASH", "YOU BOTH ATTACK. TWO BANGS MEET FACE TO FACE: MASH BANG! THE WINNER'S BANG LANDS."],
 	]
 	for i in 3:
 		var x := 14.0 + i * 206
 		var y := 36.0
-		_panel(x, y, 198, 164, C.panel, C.line, C.line2)
+		_panel(x, y, 198, 172, C.panel, C.line, C.line2)
 		_t(cards[i][0], x + 8, y + 7, C.G)
-		_r(x + 6, y + 20, 186, 86, Color("#0d1420"))
-		_r(x + 6, y + 105, 186, 1, C.line)
+		_r(x + 6, y + 20, 186, 112, Color("#0d1420"))
 		_cheat_vignette(i, x + 6, y + 20)
-		_para(cards[i][1], x + 8, y + 112, 182, C.txt)
+		_r(x + 6, y + 132, 186, 1, C.line)
+		_para(cards[i][1], x + 8, y + 138, 182, C.txt, true, 10)
 	# Items.
-	var iy := 208.0
-	_panel(14, iy, 404, 122, C.panel, C.line, C.line2)
+	var iy := 214.0
+	_panel(14, iy, 404, 116, C.panel, C.line, C.line2)
 	_t("ITEMS", 22, iy + 7, C.G)
 	_t("SMASH A CARGO POD, GRAB THE ITEM. IT'S GONE AFTER 20 S.", 60, iy + 9, C.mut, false, false)
 	for k in 4:
@@ -2130,108 +2131,76 @@ func _draw_cheat_sheet() -> void:
 			var f := _anim(8, sh.n, k * 0.3)
 			_c.draw_texture_rect_region(sh.tex, Rect2(x + 2, y + 2, 32, 32), Rect2(f * sh.w, 0, sh.w, sh.h))
 		_t(ITEM_SHEETS[k][1], x + 42, y + 4, C.ink)
-		_para(ITEM_SHEETS[k][2], x + 42, y + 16, 140, C.mut)
+		_para(ITEM_SHEETS[k][2], x + 42, y + 16, 148, C.mut, true, 9)
 	# Tutorial pointer and the planet's two hazards that slow or stop you.
-	_panel(426, iy, 200, 122, C.panel, C.line, C.line2, C.G)
+	_panel(426, iy, 200, 116, C.panel, C.line, C.line2, C.G)
 	_t("NEW HERE?", 434, iy + 7, C.G)
-	_para("PLAY THE TUTORIAL ON THE MAIN MENU: EIGHT SHORT STEPS FOR TWO PLAYERS, THEN A REAL MATCH.", 434, iy + 22, 184, C.txt)
-	_hints(434, iy + 52, [[["TAB"], "SKIPS A STEP"]])
-	_r(432, iy + 68, 188, 1, C.line)
-	_t("ALSO GOOD TO KNOW", 434, iy + 74, C.G, false, false)
-	_para("HOT LAVA ON THE FLOOR SLOWS YOU. A POD LANDING ON YOU KNOCKS ALL YOUR PARTS OFF.", 434, iy + 86, 184, C.mut)
+	_para("PLAY THE TUTORIAL ON THE MAIN MENU: EIGHT SHORT STEPS, THEN A REAL MATCH.", 434, iy + 22, 184, C.txt, true, 9)
+	_hints(434, iy + 50, [[["TAB"], "SKIPS A STEP"]])
+	_r(432, iy + 66, 188, 1, C.line)
+	_t("ALSO GOOD TO KNOW", 434, iy + 71, C.G, false, false)
+	_para("HOT LAVA SLOWS YOU. A POD LANDING ON YOU KNOCKS ALL YOUR PARTS OFF.", 434, iy + 82, 184, C.mut, true, 9)
 	_footer([[["A", "D", "/", "←", "→"], "PAGE"], [["ESC"], "BACK"]])
 
 
-## The little scenes on the cheat sheet: fighters from the game's own sheets, parts, the tug bar.
+## The little scenes on the cheat sheet: short clips recorded from the real game (tools/cap_cheat.gd), drawn 1:1 on
+## screen and looped, with the struggle's tug bar and big word drawn on top from the recorded data.
+const CHEAT_CLIPS := ["bang", "edge", "clash"]
+const CHEAT_HOLD := 1.2         # seconds the last frame stays before the clip starts again
+
+
 func _cheat_vignette(i: int, x: float, y: float) -> void:
-	var K2 := LobangCharacters.Kind.BALANCED
-	var foot := y + 74
-	var part := _img("icon_part")
+	var name: String = CHEAT_CLIPS[i]
+	var tex := _img("cheat_" + name)
+	var rows: Array = CHEAT_FRAMES.DATA.get(name, [])
+	if tex == null or rows.is_empty():
+		return
+	var n := rows.size()
+	var t := fmod(_clock, n / float(CHEAT_FRAMES.FPS) + CHEAT_HOLD)
+	var k := mini(int(t * CHEAT_FRAMES.FPS), n - 1)
+	var fw: int = CHEAT_FRAMES.W
+	var fh: int = CHEAT_FRAMES.H
+	_c.draw_texture_rect_region(tex, Rect2(x, y, fw * 0.5, fh * 0.5), Rect2((k % CHEAT_FRAMES.COLS) * fw, (k / CHEAT_FRAMES.COLS) * fh, fw, fh))
+	var bar: float = rows[k][0]
+	var word: String = rows[k][1]
+	var w := fw * 0.5
+	if word != "":
+		var col := C.G
+		if word == "CRUSHED!":
+			col = TEAM[0].L
+		var tw := _tw(word)
+		_r(x + (w - tw) / 2.0 - 4, y + 3, tw + 8, 11, Color(0, 0, 0, 0.7))
+		_tc(word, x + w / 2.0, y + 5, col)
+	if bar >= 0.0:
+		# The tug bar as the game shows it: blue pulls from the left, orange from the right.
+		var bx := x + 33.0
+		var by := y + 100.0
+		var bw := 120.0
+		_r(bx - 1, by - 1, bw + 2, 7, K)
+		var split := roundf(bw * clampf(bar, 0.0, 1.0))
+		_r(bx, by, split, 5, TEAM[0].M)
+		_r(bx + split, by, bw - split, 5, TEAM[1].M)
+		_r(bx + split - 1, by - 2, 2, 9, C.ink)
+		_t("P1", bx - 13, by, TEAM[0].L, false, false)
+		_t("P2", bx + bw + 4, by, TEAM[1].L, false, false)
 	match i:
 		0:
-			# Blue's BANG strip runs into orange; three parts fly out, blinking, with orange's lock ring.
-			for k in 76:
-				if k % 2 == 0:
-					_r(x + 40 + k, foot - 30, 1, 1, Color(TEAM[0].L, 0.8))
-					_r(x + 40 + k, foot - 4, 1, 1, Color(TEAM[0].L, 0.8))
-			_r(x + 40, foot - 29, 76, 25, Color(TEAM[0].M, 0.18))
-			_person(K2, 0, "burst", _anim(6, 4), x + 36, foot, false, 2.0)
-			_person(K2, 1, "hurt", _anim(6, 4), x + 130, foot, true, 2.0)
-			var blink := int(_clock * 6.0) % 2 == 0
-			for k in 3:
-				var a := -2.2 + k * 0.9
-				var pt := Vector2(x + 140, foot - 40) + Vector2.from_angle(a) * (30.0 + 4.0 * sin(_clock * 3.0 + k))
-				if part != null and blink:
-					_c.draw_texture(part, pt.round() - Vector2(4, 4))
-				for s in 10:
-					var ang := s * TAU / 10.0
-					if float(s) / 10.0 < 0.65:
-						_r(roundf(pt.x + cos(ang) * 7), roundf(pt.y + sin(ang) * 7), 1, 1, TEAM[1].M)
+			# Orange's parts fly off; each lock ring shows how long orange must wait (about 1 s).
+			if k >= n - 22:
+				_tag("1 S: CAN'T GRAB BACK", x + 4, y + 102, TEAM[1].L)
 		1:
-			# EDGE (user 12-11: must not look like the head-on one): only blue attacks. Blue's beam goes right past
-			# orange; orange is off to the side and only the striped edge band brushes them. A spark where it touches.
-			var by := y + 30.0
-			var bx := x + 34.0
-			var bw := 118.0
-			_r(bx, by, bw, 18, Color(TEAM[0].M, 0.35))
-			for k in range(0, int(bw), 2):
-				_r(bx + k, by + 4, 1, 10, Color(TEAM[0].L, 0.25))
-			_r(bx, by, bw, 1, TEAM[0].L)
-			_r(bx, by + 17, bw, 1, TEAM[0].L)
-			for k in 4:
-				_r(bx + bw + k, by + 4 + k, 1, 10 - 2 * k, TEAM[0].L)
-			# The edge bands, hazard stripes scrolling forward.
-			var roll := int(_clock * 12.0)
-			for band_y in [by - 7, by + 19]:
-				_r(bx, band_y, bw, 6, K)
-				for k in range(0, int(bw)):
-					if posmod(k - roll + (int(band_y) % 2), 6) < 3:
-						_r(bx + k, band_y + 1, 1, 4, C.G)
-			_person(K2, 0, "burst", _anim(6, 4), x + 22, by + 24, false, 1.5)
-			# Orange below the beam: only their head reaches the lower band.
-			var ox := x + 104.0
-			_person(K2, 1, "hurt", _anim(5, 4), ox, by + 50, true, 1.5)
-			var sp := Vector2(ox, by + 22)
-			var flash := int(_clock * 10.0) % 2 == 0
-			for d in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1), Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
-				for k in range(2, 6 if flash else 4):
-					_r(sp.x + d.x * k, sp.y + d.y * k, 1, 1, C.w)
-			_t("EDGE!", ox + 14, by + 28, C.G, false)
-			_keycap(x + 150, y + 62, "E", true)
-			_t("MASH!", x + 150, y + 75, C.G if flash else C.w, false)
+			if bar < 0.0 and word == "":
+				_tag("ONLY BLUE ATTACKS", x + 4, y + 102, TEAM[0].L)
 		2:
-			# HEAD-ON: both charged, both lunging at each other; the two beams meet in the middle in a big burst.
-			var my := y + 50.0
-			var mid := x + 93.0
-			for side in 2:
-				var tm: Dictionary = TEAM[side]
-				var sx := x + 8.0 if side == 0 else mid + 4.0
-				_r(sx, my - 9, 81, 18, Color(tm.M, 0.35))
-				_r(sx, my - 9, 81, 1, tm.L)
-				_r(sx, my + 8, 81, 1, tm.L)
-				for k in range(0, 81, 6):
-					var q := k + int(_clock * 30.0) % 6
-					if q < 81:
-						_r(sx + (q if side == 0 else 80 - q), my - 1, 3, 1, Color(tm.L, 0.7))
-			_person(K2, 0, "push", _anim(8, 4), mid - 15, my + 14, false, 1.5)
-			_person(K2, 1, "push", _anim(8, 4, 0.1), mid + 15, my + 14, true, 1.5)
-			# The burst where they meet, over their heads.
-			my -= 14.0
-			var big := 9.0 + 3.0 * absf(sin(_clock * 9.0))
-			for k in 16:
-				var ang := k * TAU / 16.0
-				var r := big if k % 2 == 0 else big * 0.5
-				for j in int(r):
-					_r(roundf(mid + cos(ang) * j), roundf(my + sin(ang) * j), 1, 1, C.w if j < r * 0.6 else C.G)
-			_tc("CLASH!", mid, y + 3, C.G)
-			# Tug bar under it.
-			var tug := 0.5 + 0.25 * sin(_clock * 2.5)
-			var tx := x + 33.0
-			var ty := y + 16.0
-			_r(tx, ty, 120, 7, K)
-			_r(tx + 1, ty + 1, roundf(118 * tug), 5, TEAM[0].M)
-			_r(tx + 1 + roundf(118 * tug), ty + 1, 118 - roundf(118 * tug), 5, TEAM[1].M)
-			_r(tx + 59, ty - 2, 2, 11, C.w)
+			if bar < 0.0 and word == "":
+				_tag("BOTH ATTACK", x + 4, y + 102, C.G)
+
+
+## A small dark label with bright text, for the cheat-sheet pictures.
+func _tag(s: String, x: float, y: float, c: Color) -> void:
+	var w := _tw(s, false)
+	_r(x, y, w + 6, 9, Color(0, 0, 0, 0.75))
+	_t(s, x + 3, y + 2, c, false, false)
 
 
 # ---------------------------------------------------------------- camera moments (v3.4)
